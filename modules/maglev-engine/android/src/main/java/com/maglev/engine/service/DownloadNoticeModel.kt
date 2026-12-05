@@ -31,9 +31,11 @@ object DownloadNoticeModel {
         val errored: Boolean = false,
         /** What holds a [Phase.PAUSED_RULE] item (`wifi_only`, `battery`, ...), so its own notice can say why. */
         val pausedBy: String? = null,
+        /** The engine says every byte is in: a torrent can say so while paused, before it starts seeding. */
+        val complete: Boolean = false,
     ) {
         /** Every byte is in: a torrent paused by a rule in this state is a seed waiting, not a download. */
-        val finished: Boolean get() = total > 0 && done >= total
+        val finished: Boolean get() = complete || (total > 0 && done >= total)
     }
 
     /** A video the Quick card is still reading. It has no key of its own until it becomes a download. */
@@ -146,6 +148,7 @@ object DownloadNoticeModel {
                     downBps = long(t["down_bps"]), upBps = long(t["up_bps"]),
                     etaSecs = (t["eta_secs"] as? Number)?.toLong() ?: -1L,
                     addedAt = long(t["added_at"]), errored = errored, pausedBy = t["paused_by"] as? String,
+                    complete = t["finished"] == true,
                 ),
             )
         }
@@ -381,9 +384,12 @@ object DownloadNoticeModel {
                 publicTitle = DownloadNoticeText.publicOnWay(onWay.size, speed)
             }
             else -> {
-                // Only queued, checking or looking for info: the engine's own words, with the bar of what is known.
-                title = DownloadNoticeText.stateTitle(s)
-                text = DownloadNoticeText.stateText(s)
+                // Only queued, checking or looking for info: the engine's own words, with the bar of what is known. The
+                // engine's counts still hold the downloads that have their own notice; with those left out, no name can
+                // reach this title (or the lock screen, which shows it).
+                val rest = s.copy(downloading = 0, primaryName = null, primaryEtaSecs = -1, downloadingPct = -1)
+                title = DownloadNoticeText.stateTitle(rest)
+                text = DownloadNoticeText.stateText(rest)
             }
         }
 

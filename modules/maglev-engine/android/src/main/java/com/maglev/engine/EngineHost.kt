@@ -1356,6 +1356,12 @@ object EngineHost {
         val torrent = key.startsWith("t:")
         scope.launch {
             if (!engineReadyForAction("notice_$verb")) return@launch
+            // The notice can outlive the download by up to a poll. One that finished meanwhile now holds the user's saved
+            // file, so a late tap must not remove it (Cancel deletes the unfinished file of a link download).
+            if (lastNoticeItems.none { it.key == key && !it.errored && it.phase != DownloadNoticeModel.Phase.SEEDING }) {
+                pollNow()
+                return@launch
+            }
             when (verb) {
                 "pause" -> {
                     // The service must stay up to show "Paused" with Resume, as it does after Pause all.
@@ -1363,7 +1369,7 @@ object EngineHost {
                     if (torrent) call { NativeCore.nativePause(id) } else call { NativeCore.nativePauseDownload(id) }
                 }
                 "resume" -> if (torrent) call { NativeCore.nativeResume(id) } else call { NativeCore.nativeResumeDownload(id) }
-                "cancel" -> if (torrent) deleteTorrent(id, false) else removeDownload(id, true)
+                "cancel" -> if (torrent) deleteTorrent(id, false) else removeDownload(id, true, onlyUnfinished = true)
             }
             pollNow()
         }
@@ -2705,10 +2711,16 @@ object EngineHost {
         pollNow()
         isOk(res)
     }
-    fun removeDownload(id: String, deleteFiles: Boolean): Map<String, Any?> {
+    fun removeDownload(id: String, deleteFiles: Boolean): Map<String, Any?> = removeDownload(id, deleteFiles, onlyUnfinished = false)
+
+    /**
+     * [onlyUnfinished]: Cancel from a download's own notification, which may still show a moment after the download
+     * finished. The engine then refuses, under the same lock the finish takes, and the finished file stays.
+     */
+    private fun removeDownload(id: String, deleteFiles: Boolean, onlyUnfinished: Boolean): Map<String, Any?> {
         // The document this download's copy created, read before the marker goes. Delete file removes only it.
-        val copyUri = if (deleteFiles) ctx?.let { StorageManager.copiedUri(it, DL_PREFIX + id) } else null
-        val res = call { NativeCore.nativeRemoveDownload(id, deleteFiles) }
+        val copyUri = if (deleteFiles && !onlyUnfinished) ctx?.let { StorageManager.copiedUri(it, DL_PREFIX + id) } else null
+        val res = if (onlyUnfinished) call { NativeCore.nativeCancelDownload(id) } else call { NativeCore.nativeRemoveDownload(id, deleteFiles) }
         if (isOk(res)) {
             // Its MP3 cover picture goes too, not only after a finished conversion.
             ctx?.let { c -> Mp3Converter.deleteCover(c, coverByDownload.remove(id)) }

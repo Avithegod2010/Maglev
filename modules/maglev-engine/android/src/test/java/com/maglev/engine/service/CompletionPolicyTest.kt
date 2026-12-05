@@ -278,6 +278,15 @@ class DownloadNoticeModelTest {
         assertTrue(n.pauseAll)
     }
 
+    @Test fun aFollowedDownloadsNameNeverReachesTheQueuedFallback() {
+        val items = listOf(item("a"), item("q", phase = DownloadNoticeModel.Phase.QUEUED))
+        val s = TransferSummary(downloading = 1, queued = 1, primaryName = "a.iso")
+        val n = build(items, s, followed = setOf("a"))
+        assertFalse(n.title.contains("a.iso"))
+        assertFalse(n.publicTitle.contains("a.iso"))
+        assertEquals("Waiting for a free slot", n.text)
+    }
+
     @Test fun aFollowedItemLeavesTheCount() {
         val n = build(three(), summary(downloading = 3), followed = setOf("a"))
         assertTrue(n.title.startsWith("2 on the way"))
@@ -668,6 +677,18 @@ class NoticeFollowTest {
     ) = DownloadNoticeModel.Item(
         key, "$key.iso", DownloadNoticeModel.Kind.LINK, p, done = total / 2, total = total, addedAt = added, errored = errored, pausedBy = by,
     )
+
+    @Test fun aFinishedTorrentWaitingToSeedIsNeverFollowed() {
+        val row = mapOf<String, Any?>("id" to "s", "name" to "s", "state" to "PAUSED", "paused_by" to "seed_metered", "finished" to true, "total_bytes" to 0L)
+        val seed = DownloadNoticeModel.items(listOf(row), emptyList(), emptyList()).single()
+        assertTrue(seed.finished)
+        assertEquals(emptySet<String>(), NoticeFollow.effective(listOf(seed), setOf("t:s"), emptySet(), true))
+        assertEquals(emptySet<String>(), NoticeFollow.keep(listOf(seed), emptySet()))
+        assertEquals(emptyList<DownloadNoticeModel.Item>(), NoticeFollow.pick(listOf(seed), setOf("t:s"), emptyMap(), emptySet(), false))
+        // A link download at 100% may still be checking its file: it keeps its notice until it is really done.
+        val checking = item("d:c").copy(done = 100, total = 100)
+        assertEquals(setOf("d:c"), NoticeFollow.effective(listOf(checking), setOf("d:c"), emptySet(), false))
+    }
 
     @Test fun bigNeedsTheSwitchAKnownSizeOverOneGibAndNoOptOut() {
         val big = item("t:big", total = 2 * gib)

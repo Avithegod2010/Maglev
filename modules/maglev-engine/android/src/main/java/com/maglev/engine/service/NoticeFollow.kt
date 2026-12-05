@@ -2,6 +2,7 @@ package com.maglev.engine.service
 
 import android.content.Context
 import com.maglev.engine.service.DownloadNoticeModel.Item
+import com.maglev.engine.service.DownloadNoticeModel.Kind
 import com.maglev.engine.service.DownloadNoticeModel.Phase
 
 /**
@@ -29,8 +30,14 @@ object NoticeFollow {
 
     fun isBig(totalBytes: Long) = totalBytes > BIG_BYTES
 
+    /**
+     * A torrent with every byte in that isn't seeding yet (paused, or waiting for Wi-Fi to seed). It has nothing left to
+     * download, so it is treated as finished. A link download at 100% may still be checking its file, so it isn't.
+     */
+    private fun seedOnly(i: Item) = i.kind == Kind.TORRENT && i.finished
+
     /** Phases whose item gets a notice of its own: unfinished, not stopped for good, and known by name. */
-    private fun hasChildPhase(i: Item, initGivenUp: Boolean) = !i.errored && when (i.phase) {
+    private fun hasChildPhase(i: Item, initGivenUp: Boolean) = !i.errored && !seedOnly(i) && when (i.phase) {
         Phase.DOWNLOADING, Phase.QUEUED, Phase.CHECKING, Phase.PAUSED, Phase.PAUSED_RULE -> true
         // The summary stops counting a torrent stuck without metadata after 10 minutes; so does its own notice.
         Phase.INITIALIZING -> !initGivenUp
@@ -41,7 +48,8 @@ object NoticeFollow {
     fun effective(items: List<Item>, followed: Set<String>, unfollowed: Set<String>, bigOwn: Boolean): Set<String> {
         val out = HashSet<String>()
         for (i in items) {
-            if (i.errored || i.phase == Phase.SEEDING || i.phase == Phase.READING) continue
+            // A finished torrent waiting to seed has nothing left to download, so it never gets a notice of its own.
+            if (i.errored || seedOnly(i) || i.phase == Phase.SEEDING || i.phase == Phase.READING) continue
             if (i.key in followed || (bigOwn && isBig(i.total) && i.key !in unfollowed)) out.add(i.key)
         }
         return out
@@ -62,7 +70,7 @@ object NoticeFollow {
      * shows in a state the model has no phase for (a torrent being moved), which is not an end.
      */
     fun keep(items: List<Item>, hold: Set<String>): Set<String> =
-        items.filter { !it.errored && it.phase != Phase.SEEDING }.map { it.key }.toSet() + hold
+        items.filter { !it.errored && !seedOnly(it) && it.phase != Phase.SEEDING }.map { it.key }.toSet() + hold
 
     // region stored state
 

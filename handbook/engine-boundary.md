@@ -406,6 +406,7 @@ All live in `native/maglev-core/src/jni.rs` (the filter exports in `native/magle
 | `nativeAddDownload` | `url`, `optionsJson` |
 | `nativePauseDownload`, `nativeResumeDownload`, `nativeResumeDownloadAnyway`, `nativeRetryDownload`, `nativeAllowLanHost` | `id` |
 | `nativeRemoveDownload` | `id`, `deleteFiles` |
+| `nativeCancelDownload` | `id`. Cancel on a download's own notification: removes it with its partial file; `INVALID_STATE` when it has finished, so the finished file stays. |
 | `nativeRefreshDownloadUrl` | `id`, `url`, `optionsJson` |
 | `nativeSetDownloadLimits` | `id`, `json` |
 | `nativeFinishMux` | `id`, `ok`, `errorMessage`. Kotlin reports the result of joining a video and an audio file or extracting a video's audio track. |

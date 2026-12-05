@@ -75,7 +75,11 @@ object NoticePoster {
         handler = Handler(t.looper)
     }
 
-    private fun onThread(front: Boolean = false, block: () -> Unit) {
+    /**
+     * Runs [block] on the poster's thread, in the order callers asked. Cancels keep that order too: one that jumped
+     * ahead of a post handed over earlier would let that post bring the notice back after it was meant to be gone.
+     */
+    private fun onThread(block: () -> Unit) {
         val h = handler ?: return
         val r = Runnable {
             try {
@@ -84,7 +88,7 @@ object NoticePoster {
                 Log.w(TAG, "notice step failed", t)
             }
         }
-        if (front) h.postAtFrontOfQueue(r) else h.post(r)
+        h.post(r)
     }
 
     private fun now() = SystemClock.uptimeMillis()
@@ -117,7 +121,7 @@ object NoticePoster {
 
     /** Removes a notice at once and forgets anything waiting for it, so a late update can't bring it back. */
     fun cancel(id: Int) {
-        onThread(front = true) {
+        onThread {
             val e = entries[id]
             if (e != null) {
                 e.wanted = null
@@ -131,7 +135,7 @@ object NoticePoster {
 
     /** Cancels every notice in the child band. The batch-done notice is a finished notice and stays. */
     fun cancelBand() {
-        onThread(front = true) {
+        onThread {
             // The engine is stopping: nothing is wanted, and no sweep should run until it starts and polls again.
             reconcileOn = false
             val c = ctx ?: return@onThread
@@ -145,7 +149,7 @@ object NoticePoster {
 
     /** Cancels every notice of the child band that isn't in [ids] (single downloads that left the wanted set). */
     fun retainChildren(ids: Set<Int>) {
-        onThread(front = true) {
+        onThread {
             val c = ctx ?: return@onThread
             for (id in entries.keys.filter { isChildId(it) && it !in ids }) {
                 entries.remove(id)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { maglevEngine } from 'maglev-engine';
 
 /**
@@ -7,11 +7,14 @@ import { maglevEngine } from 'maglev-engine';
  */
 export function useFollowToggle(key: string | null, open: boolean): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState(false);
+  // A tap made while the opening read was still on its way wins: that older answer must not flip the switch back.
+  const tapped = useRef(false);
   useEffect(() => {
     if (!open || !key) return;
     let live = true;
+    tapped.current = false;
     void maglevEngine.getFollowed().then((keys) => {
-      if (live) setOn(keys.includes(key));
+      if (live && !tapped.current) setOn(keys.includes(key));
     });
     return () => {
       live = false;
@@ -20,6 +23,7 @@ export function useFollowToggle(key: string | null, open: boolean): [boolean, (o
   const change = useCallback(
     (next: boolean) => {
       if (!key) return;
+      tapped.current = true;
       setOn(next);
       void maglevEngine.setFollowed(key, next);
     },

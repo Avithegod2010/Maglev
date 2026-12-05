@@ -5015,6 +5015,11 @@ impl MaglevEngine {
         self.downloads.remove(id, delete_files)
     }
 
+    /// Cancel from a download's own notification: never touches a download that has already finished.
+    pub fn cancel_download(&self, id: &str) -> Result<(), EngineError> {
+        self.downloads.cancel_unfinished(id)
+    }
+
     pub fn refresh_download_url(&self, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {
         self.run(Duration::from_secs(60), self.downloads.refresh_url(id, url, options_json))?
     }
