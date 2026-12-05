@@ -20,7 +20,9 @@ export function noteAddedFrom(infoHash: string | null | undefined, from: AddedFr
   const torrentUrl = from.torrentUrl && /^https:\/\/[^\s/]/i.test(from.torrentUrl) ? from.torrentUrl : undefined;
   if (!pageUrl && !torrentUrl) return;
   try {
-    kvSet(KEY(infoHash), JSON.stringify({ pageUrl, torrentUrl }));
+    // Keep a link saved earlier (the search page link) when this call only knows the other one.
+    const before = addedFrom(infoHash);
+    kvSet(KEY(infoHash), JSON.stringify({ pageUrl: pageUrl ?? before.pageUrl, torrentUrl: torrentUrl ?? before.torrentUrl }));
   } catch {
     // The hint is a convenience; losing it changes nothing else.
   }

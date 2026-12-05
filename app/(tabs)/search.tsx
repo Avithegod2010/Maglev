@@ -373,7 +373,7 @@ export default function SearchScreen() {
         const ready = cached ? { ...r, magnet: cached } : await resolveResult(r, wait.signal);
         if (!r.magnet && !cached && ready.magnet) resolvedMagnets.current.set(r.infoHash, ready.magnet);
         // Stats: remember which source this came from for when it finishes.
-        noteAddedFrom(r.infoHash, { pageUrl: r.detailUrl, torrentUrl: r.torrentUrl });
+        noteAddedFrom(ready.infoHash, { pageUrl: r.detailUrl, torrentUrl: r.torrentUrl });
         noteOrigin(ready.magnet, { source: r.sources?.[0] ?? r.providerId, category: (r.category ?? category) === 'all' ? null : (r.category ?? category) });
         // With a debrid default (or one that can't be used now, or accounts not known yet) the one-tap add would reach
         // peers before the user chose: Add torrent makes that choice.

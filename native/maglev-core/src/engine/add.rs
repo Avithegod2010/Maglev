@@ -30,8 +30,10 @@ impl reqwest::dns::Resolve for PublicOnlyResolver {
 }
 
 /// Downloads a magnet's `xs` link. https only, at most `MAX_EXACT_SOURCE_REDIRECTS` redirects (each https and
-/// public), `MAX_EXACT_SOURCE_BYTES` of body. The caller checks the info hash.
-pub(super) async fn fetch_exact_source(url: &str) -> Result<Bytes, String> {
+/// public), `MAX_EXACT_SOURCE_BYTES` of body. With a proxy set, the fetch goes through it like every other
+/// connection, so the user's address is not shown to the `xs` server (the proxy resolves names itself). The caller
+/// checks the info hash.
+pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result<Bytes, String> {
     if !crate::source::is_fetchable_https(url) {
         return Err("not a public https link".into());
     }
@@ -46,13 +48,15 @@ pub(super) async fn fetch_exact_source(url: &str) -> Result<Bytes, String> {
             attempt.follow()
         }
     });
-    let client = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .redirect(policy)
         .dns_resolver(Arc::new(PublicOnlyResolver))
         .connect_timeout(Duration::from_secs(10))
-        .timeout(EXACT_SOURCE_TIMEOUT)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .timeout(EXACT_SOURCE_TIMEOUT);
+    if let Some(p) = proxy {
+        builder = builder.proxy(reqwest::Proxy::all(p).map_err(|e| e.to_string())?);
+    }
+    let client = builder.build().map_err(|e| e.to_string())?;
     let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));
@@ -123,10 +127,11 @@ impl MaglevEngine {
         // A short caller limit leaves room for the DHT lookup that follows a miss.
         let budget = limit.map(|l| l / 2).unwrap_or(EXACT_SOURCE_TIMEOUT).min(EXACT_SOURCE_TIMEOUT);
         let started = Instant::now();
+        let proxy = self.config.lock().proxy_url.clone();
         for url in &m.exact_sources {
             let left = budget.checked_sub(started.elapsed())?;
             let attempt = async {
-                let bytes = fetch_exact_source(url).await.ok()?;
+                let bytes = fetch_exact_source(url, proxy.as_deref()).await.ok()?;
                 let r = self.resolve_add(AddTorrent::from_bytes(bytes), Some(Duration::from_secs(10))).await.ok()?;
                 r.info_hash.eq_ignore_ascii_case(&m.info_hash).then_some(r)
             };

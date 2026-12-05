@@ -54,7 +54,7 @@ fn a_magnet_exact_source_is_never_fetched_from_http_or_the_local_network() {
         "https://[::1]/a.torrent",
         "ftp://example.com/a.torrent",
     ] {
-        assert!(rt.block_on(super::add::fetch_exact_source(url)).is_err(), "{url} was fetched");
+        assert!(rt.block_on(super::add::fetch_exact_source(url, None)).is_err(), "{url} was fetched");
     }
 }
 

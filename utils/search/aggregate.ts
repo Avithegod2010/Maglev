@@ -142,6 +142,8 @@ export function mergeResults(rows: SearchResult[], priority: string[]): MergedRe
       leechers: leech.length ? Math.max(...leech) : undefined,
       publishedAt: dates.length ? Math.min(...dates) : undefined,
       sizeBytes: best.sizeBytes ?? g.find((r) => r.sizeBytes !== undefined)?.sizeBytes,
+      // The winning row may lack the .torrent link another source gave for the same hash.
+      torrentUrl: best.torrentUrl ?? ordered.find((r) => r.torrentUrl)?.torrentUrl,
       sources,
     });
   }

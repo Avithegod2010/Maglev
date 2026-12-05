@@ -205,6 +205,8 @@ async function main() {
   merged = agg.mergeResults([mk('tpb', 10), mk('knaben', 10)], ['knaben', 'tpb']);
   check('tie goes to higher priority source', merged[0].providerId === 'knaben');
   merged = agg.mergeResults([mk('archive', undefined), mk('tpb', 3)], ['archive', 'tpb']);
+  const keepT = agg.mergeResults([mk('tpb', 9), mk('knaben', 2, { torrentUrl: 'https://k.test/a.torrent' })], ['tpb', 'knaben']);
+  check('mergeResults keeps a torrentUrl the winning row lacks', keepT[0].providerId === 'tpb' && keepT[0].torrentUrl === 'https://k.test/a.torrent');
   check('undefined seeders do not beat a count', merged[0].providerId === 'tpb' && merged[0].seeders === 3);
   merged = agg.mergeResults([mk('archive', 3, { name: 'Handbook by Rapha&euml;l Hertzog &ndash; 2nd &amp; final' })], ['archive']);
   check('names are entity-decoded (JSON providers too)', merged[0].name === 'Handbook by Raphaël Hertzog – 2nd & final', merged[0].name);
