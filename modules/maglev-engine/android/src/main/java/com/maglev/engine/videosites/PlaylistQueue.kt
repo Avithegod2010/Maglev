@@ -739,9 +739,10 @@ object PlaylistQueue {
                 update(c, qid, eid) { _, y -> markAdded(y, found) }
                 return
             }
-            // A magnet's hash is in its link. A .torrent link has none before it is fetched, and one cut off at `adding` that
-            // is not in Transfers is fetched again for the add, which may be a different file by now.
-            if (BatchRules.magnetHash(url) == null && (hash == null || recovering)) {
+            // A magnet's hash is in its link. A .torrent link has none before it is fetched, so it is fetched on every run (one
+            // cut off at `adding` that is not in Transfers too), and the copy read here is the one added: a saved hash is only
+            // ever the hash of a file this code added or is about to.
+            if (BatchRules.magnetHash(url) == null) {
                 if (!isRunning(c, qid)) return
                 val (local, fetchFailure) = EngineHost.fetchTorrentOnce(url)
                 if (local != url) temp = java.io.File(local)
@@ -757,7 +758,7 @@ object PlaylistQueue {
                 val changed = recovering && fetched != saved
                 if (changed) recovering = false
                 hash = fetched
-                if (!update(c, qid, eid) { _, y -> y.put("hash", fetched); if (changed) y.put("result", "waiting") }) return
+                if (fetched != saved && !update(c, qid, eid) { _, y -> y.put("hash", fetched); if (changed) y.put("result", "waiting") }) return
             }
             addTorrentEntry(c, q, qid, eid, source, hash ?: return, recovering)
         } finally {
