@@ -1,5 +1,7 @@
 import {
   AUTO_RETRY_DELAYS,
+  BOOST_LIMITS_MB,
+  DEFAULT_BOOST,
   DEFAULT_PEER_TIMEOUT_MINS,
   PEER_TIMEOUT_OPTIONS,
   DEFAULT_SETTINGS,
@@ -117,6 +119,19 @@ function sanitizeDebrid(v: unknown): MaglevSettings['debrid'] {
   };
 }
 
+/** Boost settings: tolerant read; a backup or old payload without them reads as off, 1 GB a day. */
+function sanitizeBoost(v: unknown): MaglevSettings['network']['boost'] {
+  const o = isPlainObject(v) ? v : {};
+  const day = typeof o.monthStartDay === 'number' && Number.isInteger(o.monthStartDay) ? o.monthStartDay : DEFAULT_BOOST.monthStartDay;
+  return {
+    enabled: o.enabled === true,
+    limitMb: typeof o.limitMb === 'number' && BOOST_LIMITS_MB.includes(o.limitMb) ? o.limitMb : DEFAULT_BOOST.limitMb,
+    period: o.period === 'month' ? 'month' : 'day',
+    monthStartDay: day >= 1 && day <= 31 ? day : DEFAULT_BOOST.monthStartDay,
+    chargingOnly: o.chargingOnly === true,
+  };
+}
+
 /** Every accent the app knows; anything else saved falls back to lime. */
 const ACCENT_NAMES: readonly AccentName[] = ['lime', 'cyan', 'pink', 'orange', 'violet', 'blue', 'amber', 'mint'];
 
@@ -137,6 +152,7 @@ export function migrateSettings(raw: unknown): MaglevSettings {
   if (merged.bandwidth.autoRetry !== 'off' && merged.bandwidth.autoRetry !== 'after') merged.bandwidth.autoRetry = 'after';
   if (!AUTO_RETRY_DELAYS.includes(merged.bandwidth.autoRetryDelayMin)) merged.bandwidth.autoRetryDelayMin = 5;
   if (!PEER_TIMEOUT_OPTIONS.includes(merged.bandwidth.peerTimeoutMins)) merged.bandwidth.peerTimeoutMins = DEFAULT_PEER_TIMEOUT_MINS;
+  merged.network.boost = sanitizeBoost(isPlainObject(body) && isPlainObject(body.network) ? body.network.boost : null);
   merged.debrid = sanitizeDebrid(isPlainObject(body) ? body.debrid : null);
   merged.subtitles = sanitizeSubtitles(isPlainObject(body) ? body.subtitles : null);
   merged.downloadFolder = sanitizeFolder(isPlainObject(body) ? body.downloadFolder : null);
@@ -198,6 +214,10 @@ export class MaglevSettingsStore {
         proxy: {
           ...this.settings.network.proxy,
           ...(patch.network?.proxy || {}),
+        },
+        boost: {
+          ...this.settings.network.boost,
+          ...(patch.network?.boost || {}),
         },
       },
       power: { ...this.settings.power, ...(patch.power || {}) },

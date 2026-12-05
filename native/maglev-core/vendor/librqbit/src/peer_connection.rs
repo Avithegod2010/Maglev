@@ -37,6 +37,10 @@ pub trait PeerConnectionHandler {
     fn on_connected(&self, _connection_time: Duration) {}
     /// MAGLEV PATCH: which transport won the outgoing connect race (counted per torrent).
     fn maglev_on_connect_kind(&self, _kind: ConnectionKind) {}
+    /// MAGLEV PATCH: false for a peer reached over mobile data: it is never unchoked and gets no piece data.
+    fn maglev_upload_allowed(&self) -> bool {
+        true
+    }
     fn should_send_bitfield(&self) -> bool;
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize>;
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()>;
@@ -342,14 +346,18 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 trace!("sent bitfield");
             }
 
-            let len = Message::Unchoke.serialize(&mut *write_buf, &Default::default)?;
-            with_timeout(
-                "writing",
-                rwtimeout,
-                write.write_all(&write_buf[..len]).map_err(Error::Write),
-            )
-            .await?;
-            trace!("sent unchoke");
+            // MAGLEV PATCH: a peer on mobile data stays choked (the state every connection starts in), so it never
+            // asks for pieces in the first place.
+            if self.handler.maglev_upload_allowed() {
+                let len = Message::Unchoke.serialize(&mut *write_buf, &Default::default)?;
+                with_timeout(
+                    "writing",
+                    rwtimeout,
+                    write.write_all(&write_buf[..len]).map_err(Error::Write),
+                )
+                .await?;
+                trace!("sent unchoke");
+            }
 
             let mut broadcast_closed = false;
 
@@ -403,6 +411,11 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                     WriterRequest::UtPex(ut_pex) => {
                         Message::Extended(ExtendedMessage::UtPex(ut_pex.as_borrowed()))
                             .serialize(&mut *write_buf, ext_msg_ids)?
+                    }
+                    // MAGLEV PATCH: the last guard: piece data is never written to a peer on mobile data, whoever
+                    // queued it.
+                    WriterRequest::ReadChunkRequest(_) if !self.handler.maglev_upload_allowed() => {
+                        continue;
                     }
                     WriterRequest::ReadChunkRequest(chunk) => {
                         #[allow(unused_mut)]

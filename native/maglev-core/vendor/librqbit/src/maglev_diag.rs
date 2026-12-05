@@ -186,7 +186,7 @@ impl ConnectDiagAtomic {
         match kind {
             ConnectionKind::Tcp => &f.connected_tcp,
             ConnectionKind::Utp => &f.connected_utp,
-            ConnectionKind::Socks => &f.connected_other,
+            ConnectionKind::Socks | ConnectionKind::Mobile => &f.connected_other,
         }
         .fetch_add(1, Relaxed);
     }
