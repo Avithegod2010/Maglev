@@ -484,13 +484,15 @@ class DownloadNoticeModelTest {
             mapOf("id" to "dl_5", "name" to "N", "state" to "needs_link"),
         )
         val items = m.items(torrents, downloads, listOf(DownloadNoticeModel.Reading("j1", "youtube.com", 1)))
-        assertEquals(listOf("t:abc", "t:def", "t:ghi", "d:dl_1", "d:dl_2", "d:dl_4", "v:j1"), items.map { it.key })
+        assertEquals(listOf("t:abc", "t:def", "t:ghi", "d:dl_1", "d:dl_2", "d:dl_4", "d:dl_5", "v:j1"), items.map { it.key })
         assertEquals(DownloadNoticeModel.Phase.PAUSED_RULE, items[1].phase)
         assertEquals(DownloadNoticeModel.Phase.PAUSED, items[2].phase)
         assertEquals(DownloadNoticeModel.Kind.VIDEO, items[3].kind)
         assertEquals(DownloadNoticeModel.Kind.LINK, items[4].kind)
         assertTrue(items[5].errored)
-        assertEquals(DownloadNoticeModel.Phase.READING, items[6].phase)
+        // Needs a new link: stopped, like an error.
+        assertTrue(items[6].errored)
+        assertEquals(DownloadNoticeModel.Phase.READING, items[7].phase)
     }
 
     @Test fun aTapOpensTheTorrentRouteForBothKinds() {
