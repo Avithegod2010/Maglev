@@ -112,6 +112,8 @@ Share or paste a YouTube, Instagram Reels, or X (Twitter) link and Maglev resolv
 2. **Pick a quality** from up to 8 qualities.
 3. **Download** as video, or as audio only (best quality, the original sound, Opus, M4A or MP3, with a bitrate list that shows each size), with pause and resume into `Download/Maglev` (new installs sort by type, so a video lands in `Download/Maglev/Videos`).
 
+**Photos.** An Instagram post with photos has a **Photo** choice that saves each picture at full size. A post with photos and videos opens on **All**, which saves every photo and every video, and you can tick just the ones you want. A Reel is only ever Video or Audio.
+
 Guides: [YouTube downloader for Android](https://harshdayal.dev/maglev/youtube-downloader-android) · [Instagram Reels downloader](https://harshdayal.dev/maglev/instagram-reels-downloader) · [X (Twitter) video downloader](https://harshdayal.dev/maglev/twitter-video-downloader)
 
 ---
@@ -169,6 +171,13 @@ Yes. Like 1DM+, Maglev downloads links and torrents and has a browser that detec
 <summary><strong>Can Maglev download YouTube, Instagram Reels, and X (Twitter) videos?</strong></summary>
 
 Yes. Paste or share a link (including YouTube Shorts and public Reels/posts) and pick a quality. `yt-dlp` updates once a day on Wi-Fi (**Settings → Video sites → Keep video sites working**). Videos behind a sign-in may fail with a sign-in prompt, and live streams or DRM-protected videos cannot be saved.
+
+</details>
+
+<details>
+<summary><strong>Can Maglev save photos?</strong></summary>
+
+Yes, from Instagram posts. Share or paste the post link and pick **Photo** to save the pictures at full size, one file each. A carousel lets you tick the photos you want. A post with photos and videos opens on **All**; you can switch to Video, Audio or Photo. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again.
 
 </details>
 

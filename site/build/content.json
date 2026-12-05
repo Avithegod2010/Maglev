@@ -53,6 +53,7 @@
         "Pick a video quality up to 4K, or save Audio only as Best quality, Original, Opus, M4A or MP3, choosing the bitrate from a list that shows each size",
         "Paste a playlist link and tick the videos you want, each shown with its picture, and Maglev queues the ticked ones",
         "An MP3 or Opus file gets title, uploader and cover art, and the site's subtitles can save next to the video",
+        "Save the photos of an Instagram post at full size with the Photo choice. A post with photos and videos opens on All, and you can tick just the items you want",
         "A link from any site yt-dlp can read is tried, not only the big ones",
         "Pick the sound language when a video has dubs, in its original language or your phone's",
         "A slow or stuck download can take another link: Change link keeps the file and carries on from where it stopped",
@@ -232,6 +233,10 @@
     [
       "Can Maglev download subtitles?",
       "Yes. Tap Find subtitles on a finished download or any video in a torrent's Files tab, or turn on Get subtitles for new videos in Settings > Subtitles to look them up as you add videos. Maglev has 21 free sources with no account (Gestdown and Subf2m are on by default, and 19 regional ones are switches), plus OpenSubtitles.com if you add your own free API key (a free account raises its limit from 5 to 20 downloads a day). It streams results live, lets you edit the search query, and can save clear matches for a whole season in one tap. Three sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish, and OpenSubtitles); the rest match by name."
+    ],
+    [
+      "Can Maglev save photos?",
+      "Yes, from Instagram posts. Share or paste the post link and pick Photo to save the pictures at full size, one file each. A carousel lets you tick the photos you want, and a post with photos and videos opens on All, which saves every photo and video. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again."
     ],
     [
       "Can Maglev download Instagram Reels?",
