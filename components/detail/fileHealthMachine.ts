@@ -5,7 +5,6 @@
 
 import { longerFileCopy } from '../../constants/copy.ts';
 
-export type HealthTagName = 'files_missing' | 'files_foreign' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
 export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck';
 
 /**

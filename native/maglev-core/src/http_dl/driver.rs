@@ -34,7 +34,7 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
-use super::content_disposition::{choose_name, sanitize_filename, unique_name};
+use super::content_disposition::{choose_name, has_extension, sanitize_filename, sniff_extension, unique_name, with_type_extension};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, judge_get, overruns, pace_delay,
@@ -1605,6 +1605,8 @@ pub struct ProbeResult {
     pub size: Option<u64>,
     pub resumable: bool,
     pub url_display: String,
+    /// The server's `Content-Type`, so the app can name a file whose link has no extension.
+    pub content_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1623,6 +1625,8 @@ enum ProbeFail {
     Refused(u16),
     Status(u16, Option<Duration>),
     Html,
+    /// The link is an HLS or DASH playlist: the app saves it as a stream.
+    Playlist,
     LocalRedirect,
     /// Not enough free storage space while preparing the type folder.
     Enospc,
@@ -1805,7 +1809,8 @@ impl Downloads {
         }
     }
 
-    fn save(&self) {
+    /// `false` when the list could not be written.
+    fn save(&self) -> bool {
         // One save at a time, snapshot and write together: two saves racing would let an older list land after a newer
         // one, and a removed download would come back after a restart.
         static SAVE_LOCK: Mutex<()> = Mutex::new(());
@@ -1816,12 +1821,17 @@ impl Downloads {
             downloads: self.inner.lock().records.values().map(persisted).collect(),
         };
         match serde_json::to_vec(&file) {
-            Ok(bytes) => {
-                if let Err(e) = write_atomic(&self.store_path(), &bytes) {
+            Ok(bytes) => match write_atomic(&self.store_path(), &bytes) {
+                Ok(()) => true,
+                Err(e) => {
                     warn!("could not save the downloads list: {e}");
+                    false
                 }
+            },
+            Err(e) => {
+                warn!("could not encode the downloads list: {e}");
+                false
             }
-            Err(e) => warn!("could not encode the downloads list: {e}"),
         }
     }
 
@@ -2583,6 +2593,7 @@ impl Downloads {
         let hdrs = LinkHeaders::from_options(&h);
         match probe_request(&client, clean.as_str(), auth.as_ref(), &hdrs).await {
             Ok(r) => Ok(ProbeResult {
+                content_type: r.content_type.clone(),
                 name: {
                     let n = opts.name.as_deref().map(sanitize_filename).unwrap_or(r.name);
                     match convert_ext(opts.audio_format.as_deref()) { Some(ext) => with_extension(&n, ext), None => n }
@@ -3052,7 +3063,7 @@ impl Downloads {
                 self.update(&id, |r, _| r.status = Some(s));
                 self.dispatch(&id, Event::ProbeStatus);
             }
-            Err(ProbeFail::Html) => {
+            Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
                 self.dispatch(&id, Event::ProbeHtml { url_looks_like_file: true });
             }
             Err(ProbeFail::LocalRedirect) => {
@@ -3147,7 +3158,7 @@ impl Downloads {
                     self.dispatch(&id, Event::HttpFatal);
                     return;
                 }
-                Err(ProbeFail::Html) => {
+                Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
                     self.dispatch(&id, Event::NotAFile);
                     return;
                 }
@@ -3842,6 +3853,51 @@ impl Downloads {
         self.finish(id, file);
     }
 
+    /// A finished file whose name has no extension gets one from its first bytes, before the machine renames it. The
+    /// new name is stored while the part file exists under both names (hard links), so a stop at any point leaves a
+    /// record that points at a part file that is there. Without links the name stays, and the finish rename picks
+    /// the extension in the same step that already moves the file.
+    fn name_from_content(&self, id: &str) {
+        let Some((folder, name)) = self.update(id, |r, _| {
+            (r.stream.is_none() && !r.extract_audio && !r.mux_needed && !r.name.is_empty() && !has_extension(&r.name))
+                .then(|| (PathBuf::from(&r.folder), r.name.clone()))
+        }).flatten() else {
+            return;
+        };
+        let Some(ext) = sniff_part(&folder, &name) else { return };
+        let leftovers: Vec<PathBuf>;
+        {
+            let mut guard = self.inner.lock();
+            let inner = &mut *guard;
+            let taken_by_others: Vec<String> = inner
+                .records
+                .values()
+                .filter(|r| r.id != id && !r.name.is_empty())
+                .map(|r| format!("{}\u{0}{}", r.folder, r.name))
+                .collect();
+            let Some(rec) = inner.records.get_mut(id) else { return };
+            if rec.name != name {
+                return;
+            }
+            let key = rec.folder.clone();
+            let new = unique_name(&format!("{name}.{ext}"), |n| {
+                final_path(&folder, n).exists()
+                    || part_path(&folder, n).exists()
+                    || taken_by_others.contains(&format!("{key}\u{0}{n}"))
+            });
+            let Some(l) = stage_name(&folder, &name, &new) else { return };
+            leftovers = l;
+            rec.name = new;
+        }
+        // The old names go only once the list on disk holds the new one; if the save failed, a later save writes it and
+        // the extra links cost no space.
+        if self.save() {
+            for f in leftovers {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+    }
+
     /// All bytes are in the part file. There is no checksum to compare (`expected_hash` is refused at add), so
     /// the machine goes `Verifying` to `Finished`, which renames the part file. When `extract_audio` is set, it
     /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track.
@@ -3852,6 +3908,7 @@ impl Downloads {
         }
         let extract = self.update(id, |r, _| r.extract_audio).unwrap_or(false);
         if !extract && self.state_of(id) == Some(State::Verifying) {
+            self.name_from_content(id);
             self.dispatch(id, Event::HashOk);
         }
     }
@@ -3881,7 +3938,10 @@ async fn probe_request(
     drop(resp);
     match classify_probe(status, &headers, &final_url) {
         ProbeVerdict::Ok(info) => {
-            let name = choose_name(headers.content_disposition.as_deref(), &final_url);
+            let name = with_type_extension(
+                &choose_name(headers.content_disposition.as_deref(), &final_url),
+                headers.content_type.as_deref(),
+            );
             let ranges_ok = segments::parts_probe_ok(&info, &headers);
             Ok(ProbeReply { info, ranges_ok, name, final_url: display_url(&final_url), content_type: headers.content_type })
         }
@@ -3889,6 +3949,7 @@ async fn probe_request(
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),
         ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, None)),
         ProbeVerdict::Html => Err(ProbeFail::Html),
+        ProbeVerdict::Stream => Err(ProbeFail::Playlist),
     }
 }
 
@@ -3994,6 +4055,7 @@ fn probe_error(f: ProbeFail) -> EngineError {
             },
         ),
         ProbeFail::Html => EngineError::new(ErrorCode::NotAFile, "This link opens a web page, not a file."),
+        ProbeFail::Playlist => EngineError::new(ErrorCode::IsStream, "This link is a video stream, not a file."),
         ProbeFail::LocalRedirect => EngineError::new(ErrorCode::LocalRedirect, LOCAL_REDIRECT_COPY),
         ProbeFail::LanAddress => EngineError::new(ErrorCode::LanAddress, LAN_ADDRESS_COPY),
         ProbeFail::Enospc => EngineError::new(ErrorCode::DiskFull, "Not enough free storage space"),
@@ -4023,7 +4085,14 @@ fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
     let old = rec.name.clone();
     // A stream that couldn't be rewrapped into an MP4 (`finish_mux` cleared `mux_needed`) keeps its bytes as they came:
     // an MPEG-TS file, so it takes the `.ts` name it would have had without the rewrap.
-    let wanted = if rec.remux_to_mp4 { rec.ts_fallback.clone().unwrap_or_else(|| ts_name(&old)) } else { old.clone() };
+    let wanted = if rec.remux_to_mp4 {
+        rec.ts_fallback.clone().unwrap_or_else(|| ts_name(&old))
+    } else if rec.stream.is_none() && !has_extension(&old) {
+        // Last look: a name that still has no extension takes one from the file's first bytes.
+        sniff_part(&folder, &old).map_or_else(|| old.clone(), |ext| format!("{old}.{ext}"))
+    } else {
+        old.clone()
+    };
     let name = if rec.remux_to_mp4 && !part.exists() && final_path(&folder, &wanted).is_file() {
         // The rename was done before Android closed Maglev, and the list was saved with the `.ts` name first.
         wanted
@@ -4044,6 +4113,39 @@ fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
     rec.name = name;
     rec.held = rec.size.unwrap_or(rec.held);
     Ok(())
+}
+
+/// Makes the part file and its sidecar exist under `new` as well as `old` (hard links), and returns the old paths to
+/// remove once the saved list holds `new`. `None`, with nothing changed, when a link can't be made: a move instead
+/// would leave the saved record pointing at a name that is gone until the next save.
+fn stage_name(folder: &Path, old: &str, new: &str) -> Option<Vec<PathBuf>> {
+    let (old_part, new_part) = (part_path(folder, old), part_path(folder, new));
+    std::fs::hard_link(&old_part, &new_part).ok()?;
+    let mut leftovers = vec![old_part];
+    let (old_side, new_side) = (sidecar_path(folder, old), sidecar_path(folder, new));
+    if old_side.exists() {
+        if std::fs::hard_link(&old_side, &new_side).is_err() {
+            let _ = std::fs::remove_file(&new_part);
+            return None;
+        }
+        leftovers.push(old_side);
+    }
+    Some(leftovers)
+}
+
+/// The extension of the part file's content, read from its first bytes.
+fn sniff_part(folder: &Path, name: &str) -> Option<&'static str> {
+    use std::io::Read;
+    let mut buf = [0u8; 512];
+    let mut f = File::open(part_path(folder, name)).ok()?;
+    let mut got = 0;
+    while got < buf.len() {
+        match f.read(&mut buf[got..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => got += n,
+        }
+    }
+    sniff_extension(&buf[..got])
 }
 
 /// `Film 1080p.mp4` -> `Film 1080p.ts`: the name a stream keeps when its rewrap into an MP4 falls back.
@@ -4347,6 +4449,104 @@ mod tests {
         assert_eq!(std::fs::read(d.join("a.bin")).unwrap(), b"other");
         assert!(!d.join("a.bin.part").exists());
         assert!(!d.join("a.bin.maglev-dl.json").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn finish_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("maglev-dl-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn finish_with(d: &Path, name: &str, bytes: &[u8]) -> String {
+        std::fs::write(part_path(d, name), bytes).unwrap();
+        let mut rec = DlRecord { name: name.into(), folder: d.to_string_lossy().into_owned(), size: Some(bytes.len() as u64), ..DlRecord::default() };
+        finish_files(&mut rec).unwrap();
+        rec.name
+    }
+
+    #[test]
+    fn finishing_gives_a_bare_name_the_extension_of_its_bytes() {
+        let d = finish_dir("finish-sniff");
+        let mut ts = vec![0u8; 400];
+        for i in [0, 188, 376] {
+            ts[i] = 0x47;
+        }
+        let mut mp4 = vec![0, 0, 0, 0x18];
+        mp4.extend_from_slice(b"ftypisom");
+        let mut m4a = vec![0, 0, 0, 0x18];
+        m4a.extend_from_slice(b"ftypM4A ");
+        let mut webm = vec![0x1A, 0x45, 0xDF, 0xA3, 0x9F];
+        webm.extend_from_slice(b"webm");
+        let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+            ("video", mp4, "video.mp4"),
+            ("песня", m4a, "песня.m4a"),
+            ("動画", ts, "動画.ts"),
+            ("a", b"ID3\x04\0\0\0".to_vec(), "a.mp3"),
+            ("b", vec![0xFF, 0xF1, 0x50, 0x80], "b.aac"),
+            ("c", webm, "c.webm"),
+            ("d", b"OggS\0\x02".to_vec(), "d.ogg"),
+            ("e", b"fLaC\0".to_vec(), "e.flac"),
+            ("f", vec![0xFF, 0xD8, 0xFF, 0xE0], "f.jpg"),
+            ("g", vec![0x89, b'P', b'N', b'G'], "g.png"),
+            ("h", b"GIF89a".to_vec(), "h.gif"),
+            ("i", b"RIFF\x24\0\0\0WEBPVP8 ".to_vec(), "i.webp"),
+            ("j", b"%PDF-1.4".to_vec(), "j.pdf"),
+            ("k", vec![b'P', b'K', 3, 4], "k.zip"),
+        ];
+        for (name, bytes, want) in cases {
+            assert_eq!(finish_with(&d, name, &bytes), want);
+            assert!(final_path(&d, want).is_file());
+            assert!(!part_path(&d, name).exists());
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn finishing_never_renames_a_name_that_has_an_extension_or_an_unknown_start() {
+        let d = finish_dir("finish-keep");
+        assert_eq!(finish_with(&d, "clip.bin", b"%PDF-1.4"), "clip.bin");
+        assert_eq!(finish_with(&d, "movie.mkv", &[0xFF, 0xD8, 0xFF]), "movie.mkv");
+        assert_eq!(finish_with(&d, "notes", b"just text"), "notes");
+        // A taken name gets a number before the new extension, never a second extension.
+        std::fs::write(final_path(&d, "video.mp4"), b"x").unwrap();
+        let mut mp4 = vec![0, 0, 0, 0x18];
+        mp4.extend_from_slice(b"ftypisom");
+        assert_eq!(finish_with(&d, "video", &mp4), "video (1).mp4");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_stop_while_the_new_name_is_stored_leaves_a_part_file_under_the_stored_name() {
+        let d = finish_dir("finish-stage");
+        std::fs::write(part_path(&d, "clip"), b"abc").unwrap();
+        std::fs::write(sidecar_path(&d, "clip"), b"{}").unwrap();
+        let leftovers = stage_name(&d, "clip", "clip.mp4").unwrap();
+        // Stopped before the record was saved: the old name is still whole.
+        assert_eq!(std::fs::read(part_path(&d, "clip")).unwrap(), b"abc");
+        assert!(sidecar_path(&d, "clip").exists());
+        // Stopped after the save, before the old names went: the new name is whole too.
+        assert_eq!(std::fs::read(part_path(&d, "clip.mp4")).unwrap(), b"abc");
+        assert!(sidecar_path(&d, "clip.mp4").exists());
+        for f in leftovers {
+            let _ = std::fs::remove_file(f);
+        }
+        assert!(!part_path(&d, "clip").exists());
+        assert_eq!(std::fs::read(part_path(&d, "clip.mp4")).unwrap(), b"abc");
+        assert!(stage_name(&d, "missing", "missing.mp4").is_none());
+        // A link that can't be made changes nothing: the old name stays whole and no half-made new name is left.
+        std::fs::write(part_path(&d, "talk"), b"xyz").unwrap();
+        std::fs::write(sidecar_path(&d, "talk"), b"{}").unwrap();
+        std::fs::write(sidecar_path(&d, "talk.mp3"), b"other").unwrap();
+        assert!(stage_name(&d, "talk", "talk.mp3").is_none());
+        assert_eq!(std::fs::read(part_path(&d, "talk")).unwrap(), b"xyz");
+        assert!(sidecar_path(&d, "talk").exists());
+        assert!(!part_path(&d, "talk.mp3").exists());
+        std::fs::write(part_path(&d, "talk.ogg"), b"other").unwrap();
+        assert!(stage_name(&d, "talk", "talk.ogg").is_none());
+        assert_eq!(std::fs::read(part_path(&d, "talk")).unwrap(), b"xyz");
+        assert_eq!(std::fs::read(part_path(&d, "talk.ogg")).unwrap(), b"other");
         let _ = std::fs::remove_dir_all(&d);
     }
 

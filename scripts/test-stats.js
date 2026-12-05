@@ -12,11 +12,18 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function fakeDb() {
   const d = new DatabaseSync(':memory:');
-  return {
+  // One connection stands in for the app's exclusive one: an overlapping tx fails here as it would there.
+  const self = {
     exec: async (sql) => { d.exec(sql); },
     run: async (sql, p = []) => ({ changes: Number(d.prepare(sql).run(...p).changes) }),
     all: async (sql, p = []) => d.prepare(sql).all(...p).map((r) => ({ ...r })),
+    raw: d,
+    tx: async (fn) => {
+      d.exec('BEGIN IMMEDIATE');
+      try { const r = await fn(self); d.exec('COMMIT'); return r; } catch (e) { d.exec('ROLLBACK'); throw e; }
+    },
   };
+  return self;
 }
 const T0 = Date.UTC(2026, 10, 16, 12, 0, 0); // 2026-11-16 12:00 UTC
 const S = (ms) => Math.floor(ms / 1000);
@@ -156,17 +163,15 @@ async function main() {
     const dbx = fakeDb();
     await Schema.migrate(dbx);
     const st = Store.createStatsStore(dbx, () => ({ keepStats: keep, mobileLimitMb: null }));
-    let baseline = null;
     let now = T0;
     const r = Rec.createRecorder({
       store: st,
       prefs: () => ({ keepStats: keep, mobileLimitMb: null }),
-      baselineIO: { load: () => baseline, save: (x) => { baseline = x; } },
       origin: () => ({ source: null, category: null }),
       now: () => now,
       tz: () => 0,
     });
-    return { dbx, st, r, setNow: (n) => { now = n; }, getBaseline: () => baseline };
+    return { dbx, st, r, setNow: (n) => { now = n; }, getBaseline: () => st.getBaseline() };
   };
   const off = await mkRecorder(false);
   await off.r.onSnapshot([tsnap({ activeSecs: 3, sessionBytes: 5 })], []);
@@ -174,7 +179,7 @@ async function main() {
   await off.r.onSnapshot([tsnap({ activeSecs: 9, sessionBytes: 5000, finishedAt: S(T0), bytesWifi: 1 })], []);
   check('keepStats off: no records', (await off.st.listRecords()).length === 0);
   check('keepStats off: no daily', (await off.st.listDaily()).length === 0);
-  check('keepStats off: baseline cleared', off.getBaseline() === null);
+  check('keepStats off: baseline cleared', (await off.getBaseline()) === null);
 
   const on = await mkRecorder(true);
   await on.r.onSnapshot([tsnap({ sessionBytes: 0 })], []);
@@ -195,6 +200,117 @@ async function main() {
   on.setNow(T0 + 200000);
   await on.r.onSnapshot([tsnap({ sessionBytes: 1000, activeSecs: 20, finishedAt: S(T0) + 71, bytesWifi: 1000, uploadedBytes: 3 })], []);
   check('replayed snapshots do not duplicate', (await on.st.listRecords()).length === 1 && (await on.st.listDaily())[0].finished === 1);
+
+  // ---- schema 3, the queue, the finish write, the baseline in the database
+  const Media = await import('../utils/stats/media.ts');
+  check('media: table by extension', ['a.MP4', 'b.mkv', 'c.mp3', 'd.opus', 'e.jpg', 'f.zip', 'g'].map((n) => Media.mediaOf(n, null)).join() === 'video,video,audio,audio,photo,file,file');
+  check('media: a tagged format wins', Media.mediaOf('x.bin', '1080p') === 'video' && Media.mediaOf('x.bin', 'm4a') === 'audio' && Media.photoFormatOf('x.JPG') === 'jpeg' && Media.photoFormatOf('x.mp4') === null);
+
+  const v2 = fakeDb();
+  for (const step of Schema.MIGRATIONS.slice(0, 2).flat()) await (typeof step === 'string' ? v2.exec(step) : step(v2));
+  await v2.exec('PRAGMA user_version = 2');
+  const oldRow = (id, name) => v2.run('INSERT INTO stats (id, kind, name, finished_at) VALUES (?, ?, ?, 5)', [id, 'link', name]);
+  await oldRow('o1', 'clip.mp4'); await oldRow('o2', 'pic.jpg'); await oldRow('o3', 'data.zip');
+  await Schema.migrate(v2);
+  await Schema.migrate(v2);
+  const cols = (t) => v2.all(`PRAGMA table_info(${t})`).then((r) => r.map((c) => c.name));
+  const statsCols = await cols('stats');
+  const dayCols = await cols('stats_daily');
+  check('v3 adds the row columns', ['via', 'host', 'media', 'format', 'duration_secs', 'batch', 'boost_mobile_bytes', 'no_site'].every((c) => statsCols.includes(c)));
+  check('v3 adds the day columns', ['torrent_downloaded', 'blocked', 'blocked_trackers', 'cookies_hidden'].every((c) => dayCols.includes(c)));
+  const t3 = (await v2.all("SELECT name FROM sqlite_master WHERE type='table'")).map((r) => r.name);
+  check('v3 adds the new tables', ['stats_monthly_part', 'stats_monthly_best', 'stats_milestones', 'stats_meta'].every((t) => t3.includes(t)));
+  check('v3 is the version', (await v2.all('PRAGMA user_version'))[0].user_version === 3 && Schema.STATS_VERSION === 3);
+  const bf = await v2.all('SELECT id, media, format FROM stats ORDER BY id');
+  check('old rows get media, photos get a format', eq(bf.map((r) => [r.media, r.format]), [['video', null], ['photo', 'jpeg'], ['file', null]]), JSON.stringify(bf));
+  check('old rows keep via empty (shown as unknown)', (await v2.all('SELECT via FROM stats WHERE via IS NOT NULL')).length === 0);
+
+  // a crash after the columns but before the version bump: the next start finishes cleanly
+  const half3 = fakeDb();
+  for (const step of Schema.MIGRATIONS.slice(0, 2).flat()) await (typeof step === 'string' ? half3.exec(step) : step(half3));
+  await half3.exec('PRAGMA user_version = 2');
+  await half3.exec('ALTER TABLE stats ADD COLUMN via TEXT');
+  let threw3 = false;
+  try { await Schema.migrate(half3); } catch { threw3 = true; }
+  check('a half-applied v3 finishes on the next start', !threw3 && (await half3.all('PRAGMA user_version'))[0].user_version === 3);
+  // a failing step rolls the whole version back, version bump included
+  const bad = fakeDb();
+  for (const step of Schema.MIGRATIONS.slice(0, 2).flat()) await (typeof step === 'string' ? bad.exec(step) : step(bad));
+  await bad.exec('PRAGMA user_version = 2');
+  const badTx = { ...bad, exec: async (q) => { if (q.includes('stats_milestones')) throw new Error('boom'); return bad.exec(q); } };
+  badTx.tx = (fn) => bad.tx(() => fn(badTx));
+  let failedMig = false;
+  try { await Schema.migrate(badTx); } catch { failedMig = true; }
+  const badCols = (await bad.all('PRAGMA table_info(stats)')).map((c) => c.name);
+  check('a failed migration changes nothing', failedMig && (await bad.all('PRAGMA user_version'))[0].user_version === 2 && !badCols.includes('via'));
+
+  // baseline moves from the old slot into stats_meta
+  const bm = fakeDb();
+  await Schema.migrate(bm);
+  let slot = JSON.stringify({ h1: { d: 1, u: 0, w: 1, m: 0, fin: 0, err: 0, r: 0 } });
+  const kv = { get: () => slot, clear: () => { slot = ''; } };
+  await Schema.moveBaseline(bm, kv);
+  check('baseline copied then the old slot cleared', slot === '' && (await Store.createStatsStore(bm, () => ({})).getBaseline()).h1.d === 1);
+  slot = JSON.stringify({ stale: { d: 9 } });
+  await Schema.moveBaseline(bm, kv);
+  check('a copy that already exists is not overwritten (crash between copy and clear)', slot === '' && (await Store.createStatsStore(bm, () => ({})).getBaseline()).h1 !== undefined);
+  slot = 'not json';
+  const bm2 = fakeDb();
+  await Schema.migrate(bm2);
+  await Schema.moveBaseline(bm2, kv);
+  check('a junk old baseline is cleared, not copied', slot === '' && (await Store.createStatsStore(bm2, () => ({})).getBaseline()) === null);
+
+  // commitPlan: rows, day +1, day counts and baseline together; replay counts once; a stale generation writes nothing
+  const dc = fakeDb();
+  await Schema.migrate(dc);
+  const sc = Store.createStatsStore(dc, () => ({ keepStats: true, mobileLimitMb: null }));
+  const baseA = { x: { d: 1, u: 0, w: 1, m: 0, fin: 0, err: 0, r: 0 } };
+  const planA = { gen: sc.gen(), tz: 0, finished: [{ ...rec, id: 'c1', via: 'video', host: 'example.com', media: 'video', format: '1080p', durationSecs: 60, batch: 'b1', boostMobileBytes: 7, noSite: 0 }], days: [{ day: '2026-11-16', counts: { downloaded: 5, torrentDownloaded: 3, blocked: 4 } }], baseline: baseA };
+  check('commitPlan writes', (await sc.commitPlan(planA)) === true);
+  const cr = (await sc.listRecords())[0];
+  const d1 = (await sc.listDaily())[0];
+  check('the row carries the new columns', cr.via === 'video' && cr.host === 'example.com' && cr.format === '1080p' && cr.durationSecs === 60 && cr.batch === 'b1' && cr.boostMobileBytes === 7);
+  check('the day got +1, the deltas, the torrent part and the blocked count', d1.finished === 1 && d1.downloaded === 5 && (await dc.all('SELECT torrent_downloaded t, blocked b FROM stats_daily')).every((r) => r.t === 3 && r.b === 4));
+  check('the baseline is in the same commit', eq(await sc.getBaseline(), baseA));
+  await sc.commitPlan({ ...planA, days: [], baseline: { y: baseA.x } });
+  check('replaying a finish adds its +1 once', (await sc.listDaily())[0].finished === 1 && (await sc.listRecords()).length === 1 && eq(Object.keys(await sc.getBaseline()), ['y']));
+  const badPlan = { gen: sc.gen(), tz: 0, finished: [{ ...rec, id: 'c2' }, { ...rec, id: 'c3' }], days: [{ day: '2026-11-17', counts: { downloaded: 1 } }], baseline: { z: 1n } }; // the baseline cannot be written, after the rows were
+  let planThrew = false;
+  try { await sc.commitPlan(badPlan); } catch { planThrew = true; }
+  check('a failed finish write leaves no row, no day and the old baseline', planThrew && (await sc.listRecords()).length === 1 && (await sc.listDaily()).length === 1 && eq(Object.keys(await sc.getBaseline()), ['y']));
+  const g0 = sc.gen();
+  sc.bumpGen();
+  check('a plan from before Forget is dropped', (await sc.commitPlan({ ...planA, gen: g0, finished: [{ ...rec, id: 'c9' }] })) === false && (await sc.listRecords()).length === 1);
+
+  // the queue: overlapping writes take turns (the fake connection refuses a second open transaction)
+  const dq = fakeDb();
+  await Schema.migrate(dq);
+  const sq = Store.createStatsStore(dq, () => ({ keepStats: true, mobileLimitMb: null }));
+  const order = [];
+  await Promise.all([
+    sq.addDaily('2026-11-16', { downloaded: 1 }).then(() => order.push(1)),
+    sq.commitPlan({ gen: sq.gen(), tz: 0, finished: [{ ...rec, id: 'q1' }], days: [], baseline: {} }).then(() => order.push(2)),
+    sq.foldOld(T0).then(() => order.push(3)),
+    sq.setBaseline({ k: baseA.x }).then(() => order.push(4)),
+    sq.exportSection().then((x) => order.push(x.records.length === 1 ? 5 : 'bad')),
+    sq.addDaily('2026-11-16', { downloaded: 1 }).then(() => order.push(6)),
+  ]);
+  check('writes and reads run one at a time, in order', eq(order, [1, 2, 3, 4, 5, 6]), JSON.stringify(order));
+  check('a failed queue item does not block the next', await (async () => { await sq.serial(async () => { throw new Error('x'); }).catch(() => {}); return (await sq.serial(async () => 7)) === 7; })());
+
+  // the recorder: one finish is one commit; media from the file name; torrent bytes split out; hooks stay stubs
+  const rf = await mkRecorder(true);
+  await rf.r.onSnapshot([tsnap({ sessionBytes: 0, mainFile: 'show.mkv' })], [lsnap({ id: 'd7', name: 'song.mp3' })]);
+  rf.setNow(T0 + 1000);
+  await rf.r.onSnapshot([tsnap({ sessionBytes: 400, bytesWifi: 400, activeSecs: 5, finishedAt: S(T0) + 1, mainFile: 'show.mkv' })], [lsnap({ id: 'd7', name: 'song.mp3', sessionBytes: 100, bytesWifi: 100, activeSecs: 2, finishedAt: S(T0) + 1 })]);
+  const fr = await rf.st.listRecords();
+  check('finish rows carry media and unknown via', fr.length === 2 && fr.find((r) => r.id === 'h1').media === 'video' && fr.find((r) => r.id === 'd7').media === 'audio' && fr.every((r) => r.via === null && r.host === null));
+  const rd = await rf.dbx.all('SELECT downloaded, torrent_downloaded t, blocked, finished FROM stats_daily');
+  check('the torrent part of the day is only the torrent bytes', rd.length === 1 && rd[0].downloaded === 500 && rd[0].t === 400 && rd[0].blocked === 0 && rd[0].finished === 2, JSON.stringify(rd));
+  check('the baseline lives in the database after a finish', Object.keys((await rf.getBaseline()) ?? {}).sort().join() === 'd7,h1');
+  const Blk = await import('../utils/stats/blocker.ts');
+  const Der = await import('../utils/stats/derive.ts');
+  check('hook stubs return unknown and 0', Blk.takeBlocked() === 0 && eq(Der.deriveStats({}, {}), { via: null, host: null, format: null, durationSecs: null, batch: null, boostMobileBytes: 0, noSite: 0 }));
 
   // ---- origin tags
   check('originKey magnet', Src.originKey('magnet:?xt=urn:btih:' + 'AB'.repeat(20) + '&dn=x') === 'h:' + 'ab'.repeat(20));

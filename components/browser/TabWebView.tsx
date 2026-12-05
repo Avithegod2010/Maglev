@@ -18,6 +18,7 @@ import {
   type BrowserPopupBlockedEvent,
   type BrowserPopupRequestEvent,
   type BrowserRefusedEvent,
+  type BrowserReloadStateEvent,
   type MaglevBrowserRef,
 } from 'maglev-engine';
 import type { PopupPolicy } from '../../utils/prefs/browser';
@@ -46,6 +47,7 @@ export type TabHandlers = {
   onFindResult(id: string, e: BrowserFindResultEvent): void;
   onMediaHit(id: string, e: BrowserMediaHitEvent): void;
   onBlockedPage(id: string, e: BrowserBlockedPageEvent): void;
+  onReloadState(id: string, e: BrowserReloadStateEvent): void;
 };
 
 export interface TabWebViewProps {
@@ -66,6 +68,7 @@ export interface TabWebViewProps {
   popupAllowHosts: string[];
   /** Sites whose pop-ups are always refused. */
   popupBlockHosts: string[];
+  redirectBlockHosts: string[];
   /** Pull down at the top of the page to reload it. */
   pullToRefresh: boolean;
   /** Refuse third-party cookies (Settings › Browser › Privacy). Optional: defaults to true, today's behaviour. */
@@ -147,7 +150,7 @@ export function PageSlot({ slot, offset, pageWidth, pointerEvents, children }: P
  * ignores touches but stays mounted, so switching back is instant. A neighbour of the active tab is shown beside it
  * during a swipe, still paused (native `active` false) and without touches.
  */
-export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, popupPolicy, popupAllowHosts, popupBlockHosts, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, darkPages, handlers: h, register }: TabWebViewProps) {
+export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, darkPages, handlers: h, register }: TabWebViewProps) {
   const ref = useRef<MaglevBrowserRef>(null);
   useEffect(() => {
     register(id, ref);
@@ -169,6 +172,7 @@ export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth
       popupPolicy={popupPolicy}
       popupAllowHosts={popupAllowHosts}
       popupBlockHosts={popupBlockHosts}
+      redirectBlockHosts={redirectBlockHosts}
       pullToRefresh={pullToRefresh}
       blockThirdPartyCookies={blockThirdPartyCookies}
       httpsFirst={httpsFirst}
@@ -193,6 +197,7 @@ export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth
       onFindResult={(e) => h.onFindResult(id, e)}
       onMediaHit={(e) => h.onMediaHit(id, e)}
       onBlockedPage={(e) => h.onBlockedPage(id, e)}
+      onReloadState={(e) => h.onReloadState(id, e)}
     />
     </PageSlot>
   );
