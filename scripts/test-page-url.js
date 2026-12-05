@@ -33,7 +33,7 @@ check('snake/camel converter maps pageUrl <-> page_url', (() => {
 
 const rs = read('native/maglev-core/src/http_dl/driver.rs');
 const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
-check('rust: DownloadOptions.page_url', /pub page_url: Option<String>,\n\s*\/\/\/ Save an HLS/.test(rs));
+check('rust: DownloadOptions.page_url', /pub page_url: Option<String>,[\s\S]{0,600}?\/\/\/ Save an HLS/.test(rs));
 check('rust: DlRecord.page_url is #[serde(default)]', /#\[serde\(default\)\]\n\s*pub page_url: Option<String>,/.test(rs));
 check('rust: persisted() applies the secret-query rule to the page URL', /r\.page_url = r\.page_url\.as_deref\(\)\.and_then\(persisted_page_url\)/.test(rs) && /has_secret_query\(url\) \|\| login/.test(rs));
 check('rust: snapshots return page_url', /"page_url": r\.page_url,/.test(rs));

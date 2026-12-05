@@ -5,7 +5,7 @@ import { maglevEngine, type SignInMode, type VideoQueue } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
-import { PLAYLIST_COPY as C, signInCopy } from '../constants/copy';
+import { PLAYLIST_COPY as C, linkBatchCopy as BC, signInCopy } from '../constants/copy';
 import { Button, EmptyBlock, ListRow, ProgressBar, Screen, Sheet, TextField, Toggle } from '../components/ui';
 import { SignInErrorBlock } from '../components/videoSites/SignInBlock';
 import { isSignInCode } from '../utils/signIn';
@@ -17,7 +17,7 @@ import {
   PLAYLIST_QUALITIES, addedCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
   rangeIndexes, retryableEntries, type PlaylistQuality, type VideoPlaylistEntry,
 } from '../utils/videoPlaylist';
-import { listStoppedLine } from '../components/transfers/VideoWorkBanners';
+import { batchDone, listStoppedLine } from '../components/transfers/VideoWorkBanners';
 
 /** The playlist's own page size: Kotlin reads 100 entries from `start`. */
 const PAGE = 100;
@@ -438,8 +438,10 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const [refused, setRefused] = useState(false);
   const reload = useRef<() => void>(() => {});
 
-  const running = queue?.state === 'running';
+  // A batch is also live while it waits for Wi-Fi and while it removes what Undo took back.
+  const running = queue?.state === 'running' || queue?.state === 'waitingNetwork' || queue?.state === 'undoing';
   const settled = queue !== null && !running;
+  const isBatch = !!queue?.batch;
 
   useEffect(() => {
     let alive = true;
@@ -462,9 +464,16 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
         setGone(true);
         return;
       }
-      setQueue(found);
+      // The list carries a batch's counts only; its entries come from the one-queue call.
+      let shown = found;
+      if (found.batch) {
+        const full = await maglevEngine.linkQueueGet(id);
+        if (!alive) return;
+        if (full.ok) shown = full.queue;
+      }
+      setQueue(shown);
       // An ended queue never changes again, so polling stops with it.
-      if (found.state === 'running') timer = setTimeout(() => void tick(), POLL_MS);
+      if (found.state === 'running' || found.state === 'waitingNetwork' || found.state === 'undoing') timer = setTimeout(() => void tick(), POLL_MS);
     };
     reload.current = () => {
       if (timer) clearTimeout(timer);
@@ -553,20 +562,31 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
     );
   }
 
-  const added = addedCount(queue.entries);
-  const needAccount = needAccountCount(queue);
-  const stoppedLine = listStoppedLine(queue);
-  const retryable = retryableEntries(queue.entries, queue.state).length;
-  const headline = running
-    ? C.adding(Math.min(queue.done + 1, queue.total), queue.total)
-    : queue.state === 'full'
-      ? C.summary.full(added, queue.total)
-      : queue.state === 'stopped'
-        ? C.summary.stopped(added, queue.total)
-        : C.summary.done(added, queue.total, retryable);
+  const added = isBatch ? queue.counts?.added ?? addedCount(queue.entries) : addedCount(queue.entries);
+  const needAccount = isBatch ? 0 : needAccountCount(queue);
+  const sites = Object.keys(queue.stoppedSites ?? {});
+  const stoppedLine = isBatch ? (sites.length ? sites.map((site) => BC.siteStopped(site)).join(' ') : null) : listStoppedLine(queue);
+  // A batch's Try again would start a playlist queue, so only a playlist queue offers it.
+  const retryable = isBatch ? 0 : retryableEntries(queue.entries, queue.state).length;
+  const batchFailed = (queue.counts?.failed ?? 0) + (queue.counts?.timeout ?? 0);
+  const headline = isBatch
+    ? queue.state === 'undone'
+      ? BC.summaryUndone
+      : queue.state === 'undoing'
+        ? BC.line.removing
+        : running
+          ? BC.line.adding(batchDone(queue), queue.total)
+          : BC.summary(added, queue.total, batchFailed)
+    : running
+      ? C.adding(Math.min(queue.done + 1, queue.total), queue.total)
+      : queue.state === 'full'
+        ? C.summary.full(added, queue.total)
+        : queue.state === 'stopped'
+          ? C.summary.stopped(added, queue.total)
+          : C.summary.done(added, queue.total, retryable);
 
   return (
-    <Screen title={queue.title || C.title} onBack={onClose}>
+    <Screen title={isBatch ? BC.detailsTitle : queue.title || C.title} onBack={onClose}>
       <FlatList
         data={queue.entries}
         keyExtractor={(e, i) => `${e.id}-${i}`}
@@ -585,7 +605,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
           return (
             <View style={styles.resultRow}>
               <Text style={styles.rowTitle} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
-              <Text style={[styles.rowMeta, failed && styles.failed]}>{entryResultLabel(item, C.results)}</Text>
+              <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed && item.code === 'NOT_A_FILE' ? BC.notAFile : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
             </View>
           );
         }}

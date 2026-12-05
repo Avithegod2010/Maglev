@@ -37,6 +37,7 @@ interface Item extends Omit<DownloadSnapshot, 'downLimitBps'> {
   url: string;
   limit: number;
   pageUrl?: string | null;
+  origin?: string | null;
   /** Ticks left in `resolving` before the probe answers. */
   resolveTicks: number;
   probeFail: { code: EngineErrorCode; message: string; httpStatus?: number } | null;
@@ -133,6 +134,7 @@ export class MockDownloads {
         pausedBy: i.state === 'paused' ? i.pausedBy : null,
         allowedAnyway: i.allowedAnyway === true,
         pageUrl: i.pageUrl ?? null,
+        origin: i.origin ?? null,
         ...(i.fromRead ? { fromRead: true } : {}),
         ...(i.extractAudio ? { extractAudio: true } : {}),
         size: i.size,
@@ -232,6 +234,7 @@ export class MockDownloads {
       notice: null,
       limit: options?.downLimitBps ?? 0,
       pageUrl: cleanPageUrl(options?.pageUrl),
+      origin: options?.origin ?? null,
       ...(options?.fromRead && cleanPageUrl(options?.pageUrl) ? { fromRead: true } : {}),
       ...(options?.extractAudio ? { extractAudio: true } : {}),
       resolveTicks: 1,

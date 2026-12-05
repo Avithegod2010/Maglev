@@ -403,6 +403,7 @@ object EngineHost {
             com.maglev.engine.videosites.signin.SignInGrants.sweep(c)
             com.maglev.engine.videosites.signin.SignInStore.sweepTmp(c)
             com.maglev.engine.videosites.VideoWork.sweepTmp(c)
+            com.maglev.engine.share.LinkShare.sweep(c)
         } catch (t: Throwable) {
             Log.w(TAG, "sign-in sweep skipped: ${t.javaClass.simpleName}")
         }
@@ -1707,6 +1708,24 @@ object EngineHost {
         if (power == null) power = PowerGovernanceManager(c) { scope.launch { evaluateGovernance(false) } }.also { it.start() }
     }
 
+    /** Set while Wi-Fi only blocks, so the pass that clears it can wake the batches that waited. */
+    private var wifiWasBlocked = false
+
+    /** "metered" or "ssid" while Wi-Fi only blocks transfers on this network, else null. Unknown links never block. */
+    private fun wifiBlockCause(g: Governance, n: NetworkGovernanceManager?): String? {
+        if (!g.wifiOnly || n == null || !n.monitoring) return null
+        if (!n.unmeteredLink) return "metered"
+        if (g.ssidWhitelist.isNotEmpty()) {
+            val ssid = n.currentSsid()
+            // Unreadable SSID means the whitelist cannot be enforced. Do not block.
+            if (ssid != null && g.ssidWhitelist.none { it.trim() == ssid }) return "ssid"
+        }
+        return null
+    }
+
+    /** True while Wi-Fi only is on and this network is not allowed: the same test the transfer rules use. */
+    fun wifiOnlyBlocked(): Boolean = wifiBlockCause(governance, net) != null
+
     @Synchronized
     private fun evaluateGovernance(force: Boolean) {
         if (!initialized) return
@@ -1714,20 +1733,15 @@ object EngineHost {
         val n = net
         val p = power
 
-        var wifiBlocked = false
         // Why wifi_only is on. "metered" is mobile data, "ssid" is a Wi-Fi not in the list.
-        var wifiCause: String? = null
-        if (g.wifiOnly && n != null && n.monitoring) {
-            wifiBlocked = !n.unmeteredLink
-            if (wifiBlocked) wifiCause = "metered"
-            if (!wifiBlocked && g.ssidWhitelist.isNotEmpty()) {
-                val ssid = n.currentSsid()
-                // Unreadable SSID means the whitelist cannot be enforced. Do not block.
-                if (ssid != null && g.ssidWhitelist.none { it.trim() == ssid }) {
-                    wifiBlocked = true
-                    wifiCause = "ssid"
-                }
-            }
+        val wifiCause = wifiBlockCause(g, n)
+        val wifiBlocked = wifiCause != null
+        // A batch of links waiting for Wi-Fi carries on when it is back. Off this thread: the queue takes its own lock.
+        if (wifiBlocked) {
+            wifiWasBlocked = true
+        } else if (wifiWasBlocked) {
+            wifiWasBlocked = false
+            ctx?.let { app -> ioScope.launch { com.maglev.engine.videosites.PlaylistQueue.networkBack(app) } }
         }
         // Only judged while the callback is registered and a network exists: no network at
         // all is "offline", which these rules do not turn into a pause.

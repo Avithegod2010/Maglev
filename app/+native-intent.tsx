@@ -14,6 +14,7 @@ import { getTabPrefs } from '../components/tabs/tabPrefsStore';
 import { shareBrowserRoute } from '../utils/browser/shareRoute';
 import { sharedDownloadRoute, stripShareMarker } from '../modules/maglev-engine/src/downloadLink';
 import { stripSignInParams } from '../utils/signIn';
+import { isSafeShareId } from '../utils/linkBatch';
 
 const ADD_ROUTE = '/add-torrent';
 
@@ -47,6 +48,10 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
       setShareQueue(packed.slice(1));
       return addRoute(packed[0]);
     }
+    // A share with several links leaves its text under a one-time id; only a plain id reaches the route, so a link from
+    // anywhere can't smuggle a path or a query into it.
+    const shared = /^(?:maglev:\/\/)?\/?add-links\?(?:.*&)?file=([^&#]*)/i.exec(raw);
+    if (shared) return isSafeShareId(shared[1]) ? `/add-links?file=${shared[1]}` : '/';
     if (/^magnet:/i.test(raw)) return addRoute(raw);
     if (/^content:\/\//i.test(raw) || /^file:\/\//i.test(raw)) return addRoute(raw);
     if (/^https?:\/\//i.test(raw) && isTorrentLocation(raw)) return addRoute(raw);

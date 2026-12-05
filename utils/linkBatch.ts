@@ -249,3 +249,44 @@ export function matchTransfers(
   }
   return have;
 }
+
+/** One entry of a batch as the engine takes it. */
+export interface QueueEntry {
+  kind: 'video' | 'torrent' | 'file' | 'stream' | 'link';
+  url: string;
+}
+
+/**
+ * What goes to the engine for the ticked links, in the order given and no more than `MAX_LINKS`. A bare info hash goes
+ * as a magnet and a `.torrent` link as a torrent, so the engine only has the five kinds it knows. A kind that can
+ * never be added (playlist, own network, not a web link) is left out rather than trusted to the caller.
+ */
+export function buildQueueEntries(links: readonly Pick<FoundLink, 'url' | 'key' | 'kind'>[]): QueueEntry[] {
+  const out: QueueEntry[] = [];
+  for (const l of links) {
+    if (out.length >= MAX_LINKS) break;
+    switch (l.kind) {
+      case 'hash':
+        out.push({ kind: 'torrent', url: `magnet:?xt=urn:btih:${l.key.replace(/^btih:/, '')}` });
+        break;
+      case 'torrent':
+      case 'torrent_file':
+        out.push({ kind: 'torrent', url: l.url });
+        break;
+      case 'video':
+      case 'stream':
+      case 'file':
+      case 'link':
+        out.push({ kind: l.kind, url: l.url });
+        break;
+      default:
+        break;
+    }
+  }
+  return out;
+}
+
+/** A shared list's id is a file name on the phone, so it may only hold letters, digits, `-` and `_`. */
+export function isSafeShareId(id: string): boolean {
+  return /^[A-Za-z0-9_-]{1,64}$/.test(id);
+}

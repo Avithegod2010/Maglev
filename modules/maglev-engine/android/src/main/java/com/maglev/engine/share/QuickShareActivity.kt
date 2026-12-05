@@ -100,6 +100,13 @@ class QuickShareActivity : Activity() {
             openMaglev(null)
             return
         }
+        // Two or more links, or a shared text file, go to the app's review list; one link keeps this card.
+        if (handOffToReview(shapeAsSent)) return
+        showCard(shapeAsSent)
+    }
+
+    /** Classifies the hand-off and shows the card (or adds, or opens the app) for it. */
+    private fun showCard(shapeAsSent: String?) {
         val (texts, mime) = candidates(original)
         cls = ShareClassify.classifyFirst(texts, mime)
         if (cls.kind == ShareKind.NONE) {
@@ -139,6 +146,58 @@ class QuickShareActivity : Activity() {
         setContentView(c.view)
         render()
         if (addable) inspect() else if (checking) askServer()
+    }
+
+    /**
+     * Text with two or more different links (or a shared `text/plain` file) is not one card's work. It is written to a file
+     * the app reads once, and the app opens its review list with it. True when the card handed the share over (or is reading
+     * the shared file to decide); false when the share is one link or none and the card carries on.
+     */
+    private fun handOffToReview(shapeAsSent: String?): Boolean {
+        val i = original
+        val key = when (i.action) {
+            Intent.ACTION_SEND -> Intent.EXTRA_TEXT
+            Intent.ACTION_PROCESS_TEXT -> Intent.EXTRA_PROCESS_TEXT
+            else -> return false
+        }
+        val text = try { i.getCharSequenceExtra(key)?.toString() } catch (e: Exception) { null }
+        if (LinkShare.wantsReview(text)) {
+            setContentView(View(this))
+            reviewLater(shapeAsSent) { text!!.take(LinkShare.MAX_BYTES) }
+            return true
+        }
+        val stream = textStream(i) ?: return false
+        setContentView(View(this))
+        reviewLater(shapeAsSent) {
+            try { contentResolver.openInputStream(stream)?.use { LinkShare.readCapped(it) } } catch (e: Exception) { null }
+        }
+        return true
+    }
+
+    /** A shared text file: `text/plain` with a content:// stream. Never a file:// path, which another app could aim at Maglev's own files. */
+    @Suppress("DEPRECATION")
+    private fun textStream(i: Intent): Uri? {
+        if (i.action != Intent.ACTION_SEND || i.type?.lowercase()?.startsWith("text/plain") != true) return null
+        val uri = try {
+            if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        } catch (e: Exception) { null }
+        return uri?.takeIf { it.scheme.equals("content", ignoreCase = true) }
+    }
+
+    /**
+     * Off the main thread: reads the text with [read], and when it holds two or more links writes it and opens the review
+     * list; otherwise this share is classified as before.
+     */
+    private fun reviewLater(shapeAsSent: String?, read: () -> String?) {
+        val app = applicationContext
+        worker.execute {
+            val text = read()
+            val id = if (LinkShare.wantsReview(text)) LinkShare.put(app, text!!) else null
+            ui.post {
+                if (isDestroyed) return@post
+                if (id != null) launchApp("maglev://add-links?file=" + Uri.encode(id)) else showCard(shapeAsSent)
+            }
+        }
     }
 
     /**

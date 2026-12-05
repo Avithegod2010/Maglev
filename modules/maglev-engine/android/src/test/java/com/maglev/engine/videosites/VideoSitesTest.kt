@@ -236,4 +236,42 @@ class VideoSitesTest {
         val e = VideoSites.classify("ERROR: Unable to connect: sapisid-value-1234", withYoutube, "youtube.com")
         assertFalse((e.message ?: "").contains("sapisid-value-1234"))
     }
+
+    @Test fun aBatchTakesQuickLinksBeforeVideoPages() {
+        val kinds = listOf("video", "torrent", "video", "file")
+        assertEquals(1, BatchRules.nextIndex(List(4) { "waiting" }, kinds))
+        assertEquals(3, BatchRules.nextIndex(listOf("waiting", "added", "waiting", "waiting"), kinds))
+        assertEquals(0, BatchRules.nextIndex(listOf("waiting", "added", "waiting", "added"), kinds))
+        assertEquals(2, BatchRules.nextIndex(listOf("added", "added", "adding", "waiting"), kinds))
+        assertEquals(-1, BatchRules.nextIndex(listOf("added", "failed", "stopped", "removed"), kinds))
+    }
+
+    @Test fun aSiteStopOnlyStopsVideoPagesOnThatSite() {
+        assertEquals("youtube.com", BatchRules.siteOf("https://youtu.be/abc"))
+        assertEquals("example.org", BatchRules.siteOf("https://www.example.org/a"))
+        assertTrue(BatchRules.stoppedBy("video", "youtube.com", "youtube.com"))
+        assertFalse(BatchRules.stoppedBy("video", "vimeo.com", "youtube.com"))
+        assertFalse(BatchRules.stoppedBy("torrent", "youtube.com", "youtube.com"))
+    }
+
+    @Test fun batchCountsAndUndoTargets() {
+        val c = BatchRules.counts(listOf("added", "added", "duplicate", "removed", "waiting", "adding", "no_space"))
+        assertEquals(2, c["added"]); assertEquals(1, c["duplicate"]); assertEquals(2, c["waiting"]); assertEquals(1, c["noSpace"])
+        assertTrue(BatchRules.undoRemoves("added", false))
+        assertFalse(BatchRules.undoRemoves("added", true))
+        assertFalse(BatchRules.undoRemoves("duplicate", false))
+    }
+
+    @Test fun batchLinkRules() {
+        assertTrue(BatchRules.fitsKind("torrent", "magnet:?xt=urn:btih:abc"))
+        assertFalse(BatchRules.fitsKind("file", "magnet:?xt=urn:btih:abc"))
+        assertFalse(BatchRules.needsNetwork("torrent", "magnet:?xt=urn:btih:abc"))
+        assertTrue(BatchRules.needsNetwork("torrent", "https://a.test/x.torrent"))
+        assertEquals("q1:e3", BatchRules.mark("q1", "e3"))
+        assertTrue(BatchRules.sameLink("https://a.test/f.zip", "https://A.test/f.zip"))
+        assertFalse(BatchRules.sameLink("https://a.test/f.zip", "https://a.test/f.zip?id=2"))
+        assertEquals(1080, BatchRules.heightOf("1080p"))
+        assertEquals(null, BatchRules.heightOf("audio"))
+        assertEquals("timeout", BatchRules.resultFor("METADATA_TIMEOUT"))
+    }
 }

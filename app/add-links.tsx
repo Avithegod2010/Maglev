@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
@@ -8,11 +8,18 @@ import { effectiveDefault } from '../utils/debridAdd';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
-import { linkBatchCopy as C } from '../constants/copy';
-import { Banner, Button, Chip, EmptyBlock, Screen } from '../components/ui';
+import { PLAYLIST_COPY, empty, linkBatchCopy as C, mobileDataCountLine, notices } from '../constants/copy';
+import { Banner, Button, Chip, EmptyBlock, Screen, Sheet } from '../components/ui';
+import { ChipGroup } from '../components/settings/SettingsParts';
+import { useBrowserPrefs } from '../utils/prefs/browser';
+import { PLAYLIST_QUALITIES, defaultPlaylistQuality, type PlaylistQuality } from '../utils/videoPlaylist';
+import { pickFolderForThisDownload } from '../utils/downloadFolder';
+import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
+import { batchUndoWindowMs } from '../utils/undoWindow';
+import { refreshBatchUndoTimeout } from '../utils/batchUndoNative';
 import { PixelIcon, type PixelIconName } from '../components/PixelIcon';
 import { Checkbox } from '../components/detail/Checkbox';
-import { MAX_LINKS, matchTransfers, type FoundKind, type FoundLink } from '../utils/linkBatch';
+import { MAX_LINKS, MAX_TEXT_BYTES, buildQueueEntries, extractLinks, isSafeShareId, matchTransfers, type FoundKind, type FoundLink } from '../utils/linkBatch';
 import { takeLinkBatch } from '../utils/linkBatchHandoff';
 
 type Filter = 'all' | 'ticked' | 'notTicked';
@@ -30,9 +37,13 @@ const ICONS: Record<FoundKind, PixelIconName> = {
   unsupported: 'warning',
 };
 
-/** Kinds this version adds from the list. Video pages, streams and other web links need the batch queue. */
-const ADDABLE: ReadonlySet<FoundKind> = new Set(['torrent', 'hash', 'torrent_file', 'file']);
-/** Kinds that can never be ticked, whatever the version. */
+const QUALITY_OPTIONS = PLAYLIST_QUALITIES.map((q) => ({ value: q, label: PLAYLIST_COPY.qualities[q] }));
+const WHEN_OPTIONS = [
+  { value: 'now', label: C.options.startNow },
+  { value: 'paused', label: C.options.addPaused },
+] as const;
+
+/** Kinds that can never be ticked. */
 const NEVER: ReadonlySet<FoundKind> = new Set(['playlist', 'own_network', 'unsupported']);
 
 function hostOf(url: string): string {
@@ -58,6 +69,8 @@ function lineOf(l: FoundLink, have: boolean, serviceOn: boolean): string {
     case 'playlist': return C.lines.playlist;
     case 'own_network': return C.lines.ownNetwork;
     case 'unsupported': return C.lines.unsupported;
+    case 'video': return C.lines.video(host);
+    case 'stream': return C.lines.stream(host);
     case 'file': return C.lines.file(host);
     default: return C.lines.later;
   }
@@ -72,27 +85,50 @@ interface Row {
 }
 
 /**
- * Review links. The text was already read into a list of links; the person ticks what to add. This version adds
- * torrents and file links one after another; video pages, streams and other web links are listed but wait for the batch queue.
+ * Review links. The text was already read into a list of links; the person ticks what to add. Add hands the ticked
+ * links to the batch queue in the engine, which keeps going when this screen is gone.
  */
 export default function AddLinksScreen() {
-  const params = useLocalSearchParams<{ batch?: string; via?: string }>();
+  const params = useLocalSearchParams<{ batch?: string; via?: string; file?: string }>();
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { telemetry, downloads, showNotice } = useMaglevEngine();
+  const { telemetry, downloads, showNotice, onMeteredNetwork, restartEngine, defaultStoragePath, storageStatus } = useMaglevEngine();
+  const [prefs] = useBrowserPrefs();
   const { settings } = useSettings();
   // A download service is a privacy choice made for magnets: this list never sends one to peers behind it. The
   // choice made on the paste screen wins; without one, the saved setting decides.
   const via = typeof params.via === 'string' && params.via ? params.via : null;
   const serviceOn = via ? via !== 'maglev' : effectiveDefault(settings.debrid) !== 'maglev';
   const [links, setLinks] = useState<FoundLink[] | null>(null);
+  // Why the list is empty, when the reason isn't "no links in it" (a shared list that is gone or too big).
+  const [emptyWhy, setEmptyWhy] = useState<string | null>(null);
   const taken = useRef(false);
   useEffect(() => {
     if (taken.current) return;
     taken.current = true;
-    setLinks(takeLinkBatch(typeof params.batch === 'string' ? params.batch : '') ?? []);
-  }, [params.batch]);
+    const file = typeof params.file === 'string' ? params.file : '';
+    if (!file) {
+      setLinks(takeLinkBatch(typeof params.batch === 'string' ? params.batch : '') ?? []);
+      return;
+    }
+    // A share leaves its text in a file under a one-time id; the native side reads it once and deletes it.
+    void (async () => {
+      const res = isSafeShareId(file) ? await maglevEngine.linkShareTake(file) : null;
+      if (!res || !res.ok) {
+        setEmptyWhy(C.shareGone);
+        setLinks([]);
+      } else if (res.text.length > MAX_TEXT_BYTES) {
+        setEmptyWhy(C.fileTooBig);
+        setLinks([]);
+      } else {
+        setLinks(extractLinks(res.text));
+      }
+    })();
+  }, [params.batch, params.file]);
+  useEffect(() => {
+    void refreshBatchUndoTimeout();
+  }, []);
 
   const close = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -108,7 +144,7 @@ export default function AddLinksScreen() {
       (links ?? []).map((link) => {
         const have = haveKeys.has(link.key);
         const magnet = link.kind === 'torrent' || link.kind === 'hash';
-        const canTick = !NEVER.has(link.kind) && ADDABLE.has(link.kind) && !(serviceOn && magnet);
+        const canTick = !NEVER.has(link.kind) && !(serviceOn && magnet);
         return { link, have, canTick, line: lineOf(link, have, serviceOn) };
       }),
     [links, haveKeys, serviceOn],
@@ -125,6 +161,13 @@ export default function AddLinksScreen() {
 
   const [filter, setFilter] = useState<Filter>('all');
   const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [addStopped, setAddStopped] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [folder, setFolder] = useState<{ path: string; label: string } | null>(null);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [quality, setQuality] = useState<PlaylistQuality | null>(null);
+  const [paused, setPaused] = useState(false);
 
   const toggle = useCallback(
     (key: string, on: boolean) => {
@@ -153,27 +196,81 @@ export default function AddLinksScreen() {
   const shown = rows.filter((r) => (filter === 'all' ? true : filter === 'ticked' ? tickedNow.has(r.link.key) : !tickedNow.has(r.link.key)));
   const n = tickedNow.size;
 
-  const add = useCallback(async () => {
-    if (adding || !n) return;
-    setAdding(true);
+  const pickedRows = useMemo(() => rows.filter((r) => tickedNow.has(r.link.key)), [rows, tickedNow]);
+  // Quality only matters when a ticked row is read by a video tool; the default follows Settings, as Choose videos does.
+  const hasVideo = pickedRows.some((r) => r.link.kind === 'video' || r.link.kind === 'stream');
+  const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType);
+  const rootDisplay = settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath;
+  const folderLabel = folder?.label ?? rootDisplay ?? '';
+  const optionsLine = C.options.row(folderLabel, hasVideo ? `Videos ${PLAYLIST_COPY.qualities[chosen]}` : null, paused);
+  const mobileNote = mobileDataCountLine(onMeteredNetwork, settings.network.wifiOnly, n);
+
+  const changeFolder = async () => {
     haptic('tap');
-    const picked = rows.filter((r) => tickedNow.has(r.link.key));
-    let ok = 0;
-    // One at a time, in the order shown. A failed one is counted and the rest carry on.
-    for (const r of picked) {
-      try {
-        const res =
-          r.link.kind === 'file'
-            ? await maglevEngine.addDownload(r.link.url, {})
-            : await maglevEngine.addTorrent(r.link.kind === 'hash' ? `magnet:?xt=urn:btih:${r.link.key.slice(5)}` : r.link.url, {});
-        if (res.ok) ok++;
-      } catch {
-        // counted below
+    setFolderError(null);
+    try {
+      // This batch only: the default folder is untouched.
+      const res = await pickFolderForThisDownload(() => maglevEngine.pickFolder());
+      if (res.kind === 'cancelled') return;
+      if (res.kind === 'unsupported') {
+        setFolderError(notices.inline.folderNotDirect);
+        return;
       }
+      setFolder({ path: res.path, label: res.label });
+    } catch {
+      setFolderError(notices.inline.folderPickerFailed);
     }
+  };
+
+  const add = useCallback(async () => {
+    if (adding || !pickedRows.length) return;
+    setAdding(true);
+    setAddError(null);
+    setAddStopped(false);
+    haptic('tap');
+    const entries = buildQueueEntries(pickedRows.map((r) => r.link));
+    let res;
+    try {
+      res = await maglevEngine.linkQueueStart({
+        title: C.detailsTitle,
+        entries,
+        quality: chosen,
+        // Snapshotted now, so a change in Settings mid-batch doesn't change later videos.
+        ...(chosen === 'audio' ? { audio: { audioFormat: prefs.audioFormat, audioQuality: prefs.audioQuality, mp3Bitrate: prefs.mp3Bitrate } } : {}),
+        folder: folder?.path ?? null,
+        paused,
+      });
+    } catch {
+      res = null;
+    }
+    setAdding(false);
+    if (!res || !res.ok) {
+      haptic('fail');
+      if (res && isEngineStopped(res)) {
+        setAddStopped(true);
+        setAddError(engineStoppedBody(res));
+      } else {
+        setAddError(C.saveFailed);
+      }
+      return;
+    }
+    haptic('commit');
+    const id = res.id;
     router.dismissTo('/');
-    showNotice({ message: ok === picked.length ? C.notices.added(ok, picked.length) : `${C.notices.added(ok, picked.length)} ${C.notices.someFailed(picked.length - ok)}` });
-  }, [adding, n, rows, tickedNow, router, showNotice]);
+    showNotice(
+      {
+        message: C.notices.adding(entries.length),
+        actionLabel: C.undo,
+        onAction: () => {
+          void maglevEngine
+            .linkQueueUndo(id)
+            .then((u) => showNotice({ message: u.ok ? C.notices.undone : C.notices.undoFailed }, 6000))
+            .catch(() => showNotice({ message: C.notices.undoFailed }, 6000));
+        },
+      },
+      batchUndoWindowMs(),
+    );
+  }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, folder, paused, router, showNotice]);
 
   const renderItem = useCallback(
     ({ item }: { item: Row }) => {
@@ -204,7 +301,7 @@ export default function AddLinksScreen() {
   if (!links.length) {
     return (
       <Screen title={C.title} onBack={close}>
-        <EmptyBlock icon="link" title={C.noneFound} />
+        <EmptyBlock icon="link" title={emptyWhy ?? C.noneFound} />
       </Screen>
     );
   }
@@ -227,8 +324,47 @@ export default function AddLinksScreen() {
       </View>
       <FlatList data={shown} keyExtractor={(r) => r.link.key} renderItem={renderItem} style={styles.list} initialNumToRender={20} windowSize={9} />
       <View style={styles.foot}>
-        <Button label={n ? C.add(n) : C.addNone} size="lg" fullWidth disabled={!n || adding} onPress={() => void add()} />
+        {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
+        {addError ? (
+          addStopped ? (
+            <Banner
+              tone="danger"
+              title={empty.engineStopped.title}
+              body={addError}
+              actionLabel={START_ENGINE_LABEL}
+              onAction={() => void restartEngine().then((ok) => { if (ok) void add(); })}
+            />
+          ) : (
+            <Banner tone="danger" title={addError} />
+          )
+        ) : null}
+        <Pressable style={styles.optionsRow} onPress={() => { haptic('tap'); setOptionsOpen(true); }} accessibilityRole="button" accessibilityLabel={optionsLine} disabled={adding}>
+          <Text style={styles.optionsText} numberOfLines={1} ellipsizeMode="middle">{optionsLine}</Text>
+          <PixelIcon name="chevron-right" size={20} color={colors.textMuted} />
+        </Pressable>
+        <Button label={n ? C.add(n) : C.addNone} size="lg" fullWidth loading={adding} disabled={!n || adding} onPress={() => void add()} />
       </View>
+      <Sheet visible={optionsOpen} onClose={() => setOptionsOpen(false)} title={C.options.title}>
+        <View style={styles.sheetBody}>
+          <View style={styles.destRow}>
+            <View style={styles.destText}>
+              <Text style={styles.line}>{C.options.saveTo}</Text>
+              <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`${C.options.saveTo} ${folderLabel}`}>{folderLabel}</Text>
+            </View>
+            <Button label={C.options.change} variant="secondary" onPress={() => void changeFolder()} />
+          </View>
+          {folderError ? <Text style={styles.error}>{folderError}</Text> : null}
+          {hasVideo ? (
+            <>
+              <ChipGroup label={C.options.videoPages} options={QUALITY_OPTIONS} value={chosen} onChange={(q) => { haptic('select'); setQuality(q); }} />
+              <Text style={styles.line}>{chosen === 'audio' ? C.options.audioNote : C.options.videoNote(PLAYLIST_COPY.qualities[chosen])}</Text>
+            </>
+          ) : null}
+          <ChipGroup label={C.options.whenAdded} options={WHEN_OPTIONS} value={paused ? 'paused' : 'now'} onChange={(v) => { haptic('select'); setPaused(v === 'paused'); }} />
+          <Text style={styles.line}>{C.options.network}</Text>
+          <Button label={C.options.done} size="lg" fullWidth onPress={() => setOptionsOpen(false)} />
+        </View>
+      </Sheet>
     </Screen>
   );
 }
@@ -246,5 +382,12 @@ const makeStyles = (c: ThemeColors) =>
     text: { flex: 1, paddingLeft: spacing.sm, paddingVertical: spacing.sm },
     name: { ...type.mono, fontSize: type.size.md, color: c.text },
     line: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
-    foot: { padding: spacing.lg, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg },
+    foot: { padding: spacing.lg, gap: spacing.sm, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg },
+    optionsRow: { flexDirection: 'row', alignItems: 'center', minHeight: touch.min, gap: spacing.sm },
+    optionsText: { ...type.body, fontSize: type.size.md, color: c.text, flex: 1 },
+    sheetBody: { gap: spacing.md, paddingBottom: spacing.lg },
+    destRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+    destText: { flex: 1 },
+    dest: { ...type.mono, fontSize: type.size.md, color: c.text },
+    error: { ...type.body, fontSize: type.size.md, color: c.danger },
   });

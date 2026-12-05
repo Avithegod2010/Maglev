@@ -46,7 +46,7 @@ object VideoWork {
     }
 
     /** Ids are made by [newId]; anything with a path character in it is not one of ours. */
-    private fun safeId(id: String): Boolean = id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+    fun safeId(id: String): Boolean = id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
 
     fun load(c: Context, id: String): JSONObject? = if (!safeId(id)) null else try {
         File(dir(c), "$id.json").takeIf { it.isFile }?.let { JSONObject(it.readText()) }
@@ -71,7 +71,8 @@ object VideoWork {
     fun busy(c: Context): Boolean = busyCache ?: synchronized(lock) {
         // Under the lock every write takes, so a write can't land between reading the files and caching the answer.
         val now = try {
-            all(c).any { (it.optString("kind") == "queue" && it.optString("state") == "running") || (it.optString("kind") == "job" && it.optString("state") in setOf("waiting", "reading", "adding")) }
+            // `undoing` is live: the runner finishes an Undo's removes after a restart.
+            all(c).any { (it.optString("kind") == "queue" && it.optString("state") in setOf("running", "undoing")) || (it.optString("kind") == "job" && it.optString("state") in setOf("waiting", "reading", "adding")) }
         } catch (t: Throwable) {
             false
         }
@@ -140,7 +141,8 @@ object VideoWork {
     /** Forgets a finished queue or a failed job. A running queue or a waiting job is refused. */
     fun dismiss(c: Context, id: String): Map<String, Any?> = synchronized(lock) {
         val item = load(c, id) ?: return@synchronized mapOf("ok" to true)
-        val live = (item.optString("kind") == "queue" && item.optString("state") == "running") ||
+        // A batch that waits for Wi-Fi or is being undone is still work: Undo is never left half done by a dismiss.
+        val live = (item.optString("kind") == "queue" && item.optString("state") in setOf("running", "waitingNetwork", "undoing")) ||
             (item.optString("kind") == "job" && item.optString("state") != "failed")
         if (live) return@synchronized mapOf("ok" to false, "code" to "INVALID_STATE", "message" to "It's still running.")
         delete(c, id)

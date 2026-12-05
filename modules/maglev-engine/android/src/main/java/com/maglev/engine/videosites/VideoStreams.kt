@@ -114,12 +114,13 @@ internal object AudioAdd {
 
     /**
      * Adds the download for [choice]. [coverPath] is a picture in app storage (see [CoverFetch]) or null. The caller
-     * deletes the picture afterwards, whatever this returns.
+     * deletes the picture afterwards, whatever this returns. [extra] is merged into the add's options last (a batch's
+     * `paused` and `origin`).
      */
-    fun add(info: VideoSiteInfo.Info, choice: Choice, pageUrl: String, folder: String?, coverPath: String?): Map<String, Any?> {
+    fun add(info: VideoSiteInfo.Info, choice: Choice, pageUrl: String, folder: String?, coverPath: String?, extra: Map<String, Any?> = emptyMap()): Map<String, Any?> {
         val plan = choice.plan
         if (plan != null) {
-            val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath)
+            val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath) + extra
             val source = plan.source
             return if (source.stream != null) VideoStreams.addStream(opts, source.part.url, null, true)
             else EngineHost.addDownload(source.part.url, opts)
@@ -128,20 +129,20 @@ internal object AudioAdd {
         // No sound-only file to choose between: today's Audio only row. Only an MP3 setting changes it, into an MP3 that
         // carries the video's title, its channel and its picture.
         if (choice.prefs.format != "mp3") {
-            return if (row.stream != null) VideoStreams.add(info, row, pageUrl, folder)
-            else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, pageUrl, folder))
+            return if (row.stream != null) VideoStreams.add(info, row, pageUrl, folder, extra)
+            else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, pageUrl, folder) + extra)
         }
         val base = LinkedHashMap(VideoSiteInfo.addOptions(info, row, pageUrl, folder))
         // The converter implies the extraction, as the Download options screen sends it.
         base.remove("extractAudio")
         base["name"] = VideoSiteInfo.fileName(info, row).substringBeforeLast('.') + ".mp3"
-        val extra = LinkedHashMap<String, Any?>()
-        extra["audioFormat"] = "mp3"
-        extra["mp3Bitrate"] = AudioLadder.mp3Kbps(choice.prefs.mp3)
-        extra["audioTitle"] = info.title
-        info.uploader?.takeIf { it.isNotEmpty() }?.let { extra["audioArtist"] = it }
-        coverPath?.let { extra["audioCoverPath"] = it }
-        return if (row.stream != null) VideoStreams.addStream(base + extra, row.video.url, row.height, true)
-        else EngineHost.addDownload(row.video.url, base + extra)
+        val convert = LinkedHashMap<String, Any?>()
+        convert["audioFormat"] = "mp3"
+        convert["mp3Bitrate"] = AudioLadder.mp3Kbps(choice.prefs.mp3)
+        convert["audioTitle"] = info.title
+        info.uploader?.takeIf { it.isNotEmpty() }?.let { convert["audioArtist"] = it }
+        coverPath?.let { convert["audioCoverPath"] = it }
+        return if (row.stream != null) VideoStreams.addStream(base + convert + extra, row.video.url, row.height, true)
+        else EngineHost.addDownload(row.video.url, base + convert + extra)
     }
 }

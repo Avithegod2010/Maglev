@@ -33,4 +33,16 @@ class LinkFinderTest {
         assertEquals(1, LinkFinder.countLinks("https://a.example/x https://a.example/x?utm_source=z"))
 
     @Test fun nullTextHasNoLinks() = assertEquals(0, LinkFinder.countLinks(null))
+
+    @Test fun twoLinksGoToReviewAndOneDoesNot() {
+        assertTrue(LinkShare.wantsReview("https://a.example/x and https://b.example/y"))
+        assertEquals(false, LinkShare.wantsReview("https://a.example/x"))
+    }
+
+    @Test fun aCutTextStopsAtItsLastBreak() {
+        assertEquals("https://a.test/1\nhttps://a.test/2", LinkShare.capText("https://a.test/1\nhttps://a.test/2\nhttps://a.t", true))
+        assertEquals("abc", LinkShare.capText("abc", false))
+        val big = "https://a.test/x ".repeat(10)
+        assertEquals(33, LinkShare.readCapped(big.byteInputStream(), 40).length)
+    }
 }

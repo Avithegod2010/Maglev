@@ -63,6 +63,7 @@ import type {
   BackgroundRelease,
   UpdateCheck,
   VideoQueueRequest,
+  LinkQueueRequest,
   SignInMode,
   SignInUse,
   SignInStatus,
@@ -752,6 +753,30 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     const sim = simulatorIfAllowed();
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ id: string }>);
     return sim.videoQueueStart(queue);
+  }
+  public linkQueueStart(req: LinkQueueRequest): Promise<EngineResult<{ id: string }>> {
+    if (NativeModule) return this.callNative('linkQueueStart', req);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Adding links isn't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ id: string }>);
+    return sim.linkQueueStart(req);
+  }
+  public linkQueueUndo(id: string): Promise<EngineResult<{}>> {
+    if (NativeModule) return this.callNative('linkQueueUndo', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Adding links isn't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
+    return sim.linkQueueUndo(id);
+  }
+  public linkQueueGet(id: string): Promise<EngineResult<{ queue: VideoQueue }>> {
+    if (NativeModule) return this.callNative('linkQueueGet', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Adding links isn't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ queue: VideoQueue }>);
+    return sim.linkQueueGet(id);
+  }
+  public linkShareTake(id: string): Promise<EngineResult<{ text: string }>> {
+    if (NativeModule) return this.callNative('linkShareTake', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Adding links isn't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ text: string }>);
+    return sim.linkShareTake(id);
   }
   public videoQueueStop(id: string): Promise<EngineResult<{}>> {
     if (NativeModule) return this.callNative('videoQueueStop', id);

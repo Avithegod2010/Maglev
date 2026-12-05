@@ -143,6 +143,9 @@ pub struct DownloadOptions {
     pub allow_lan: bool,
     /// The page the link was found on (in-app browser). Kept as `page_url` on the record.
     pub page_url: Option<String>,
+    /// A mark the caller wants kept with the download and handed back in the list, so it can find its own add again after
+    /// Android closed the app mid-add. Opaque to the engine; trimmed and cut to a short length.
+    pub origin: Option<String>,
     /// Save an HLS or DASH stream: which variant and audio track.
     pub stream: Option<StreamSpec>,
     /// Save a video and an audio file from a video site and join them. Not with `stream`.
@@ -313,6 +316,9 @@ pub struct DlRecord {
     /// listed one. Downloads the browser found, plain links and records from before this field are false.
     #[serde(default)]
     pub from_read: bool,
+    /// The caller's mark from the add (`origin` option). Records from before this field load as None.
+    #[serde(default)]
+    pub origin: Option<String>,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
     /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
@@ -395,6 +401,7 @@ impl Default for DlRecord {
             lan_pinned: Vec::new(),
             page_url: None,
             from_read: false,
+            origin: None,
             stream: None,
             mux_needed: false,
             remux_to_mp4: false,
@@ -2377,6 +2384,7 @@ impl Downloads {
                 page_url: clean_page_url(opts.page_url.as_deref()),
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read: opts.from_read && clean_page_url(opts.page_url.as_deref()).is_some(),
+                origin: Some(clip_text(opts.origin.as_deref(), 200)).filter(|o| !o.is_empty()),
                 extract_audio: opts.extract_audio,
                 secret_link: opts.secret_link,
                 debrid_job_id: opts.debrid_job_id.clone(),
@@ -2849,6 +2857,7 @@ impl Downloads {
                     "allowed_anyway": r.allowed_anyway,
                     "page_url": r.page_url,
                     "from_read": r.from_read,
+                    "origin": r.origin,
                     "size": r.size,
                     "downloaded": r.held,
                     "down_bps": bps,
@@ -4762,6 +4771,31 @@ mod tests {
         assert_eq!(by("a.bin")["from_read"], true);
         assert_eq!(by("b.bin")["from_read"], false);
         assert_eq!(by("c.bin")["from_read"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_origin_mark_survives_the_store_and_shows_in_the_download_json() {
+        let rec = DlRecord { id: "dl_a".into(), origin: Some("batch-1:e3".into()), ..DlRecord::default() };
+        let file = json!({ "version": 1, "downloads": [serde_json::to_value(persisted(&rec)).unwrap()] });
+        assert_eq!(parse_store(file.to_string().as_bytes()).records[0].origin.as_deref(), Some("batch-1:e3"));
+        // A record saved before the field existed loads with none.
+        let old = parse_store(json!({ "downloads": [ { "id": "dl_old" } ] }).to_string().as_bytes());
+        assert_eq!(old.records[0].origin, None);
+        assert_eq!(parse_options(r#"{"origin":"b:e1"}"#).unwrap().origin.as_deref(), Some("b:e1"));
+
+        let dir = std::env::temp_dir().join(format!("maglev-dl-origin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        d.add("http://127.0.0.1:9/a.bin", r#"{"paused":true,"origin":" batch-1:e3 "}"#).unwrap();
+        d.add("http://127.0.0.1:9/b.bin", r#"{"paused":true,"origin":"  "}"#).unwrap();
+        d.add("http://127.0.0.1:9/c.bin", r#"{"paused":true}"#).unwrap();
+        let snap = d.snapshots();
+        let by = |n: &str| snap.iter().find(|s| s["url_display"].as_str().is_some_and(|u| u.ends_with(n))).unwrap().clone();
+        assert_eq!(by("a.bin")["origin"], "batch-1:e3");
+        assert!(by("b.bin")["origin"].is_null());
+        assert!(by("c.bin")["origin"].is_null());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

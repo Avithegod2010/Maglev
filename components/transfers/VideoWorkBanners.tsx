@@ -1,16 +1,28 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
-import { PLAYLIST_COPY as C, quickShareCopy, signInCopy } from '../../constants/copy';
+import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy } from '../../constants/copy';
 import { Banner, Button } from '../ui';
 import { addedCount, canTryWithAccount, needAccountCount, retryableEntries } from '../../utils/videoPlaylist';
 import { videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
+import { batchUndoWindowMs } from '../../utils/undoWindow';
+import { refreshBatchUndoTimeout } from '../../utils/batchUndoNative';
 
 const POLL_MS = 4000;
+
+/** Entries of a batch that have a final result. The line counts these, never the position in the list. */
+export function batchDone(q: VideoQueue): number {
+  return q.counts ? Math.max(0, q.total - q.counts.waiting) : q.done;
+}
+
+/** True while the batch's Undo is still offered: its window has not ended and it is not already being undone. */
+export function batchCanUndo(q: VideoQueue, now: number): boolean {
+  return !!q.batch && q.state !== 'undoing' && q.state !== 'undone' && typeof q.createdAt === 'number' && now < q.createdAt + batchUndoWindowMs();
+}
 
 
 /**
@@ -40,6 +52,18 @@ export function VideoWorkBanners() {
   // Queue ids whose retry the engine refused, and the ones with a call in flight (one tap at a time).
   const [retryRefused, setRetryRefused] = useState<Record<string, boolean>>({});
   const [busyQueues, setBusyQueues] = useState<Record<string, boolean>>({});
+  // Re-renders when the earliest Undo window ends, so the button goes away on time without waiting for a poll.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    void refreshBatchUndoTimeout();
+  }, []);
+  useEffect(() => {
+    const t = Date.now();
+    const ends = queues.filter((q) => batchCanUndo(q, t)).map((q) => (q.createdAt as number) + batchUndoWindowMs());
+    if (!ends.length) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, Math.min(...ends) - t) + 50);
+    return () => clearTimeout(timer);
+  }, [queues, now]);
 
   const load = useCallback(async () => {
     const res = await maglevEngine.videoWorkList();
@@ -106,6 +130,24 @@ export function VideoWorkBanners() {
     [load, withBusy],
   );
 
+  const undoBatch = useCallback(
+    (id: string) =>
+      withBusy(id, async () => {
+        await maglevEngine.linkQueueUndo(id);
+        await load();
+      }),
+    [load, withBusy],
+  );
+
+  const stopBatch = useCallback(
+    (id: string) =>
+      withBusy(id, async () => {
+        await maglevEngine.videoQueueStop(id);
+        await load();
+      }),
+    [load, withBusy],
+  );
+
   const openQueue = (id: string) => router.push({ pathname: '/choose-videos', params: { queue: id } });
 
   const jobAction = (j: VideoJob): { label: string; onPress: () => void } | null => {
@@ -130,8 +172,50 @@ export function VideoWorkBanners() {
   if (queues.length === 0 && jobs.length === 0) return null;
   return (
     <View style={styles.wrap}>
-      {queues.map((q) => {
+      {queues.map((q, at) => {
         const busy = !!busyQueues[q.id];
+        if (q.batch) {
+          const live = q.state === 'running' || q.state === 'waitingNetwork';
+          const undoing = q.state === 'undoing';
+          const canUndo = batchCanUndo(q, now);
+          const actions = (
+            <View style={styles.actions}>
+              {live ? <Button label={C.stopAdding} variant="secondary" disabled={busy} onPress={() => void stopBatch(q.id)} /> : null}
+              {canUndo ? <Button label={BC.undo} variant="secondary" disabled={busy} onPress={() => void undoBatch(q.id)} /> : null}
+            </View>
+          );
+          if (live || undoing) {
+            const turn = q.state === 'running' && batchDone(q) === 0 && queues.slice(0, at).some((o) => o.state === 'running');
+            const line = undoing ? BC.line.removing : q.state === 'waitingNetwork' ? BC.line.waitingWifi : turn ? BC.line.waitingTurn : undefined;
+            return (
+              <Banner
+                key={q.id}
+                tone="info"
+                title={BC.line.adding(batchDone(q), q.total)}
+                body={line}
+                actionLabel={C.showDetails}
+                onAction={() => openQueue(q.id)}
+                extraAction={live || canUndo ? actions : undefined}
+              />
+            );
+          }
+          const c = q.counts;
+          const failed = (c?.failed ?? 0) + (c?.timeout ?? 0);
+          const sites = Object.keys(q.stoppedSites ?? {});
+          const body = sites.map((site) => BC.siteStopped(site)).join('\n');
+          return (
+            <Banner
+              key={q.id}
+              tone={q.state === 'undone' || (failed === 0 && q.state === 'done') ? 'success' : 'warning'}
+              title={q.state === 'undone' ? BC.summaryUndone : BC.summary(c?.added ?? 0, q.total, failed)}
+              body={body || undefined}
+              actionLabel={q.state === 'undone' ? undefined : C.showDetails}
+              onAction={q.state === 'undone' ? undefined : () => openQueue(q.id)}
+              onDismiss={() => void dismiss(q.id)}
+              extraAction={canUndo ? actions : undefined}
+            />
+          );
+        }
         if (q.state === 'running') {
           return (
             <Banner
@@ -218,4 +302,5 @@ export function VideoWorkBanners() {
 
 const styles = StyleSheet.create({
   wrap: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm, gap: spacing.sm },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
 });
