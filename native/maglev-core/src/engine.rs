@@ -1872,10 +1872,10 @@ impl MaglevEngine {
             self.hold_for_choice(r, opts, &dir, sorted_into, sort_fallback, reason)?;
             return Ok(AddOutcome::Held);
         }
-        // The checked folder is passed whenever it isn't exactly where librqbit would write by itself: librqbit
-        // keeps spaces around a torrent's name in its own folder, `subfolder_for` trims them.
-        let trimmed_name = !opts.folder_exact && subfolder_for(&r.name, r.file_count).is_some_and(|s| s != r.name);
-        let output_folder = (explicit || trimmed_name).then(|| dir.to_string_lossy().into_owned());
+        // The checked folder is always passed. librqbit would pick its own for a torrent with spaces around its name
+        // (it keeps them, `subfolder_for` trims them) or with no name at all (it uses the longest file's name), and
+        // the files must be written in the folder that was checked.
+        let output_folder = Some(dir.to_string_lossy().into_owned());
         let add_opts = AddTorrentOptions {
             // Always added paused; the planner starts it when a slot is free.
             paused: true,
@@ -5568,6 +5568,14 @@ mod tests {
         assert!(added.needs_choice.is_none());
         let h = wait_added(&engine, MaglevEngine::parse_id(&added.id).unwrap().1).expect("added");
         assert_eq!(h.output_folder(), dl.join("Pack").as_path());
+        // No name at all: librqbit would write under the longest file's name, the check looked at `Unnamed torrent`.
+        let unnamed: &[u8] = b"d4:infod5:filesld6:lengthi16384e4:pathl5:c.bineed6:lengthi16384e4:pathl5:d.bineee12:piece lengthi16384e6:pieces40:ccccccccccccccccccccddddddddddddddddddddee";
+        let upath = base.join("un.torrent");
+        std::fs::write(&upath, unnamed).unwrap();
+        let added = engine.add_torrent(&upath.to_string_lossy(), &serde_json::json!({ "sort": false }).to_string()).unwrap();
+        assert!(added.needs_choice.is_none());
+        let h = wait_added(&engine, MaglevEngine::parse_id(&added.id).unwrap().1).expect("added");
+        assert_eq!(h.output_folder(), dl.join("Unnamed torrent").as_path());
         let _ = engine.shutdown();
         let _ = std::fs::remove_dir_all(&base);
     }
