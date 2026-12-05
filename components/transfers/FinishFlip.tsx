@@ -6,6 +6,7 @@ import Svg, { Path } from 'react-native-svg';
 import { ICON_PATHS } from '../icons.generated';
 import { motion } from '../../constants/theme';
 import { FINISH_FLIP_FRAMES, FINISH_FLIP_FRAME_MS, stepped } from '../../constants/touches';
+import { useIsFocused } from 'expo-router';
 import { finishTick } from '../../constants/haptics';
 import { useMotion } from '../ui/useMotion';
 
@@ -17,13 +18,14 @@ const crisp = { shapeRendering: 'crispEdges' } as object;
  * The finish moment: the card's button turns into a check over three pixel frames (90 ms each, hard steps),
  * holds, then hands the button back. It covers the 44 dp button box and mounts only while it plays.
  * With "Remove animations" on it shows the check at once and holds it, so the still version says the same thing.
- * The tick (if the owner turns it on) fires once on mount through the one switch in constants/haptics.ts.
+ * One light tick fires on mount through finishTick, which skips it when the app or screen is not showing or a tick just played.
  */
 export function FinishFlip({ color, cover, onDone }: { color: string; cover: string; onDone: () => void }) {
   const m = useMotion();
+  const focused = useIsFocused();
   const t = useSharedValue(0);
   useEffect(() => {
-    finishTick();
+    finishTick(focused);
     const hold = motion.finishHold;
     if (m.disabled) {
       t.value = 1;

@@ -111,9 +111,14 @@ async function main() {
   check('touches: count-up with commas', K.countUpText('1,204', 0.5) === '602');
   check('touches: count-up at 1 leaves the text alone', K.countUpText('48.2 GB', 1) === '48.2 GB' && K.countUpText('—', 0) === '—');
   const hap = srcOf('constants/haptics.ts');
-  check('finish tick: one named switch, off until the owner decides', /export const FINISH_TICK_ENABLED = false;/.test(hap) && /if \(FINISH_TICK_ENABLED\) haptic\('tap'\)/.test(hap));
+  check('finish tick: light tap, gated by app state, screen focus and a 3 s gap', /FINISH_TICK_GAP_MS = 3000/.test(hap) && /haptic\('tap'\)/.test(hap) && /AppState\.currentState/.test(hap) && !/FINISH_TICK_ENABLED/.test(hap));
+  check('finish tick: allowed only in front, on a visible screen, 3 s after the last', (() => {
+    const gap = 3000;
+    const ok = (st, vis, now, last) => st === 'active' && vis && (last === null || now - last >= gap);
+    return ok('active', true, 0, null) && !ok('background', true, 0, null) && !ok('inactive', true, 0, null) && !ok('active', false, 0, null) && !ok('active', true, 2999, 0) && ok('active', true, 3000, 0);
+  })() && /return lastTick === null \|\| now - lastTick >= FINISH_TICK_GAP_MS/.test(hap));
   const flip = srcOf('components/transfers/FinishFlip.tsx');
-  check('finish flip: reads reduce motion and calls the tick only through finishTick', /useMotion/.test(flip) && /finishTick\(\)/.test(flip) && !/haptic\(/.test(flip));
+  check('finish flip: reads reduce motion and calls the tick only through finishTick', /useMotion/.test(flip) && /finishTick\(focused\)/.test(flip) && /useIsFocused/.test(flip) && !/haptic\(/.test(flip));
   check('finish flip: TransferCard shows it for the finish transition, also with motion off', /<FinishFlip/.test(srcOf('components/TransferCard.tsx')) && !/isFinishTransition\(prev, next\) && !m\.disabled/.test(srcOf('components/TransferCard.tsx')));
   const morph = srcOf('components/ui/MorphButton.tsx');
   check('morph button: stepped squeeze, reads reduce motion', /MORPH_STEPS/.test(morph) && /useMotion/.test(morph));

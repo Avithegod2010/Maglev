@@ -193,7 +193,7 @@ Call `haptic(verb)` from `constants/haptics.ts`. Say what happened, not how it s
 | `warn` | A destructive confirmation opens. |
 | `fail` | Their action failed or was refused. |
 
-At most one haptic per user action. Only the person's own actions buzz: nothing on mount, on scroll, from a timer or from an engine event. Call it from the handler, never from `useEffect`. One exception is parked behind a switch: the light tick when a finished card flips to its check (`FINISH_TICK_ENABLED` in `constants/haptics.ts`, off until the owner decides). Do not import `expo-haptics` outside that file.
+At most one haptic per user action. Only the person's own actions buzz: nothing on mount, on scroll, from a timer or from an engine event. Call it from the handler, never from `useEffect`. One exception: the light tick when a finished card flips to its check (`finishTick` in `constants/haptics.ts`), only while the app is in front and that screen is showing, at most once per 3 seconds. Do not import `expo-haptics` outside that file.
 
 ## Components
 
