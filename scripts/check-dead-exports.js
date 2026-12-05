@@ -22,23 +22,8 @@ const ROUTER_NAMES = new Set(['ErrorBoundary', 'unstable_settings', 'generateSta
 const ALLOW = {
   // ==== PENDING REMOVAL ====================================================================================
   // Dead on dev when this check was added. A separate change deletes these exports; remove each entry with its export.
-  'components/assistant/provider/useProviderSetup.tsx#ProviderSetup': 'pending removal',
-  'components/browser/useTabs.ts#signInTabIds': 'pending removal',
-  'components/detail/fileHealthMachine.ts#HealthTagName': 'pending removal',
-  'constants/selfUpdateCopy.ts#adListTimeCopy': 'pending removal',
-  'utils/browser/privateHosts.ts#PrivateSession': 'pending removal',
-  'utils/browser/tabStore.ts#TabStore': 'pending removal',
-  'utils/debridAdd.ts#serviceName': 'pending removal',
-  'utils/downloadOptions.ts#OptionsParams': 'pending removal',
-  'utils/filters/catalog.ts#FILTER_SECTIONS': 'pending removal',
-  'utils/filters/catalog.ts#isBuiltInList': 'pending removal',
-  'utils/filters/uboCatalog.ts#isUboId': 'pending removal',
   'utils/lists/store.ts#getAppliedFile': 'pending removal',
-  'utils/subtitles/opensubtitlesPrefs.ts#OpenSubtitlesPrefsStore': 'pending removal',
-  'utils/subtitles/prefs.ts#HearingPref': 'pending removal',
-  'utils/subtitles/rank.ts#GROUP_LABEL': 'pending removal',
   'utils/videoSites.ts#BEST_HEIGHT': 'pending removal',
-  'modules/maglev-engine/src/MaglevEngine.types.ts#PieceMatrix': 'pending removal',
   // ==== END PENDING REMOVAL ================================================================================
   // ---- Kept on purpose: add entries here, one reason each.
 };
