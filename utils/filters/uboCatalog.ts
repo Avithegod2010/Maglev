@@ -61,8 +61,6 @@ export function displayName(title: string): { name: string; codes: string[] } {
   return m ? { name: m[2], codes: m[1].split(/\s+/).map((c) => c.toUpperCase()) } : { name: title, codes: [] };
 }
 
-export const isUboId = (id: string): boolean => id.startsWith(UBO_PREFIX);
-
 /**
  * Whether a catalog address may be downloaded from: https on a public host name, by name only. The catalog is a third
  * party's file, so it can't point a phone at its own network or at another app on the phone: no IP address (v4 or

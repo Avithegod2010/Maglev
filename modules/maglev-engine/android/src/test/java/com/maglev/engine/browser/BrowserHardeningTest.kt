@@ -198,7 +198,27 @@ class BrowserHardeningTest {
 
     @Test fun secFetchDestDecidesWhenItIsThere() {
         assertEquals("subdocument", RequestType.guess(false, mapOf("Accept" to "text/html", "Sec-Fetch-Dest" to "iframe"), "https://a.example/f"))
-        assertEquals("other", RequestType.guess(false, frameNav + ("Sec-Fetch-Dest" to "empty"), "https://a.example/f"))
+        assertEquals(listOf("xmlhttprequest", "other"), RequestType.candidates(false, frameNav + ("Sec-Fetch-Dest" to "empty"), "https://a.example/f"))
+        assertEquals(listOf("media"), RequestType.candidates(false, mapOf("Accept" to "*/*", "Sec-Fetch-Dest" to "video"), "https://a.example/v"))
+    }
+
+    // ---- request type of a video player's requests ----
+    @Test fun aPlayersRequestsAreMediaOrXhrNeverOnlyOther() {
+        val star = mapOf("Accept" to "*/*")
+        // hls.js / video.js fetch playlists and segments with XHR; a <video> can load them too: both are tried.
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/hls/master.m3u8?t=1"))
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/hls/seg-1-v1-a1.ts"))
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/dash/manifest.mpd"))
+        // A <video> reading an address with no extension sends a byte range.
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star + ("Range" to "bytes=0-"), "https://cdn.example/video?id=123"))
+        assertEquals(listOf("media"), RequestType.candidates(false, mapOf("Accept" to "video/webm,video/ogg,video/*;q=0.9,*/*;q=0.5"), "https://cdn.example/v"))
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/clip.mp4"))
+        assertEquals(listOf("xmlhttprequest"), RequestType.candidates(false, star + ("X-Requested-With" to "XMLHttpRequest"), "https://a.example/api"))
+        assertEquals(listOf("xmlhttprequest"), RequestType.candidates(false, mapOf("Accept" to "application/json, text/plain, */*"), "https://a.example/api"))
+        assertEquals(listOf("xmlhttprequest", "other"), RequestType.candidates(false, star + ("Sec-Fetch-Mode" to "cors"), "https://a.example/api"))
+        // WebView's own X-Requested-With (the app id) says nothing about XHR.
+        assertEquals(listOf("other", "xmlhttprequest"), RequestType.candidates(false, star + ("X-Requested-With" to "com.maglev"), "https://a.example/api"))
+        assertEquals("script", RequestType.guess(false, star + ("Range" to "bytes=0-"), "https://cdn.example/player.js"))
     }
 
     @Test fun aFetchForHtmlIsNotAFrame() {

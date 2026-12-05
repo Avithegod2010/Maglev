@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // One command for the checks CI runs on every push: the TLA+ models (first, when Java 11+ is installed), tsc,
-// `npm test` and `npm run test:assistant`.
+// `npm test`, `npm run test:search` and `npm run test:assistant`.
 //
 //   node scripts/run-checks.js                  everything CI runs (about a minute with the models, then the rest four at a time)
 //   node scripts/run-checks.js --area search    only the checks for one area (comma list allowed)
 //   node scripts/run-checks.js --list           print the areas and what each one runs
-//   node scripts/run-checks.js --all            also the checks `npm test` leaves out (search providers, updater, unlisted files)
+//   node scripts/run-checks.js --all            also the checks CI does not run (updater, unlisted files)
 //   node scripts/run-checks.js --quiet          print only checks that did not pass, plus the summary
 //   node scripts/run-checks.js --jobs 8         checks to run at once (default 4)
 //
@@ -264,7 +264,7 @@ const value = (n, d) => {
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith('-') ? args[i + 1] : d;
 };
 
-const inTest = new Set([...chain('test'), ...chain('test:assistant')]);
+const inTest = new Set([...chain('test'), ...chain('test:search'), ...chain('test:assistant')]);
 // Checks outside `npm test`: the search and updater chains, plus any test-*.js that no npm script lists at all.
 const listed = new Set(Object.keys(pkg.scripts).flatMap(chain));
 const orphans = fs
@@ -273,11 +273,11 @@ const orphans = fs
   .filter(Boolean)
   .map((m) => m[1])
   .filter((n) => !listed.has(n));
-const extras = [...new Set([...chain('test:search'), ...chain('test:update'), ...orphans])].filter((n) => !inTest.has(n));
+const extras = [...new Set([...chain('test:update'), ...orphans])].filter((n) => !inTest.has(n));
 const all = [
   { name: 'tsc', cmd: [process.execPath, path.join(root, 'node_modules/typescript/bin/tsc'), '--noEmit'] },
   ...[...inTest].map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`] })),
-  ...extras.map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`], extra: true, unlisted: !chain('test:search').includes(n) })),
+  ...extras.map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`], extra: true })),
 ];
 const info = (n) => DESCRIPTIONS[n] || { areas: ['other'], desc: '(no description yet; add one to run-checks.js)' };
 
@@ -304,11 +304,10 @@ if (flag('--area') && !wanted.length) {
 }
 
 const selected = all.filter((c) => {
-  // Outside `npm test`, only the search provider checks join an area run. The rest need --all: they are not run
-  // by CI, so a failure there is not caused by the change being tested.
-  if (c.unlisted && !flag('--all')) return false;
+  // Checks CI does not run need --all: a failure there is not caused by the change being tested.
+  if (c.extra && !flag('--all')) return false;
   if (wanted.length) return c.name === 'tsc' || info(c.name).areas.some((a) => wanted.includes(a));
-  return !c.extra || flag('--all');
+  return true;
 });
 
 function run(check) {

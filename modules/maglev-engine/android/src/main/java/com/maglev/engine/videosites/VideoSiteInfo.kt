@@ -562,9 +562,33 @@ object VideoSiteInfo {
         return out
     }
 
-    /** `addDownload` options for a row, the same ones the add screen sends. */
-    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?, named: String? = null): Map<String, Any?> {
+    /**
+     * The Stats tag of a video-site add: where it came from (`video`), the quality saved ([format]: `1080p`, `mp3`, `m4a`,
+     * `opus` or `original`), the video's length and, for a playlist run, the run's id ([batch]). The engine drops anything
+     * out of range, so no checks are needed here.
+     */
+    fun statsTag(format: String?, durationSec: Double?, batch: String?): Map<String, Any?> {
+        val tag = LinkedHashMap<String, Any?>()
+        tag["via"] = "video"
+        if (!format.isNullOrEmpty()) tag["format"] = format
+        if (durationSec != null && durationSec >= 1.0) tag["durationSec"] = Math.round(durationSec)
+        if (!batch.isNullOrEmpty()) tag["batch"] = batch
+        return tag
+    }
+
+    /**
+     * `addDownload` options for a row, the same ones the add screen sends. [batch] is a playlist run's id. [format] names
+     * the saved quality for the Stats tag when the row alone doesn't say (an audio plan's conversion); left out, it comes
+     * from the row: its height, or `m4a` for a sound taken out of a video, or `original`. [named] is the title a screen gave this one video of a post (its file name uses it).
+     */
+    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?, batch: String? = null, format: String? = null, named: String? = null): Map<String, Any?> {
         val opts = LinkedHashMap<String, Any?>()
+        val rowFormat = when {
+            o.audioOnly || o.extractAudio -> if (o.extractAudio) "m4a" else "original"
+            o.height != null -> "${o.height}p"
+            else -> null
+        }
+        opts["stats"] = statsTag(format ?: rowFormat, info.durationSec, batch)
         opts["headers"] = engineHeaders(o.video)
         opts["pageUrl"] = pageUrl
         // Every caller adds from a read, so the download can be read again for a fresh link on any site.

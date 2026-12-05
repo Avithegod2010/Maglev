@@ -48,6 +48,7 @@ use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, P
 use crate::error::{EngineError, ErrorCode};
 use crate::meta::write_atomic;
 use crate::timing::{gained, Timing};
+use crate::types::StatsTag;
 
 /// How many link downloads transfer at once until the engine passes `max_active_downloads` (0 = no limit).
 /// Torrents have their own plan (`scheduler.rs`).
@@ -178,6 +179,8 @@ pub struct DownloadOptions {
     pub sort: Option<bool>,
     /// Optional category id or cleaned folder name captured from the add preview.
     pub category: Option<String>,
+    /// Where the add came from, for the Stats screen. Saved with the record and shown in the download JSON as it is.
+    pub stats: Option<StatsTag>,
 }
 
 /// What the post-step makes of the sound. Saved with the record, so a restart converts the same way.
@@ -313,6 +316,9 @@ pub struct DlRecord {
     /// listed one. Downloads the browser found, plain links and records from before this field are false.
     #[serde(default)]
     pub from_read: bool,
+    /// The Stats tag the app gave with the add. Records from before this field load as None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<StatsTag>,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
     /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
@@ -395,6 +401,7 @@ impl Default for DlRecord {
             lan_pinned: Vec::new(),
             page_url: None,
             from_read: false,
+            stats: None,
             stream: None,
             mux_needed: false,
             remux_to_mp4: false,
@@ -2377,6 +2384,7 @@ impl Downloads {
                 page_url: clean_page_url(opts.page_url.as_deref()),
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read: opts.from_read && clean_page_url(opts.page_url.as_deref()).is_some(),
+                stats: opts.stats.clone().and_then(StatsTag::cleaned),
                 extract_audio: opts.extract_audio,
                 secret_link: opts.secret_link,
                 debrid_job_id: opts.debrid_job_id.clone(),
@@ -2849,6 +2857,7 @@ impl Downloads {
                     "allowed_anyway": r.allowed_anyway,
                     "page_url": r.page_url,
                     "from_read": r.from_read,
+                    "stats": r.stats,
                     "size": r.size,
                     "downloaded": r.held,
                     "down_bps": bps,
@@ -4772,9 +4781,31 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
         // Paused, so nothing reaches the network.
-        d.add("http://127.0.0.1:9/a.bin", r#"{"paused":true,"page_url":"https://site.test/p?token=zz"}"#).unwrap();
+        let tag = r#""stats":{"via":"video","format":"1080p","duration_sec":212,"batch":"0123456789ab","site":"site.test","no_site":true}"#;
+        d.add("http://127.0.0.1:9/a.bin", &format!(r#"{{"paused":true,"page_url":"https://site.test/p?token=zz",{tag}}}"#)).unwrap();
         let snap = d.snapshots();
         assert_eq!(snap[0]["page_url"], "https://site.test/p?token=zz");
+        // The Stats tag comes back as it went in, and survives a save and a reload.
+        let want = json!({ "via": "video", "format": "1080p", "duration_sec": 212, "batch": "0123456789ab", "site": "site.test", "no_site": true });
+        assert_eq!(snap[0]["stats"], want);
+        let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap_or_default();
+        assert_eq!(parse_store(saved.as_bytes()).records[0].stats.as_ref().map(|t| serde_json::to_value(t).unwrap()), Some(want));
+        // A tag with a long value or a bad length keeps only the good fields; no tag shows null.
+        d.add("http://127.0.0.1:9/b.bin", r#"{"paused":true,"stats":{"via":"a-very-long-source-name-here","duration_sec":999999,"format":"mp3"}}"#).unwrap();
+        d.add("http://127.0.0.1:9/c.bin", r#"{"paused":true}"#).unwrap();
+        let snap = d.snapshots();
+        let by = |n: &str| snap.iter().find(|s| s["name"] == n).unwrap().clone();
+        assert_eq!(by("b.bin")["stats"], json!({ "format": "mp3" }));
+        // A fractional length is rounded, and a negative or non-numeric one is dropped; none of them fails the add.
+        d.add("http://127.0.0.1:9/d.bin", r#"{"paused":true,"stats":{"via":"video","duration_sec":212.7}}"#).unwrap();
+        d.add("http://127.0.0.1:9/e.bin", r#"{"paused":true,"stats":{"via":"video","duration_sec":-5}}"#).unwrap();
+        d.add("http://127.0.0.1:9/f.bin", r#"{"paused":true,"stats":{"via":"video","duration_sec":"long"}}"#).unwrap();
+        let snap = d.snapshots();
+        let by = |n: &str| snap.iter().find(|s| s["name"] == n).unwrap().clone();
+        assert_eq!(by("d.bin")["stats"], json!({ "via": "video", "duration_sec": 213 }));
+        assert_eq!(by("e.bin")["stats"], json!({ "via": "video" }));
+        assert_eq!(by("f.bin")["stats"], json!({ "via": "video" }));
+        assert!(by("c.bin")["stats"].is_null());
         // The saved list never holds the secret query.
         let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap_or_default();
         assert!(!saved.contains("token=zz"), "{saved}");

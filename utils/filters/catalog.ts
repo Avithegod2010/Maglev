@@ -29,13 +29,10 @@ export const FILTER_LISTS: readonly FilterListDef[] = [
   { id: 'stevenblack', section: 'hosts', bundled: false },
 ];
 
-export const FILTER_SECTIONS: readonly FilterSection[] = ['ads', 'privacy', 'security', 'fixes', 'hosts'];
-
 /** The lists on for a fresh install: the nine the APK carries. */
 export const DEFAULT_FILTER_LISTS: readonly string[] = FILTER_LISTS.filter((l) => l.bundled).map((l) => l.id);
 
 const KNOWN = new Set(FILTER_LISTS.map((l) => l.id));
-export const isBuiltInList = (id: string): boolean => KNOWN.has(id);
 
 /** A stable id for a list address added before 1.4: `custom-` and an FNV-1a hash of the address. */
 export function customListId(url: string): string {

@@ -205,6 +205,13 @@ object PlaylistQueue {
         for (e in entries(q)) if (e.optString("result") !in FINAL) e.put("result", result)
     }
 
+    /**
+     * The Stats tag's batch id: 12 hex characters, the same for every entry of one queue run. Made from the queue's own
+     * random id, so it needs no field in the saved queue and is the same after a restart.
+     */
+    private fun batchOf(qid: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(qid.toByteArray()).take(6).joinToString("") { "%02x".format(it) }
+
     /** Applies [change] to entry [eid] of queue [qid] on disk, only while the queue still runs. False when it doesn't. */
     private fun update(c: Context, qid: String, eid: String, change: (JSONObject, JSONObject) -> Unit): Boolean = synchronized(VideoWork.lock) {
         val q = VideoWork.load(c, qid) ?: return false
@@ -471,11 +478,12 @@ object PlaylistQueue {
                 val folder = q.optString("folder").ifEmpty { null }
                 // A video of a post's photos and videos (All) is named by the title the screen gave it, with its place in the post, like its photos.
                 val named = if (e.optString("kind") == "video") e.optString("title").ifEmpty { null } else null
+                val batch = batchOf(qid)
                 val res = if (audio != null) {
-                    AudioAdd.add(info, audio, url, folder, cover)
+                    AudioAdd.add(info, audio, url, folder, cover, batch)
                 } else {
                     val row = option!!
-                    if (row.stream != null) VideoStreams.add(info, row, url, folder) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, named))
+                    if (row.stream != null) VideoStreams.add(info, row, url, folder, batch = batch) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, batch, named = named))
                 }
                 val x = entries(fresh).first { it.optString("id") == eid }
                 when {
