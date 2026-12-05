@@ -26,7 +26,7 @@ const sched = read(rs + 'scheduler.rs');
 const engine = readRustModule(rs + 'engine.rs');
 const meta = read(rs + 'meta.rs');
 const jni = read(rs + 'jni.rs');
-const dl = read(rs + 'http_dl/driver.rs');
+const dl = readRustModule(rs + 'http_dl/driver.rs');
 
 let failed = 0;
 function check(name, ok) {
