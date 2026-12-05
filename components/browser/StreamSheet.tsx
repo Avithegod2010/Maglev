@@ -160,7 +160,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const askAudio = probe ? needsAudioPicker(variant, probe.audioTracks) : false;
 
   const start = async () => {
-    if (!probe || !variant) return;
+    if (phase !== 'ready' || !probe || !variant) return;
     setPhase('adding');
     setMessage(null);
     const clean = sanitizeFileName(name.trim());

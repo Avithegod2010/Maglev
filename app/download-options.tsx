@@ -17,7 +17,7 @@ import { buildSavePreview } from '../utils/sortDestination';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { effectiveLanguages } from '../utils/subtitles/prefs';
-import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
+import { isPlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
@@ -317,7 +317,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   // card's read; any other link waits for a tap, so a web page can't make the phone fetch a link by opening this route.
   useEffect(() => {
     if (!url) return;
-    if (isYouTubePlaylistUrl(url)) {
+    if (isPlaylistUrl(url)) {
       router.replace({ pathname: '/choose-videos', params: { url } });
       return;
     }

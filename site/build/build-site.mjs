@@ -25,6 +25,7 @@ const A = `${BASE_PATH}/`; // asset prefix
 const HOME = BASE_PATH;
 const COMPARE = `${BASE_PATH}/compare`;
 const BRAND = `${BASE_PATH}/brand`;
+const SPONSOR = `${BASE_PATH}/sponsor`;
 const abs = (p = '') => (p ? `${SITE_URL}/${p}` : SITE_URL);
 const REPO = 'https://github.com/Kaos599/Maglev';
 const RELEASES = `${REPO}/releases/latest`;
@@ -60,6 +61,19 @@ const C = JSON.parse(fs.readFileSync(path.join(HERE, 'content.json'), 'utf8'));
 const G = JSON.parse(fs.readFileSync(path.join(HERE, 'guides.json'), 'utf8'));
 
 // ---------------------------------------------------------------- helpers
+
+/** The support links come from the app (constants/aboutCopy.ts) so the site and the app can't drift. */
+const aboutSrc = fs.readFileSync(path.join(ROOT, 'constants/aboutCopy.ts'), 'utf8');
+const aboutConst = (name) => {
+  const m = aboutSrc.match(new RegExp(`export const ${name} = '([^']+)'`));
+  if (!m) throw new Error(`constants/aboutCopy.ts: no ${name}`);
+  return m[1];
+};
+const SPONSORS_URL = aboutConst('SPONSORS_URL');
+const KOFI_URL = aboutConst('KOFI_URL');
+const UPI_ID = aboutConst('UPI_ID');
+/** Same as UPI_URL in aboutCopy.ts: the ID stays literal, the name and note are escaped, no amount. */
+const UPI_URL = `upi://pay?pa=${UPI_ID}&pn=${encodeURIComponent('Maglev')}&tn=${encodeURIComponent('Maglev tip')}&cu=INR`;
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const fill = (s) => String(s).replaceAll('{{FINGERPRINT}}', FINGERPRINT);
@@ -227,6 +241,7 @@ const header = (base, home, { compare = true, current = '' } = {}) => {
     ...(compare ? [['Compare', COMPARE, current === 'compare']] : []),
     ['Install', `${home}#install`],
     ['FAQ', `${home}#faq`],
+    ['Sponsor', SPONSOR, current === 'sponsor'],
   ];
   const a = ([label, href, cur]) => `<a href="${href}"${cur ? ' aria-current="page"' : ''}>${label}</a>`;
   return `<a class="skip" href="#main">Skip to content</a>
@@ -257,6 +272,7 @@ const footer = (home, { compare = true } = {}) => `<footer class="foot">
       <li><a href="${REPO}" rel="noopener">Source code</a></li>${compare ? `\n      <li><a href="${COMPARE}">Compare apps</a></li>` : ''}
       <li><a href="${home}#faq">FAQ</a></li>
       <li><a href="${ISSUES}" rel="noopener">Report a bug</a></li>
+      <li><a href="${SPONSOR}">Sponsor</a></li>
       <li><a href="${BASE_PATH}/privacy">Privacy</a></li>
       <li><a href="${BRAND}">Brand</a></li>
       <li><a href="${LICENSE_URL}" rel="noopener">GPL-3.0 licence</a></li>
@@ -395,7 +411,7 @@ ${header(A, HOME, { compare: !!cmp })}
     <div class="hero-copy">
       <p class="wordmark"><img src="${A}assets/wordmark.svg" width="280" height="56" alt="Maglev"></p>
       <h1 id="hero-title">Download videos, files and torrents on Android</h1>
-      <p class="lede">Paste, share or select a link from YouTube, Instagram, X, Reddit, Vimeo or TikTok, a web file, a magnet or a torrent. Maglev downloads it in the background with pause, resume, a quality picker for videos, an ad-blocking browser and subtitles. Free, open source, no ads.</p>
+      <p class="lede">Paste, share or select a link from YouTube, Instagram, X, Reddit, Vimeo or TikTok, a web file, a magnet or a torrent. Maglev downloads it in the background with pause, resume, a quality picker for videos, an ad-blocking browser, subtitles and optional debrid services. Free, open source, no ads.</p>
       <div class="ctas">
         ${dlButton()}
         <a class="btn" href="${OBTAINIUM}" rel="noopener">${icon('retry')}<span>Get updates with Obtainium</span></a>
@@ -417,7 +433,7 @@ ${header(A, HOME, { compare: !!cmp })}
 <section id="features" class="features" aria-labelledby="features-title">
   <div class="wrap">
     <h2 id="features-title" class="h2">What Maglev does</h2>
-    <p class="section-lede">One Android app for video sites, multi-part web files, browser streams, torrents, subtitles and feeds.</p>
+    <p class="section-lede">One Android app for video sites, multi-part web files, an ad-blocking browser, streams, torrents, debrid services, subtitles and feeds.</p>
     <div class="ft-list">
 ${C.features.map(featureRow).join('\n')}
     </div>
@@ -494,7 +510,7 @@ ${faqList(C.faq)}
     <div class="card maker-card">
       <h2 id="maker-title" class="h3">About the maker</h2>
       <p>Maglev is made by ${MAKER.name}.</p>
-      <p class="maker-links"><a class="btn" href="${MAKER.url}" rel="author">${icon('external')}<span>harshdayal.dev</span></a> <a class="btn" href="${MAKER.github}" rel="me">${icon('github')}<span>Kaos599 on GitHub</span></a></p>
+      <p class="maker-links"><a class="btn" href="${MAKER.url}" rel="author">${icon('external')}<span>harshdayal.dev</span></a> <a class="btn" href="${MAKER.github}" rel="me">${icon('github')}<span>Kaos599 on GitHub</span></a> <a class="btn" href="${SPONSOR}">${icon('heart')}<span>Support Maglev</span></a></p>
     </div>
   </div>
 </section>
@@ -926,6 +942,91 @@ ${footer(HOME, { compare: !!cmp })}
 `;
 }
 
+function sponsorPage(p, cmp) {
+  const url = abs('sponsor');
+  const ld = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebPage',
+        '@id': `${url}#webpage`,
+        url,
+        name: `${p.title} | Maglev`,
+        description: p.description,
+        isPartOf: { '@id': `${SITE_URL}#website` },
+        about: { '@id': `${SITE_URL}#app` },
+        author: PERSON_REF,
+        inLanguage: 'en',
+        breadcrumb: { '@id': `${url}#breadcrumb` },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        '@id': `${url}#breadcrumb`,
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Maglev', item: SITE_URL },
+          { '@type': 'ListItem', position: 2, name: p.title, item: url },
+        ],
+      },
+      PERSON,
+    ],
+  };
+  const c = p.cards;
+  const qr = (file, alt) => `<div class="dlg-qr"><img src="${A}assets/${file}" width="176" height="176" alt="${esc(alt)}"></div>`;
+  return `${head({ title: `${p.title} | Maglev`, desc: p.description, base: A, canonical: url })}
+${ogTags({ title: `${p.title} | Maglev`, desc: p.description, url })}
+${ldBlock(ld)}
+</head>
+<body>
+${header(A, HOME, { compare: !!cmp, current: 'sponsor' })}
+<script src="${A}assets/site.js" defer></script>
+<script src="${A}assets/download.js" defer></script>
+<main id="main">
+<section class="page-head" aria-labelledby="page-title">
+  <div class="grid-bg" aria-hidden="true"></div>
+  <div class="wrap">
+    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="${HOME}">Maglev</a></li><li aria-current="page">${esc(p.title)}</li></ol></nav>
+    <h1 id="page-title">${esc(p.title)}</h1>
+    <p class="lede">${md(p.intro)}</p>
+  </div>
+</section>
+<section class="support" aria-label="Ways to support Maglev">
+  <div class="wrap">
+    <div class="support-grid">
+      <div class="card support-card">
+        <h2 class="h3">${icon('github')}<span>${esc(c.sponsors.title)}</span></h2>
+        <p>${esc(c.sponsors.text)}</p>
+        <div class="ctas"><a class="btn primary" href="${esc(SPONSORS_URL)}" rel="noopener">${icon('heart')}<span>${esc(c.sponsors.button)}</span></a></div>
+      </div>
+      <div class="card support-card">
+        <h2 class="h3">${icon('coffee')}<span>${esc(c.kofi.title)}</span></h2>
+        <p>${esc(c.kofi.text)}</p>
+        ${qr('qr-kofi.svg', c.kofi.qrAlt)}
+        <div class="ctas"><a class="btn" href="${esc(KOFI_URL)}" rel="noopener">${icon('external')}<span>${esc(c.kofi.button)}</span></a></div>
+      </div>
+      <div class="card support-card">
+        <h2 class="h3">${icon('upi')}<span>${esc(c.upi.title)}</span></h2>
+        <p>${esc(c.upi.text)}</p>
+        ${qr('qr-upi.svg', c.upi.qrAlt)}
+        <div class="fp"><code id="upi-id">${esc(UPI_ID)}</code><button type="button" class="btn small copy" data-copy="upi-id" hidden>${icon('copy')}<span>Copy</span></button></div>
+        <div class="ctas"><a class="btn" href="${esc(UPI_URL)}" data-upi-link hidden>${icon('upi')}<span>${esc(c.upi.button)}</span></a></div>
+        <p class="note">${esc(c.upi.note)}</p>
+      </div>
+    </div>
+  </div>
+</section>
+<section class="prose-sec" aria-labelledby="pays-title">
+  <div class="wrap narrow prose">
+    <h2 id="pays-title" class="h2">${esc(p.paysForTitle)}</h2>
+${p.paysFor.map((b) => `    <p>${md(b)}</p>`).join('\n')}
+  </div>
+</section>
+</main>
+${footer(HOME, { compare: !!cmp })}
+</body>
+</html>
+`;
+}
+
 // ---------------------------------------------------------------- brand/index.html and brand.json
 
 const BRAND_DESC = 'Maglev is a free, open source Android app that downloads almost any link: videos, files, magnets and torrents.';
@@ -1097,6 +1198,10 @@ const sitemap = (cmp) => `<?xml version="1.0" encoding="UTF-8"?>
     <lastmod>${C.privacy.updated}</lastmod>
   </url>` : ''}
   <url>
+    <loc>${abs('sponsor')}</loc>
+    <lastmod>${UPDATED}</lastmod>
+  </url>
+  <url>
     <loc>${abs('brand')}</loc>
     <lastmod>${UPDATED}</lastmod>
   </url>
@@ -1105,14 +1210,14 @@ const sitemap = (cmp) => `<?xml version="1.0" encoding="UTF-8"?>
 
 const llms = (cmp) => `# Maglev
 
-> Maglev is a free, open source Android app that downloads almost any link. Paste, share or select a link from YouTube, X (Twitter), Instagram, Reddit, Vimeo or TikTok, a web file, a magnet link or a .torrent file, and Maglev downloads it with a quality picker (including Audio only) for videos, multi-part HTTP acceleration, pause, resume and auto-retry. It also has an ad-blocking browser that saves HLS and DASH streams, search across 40+ torrent sources, RSS feeds, watches, subtitles and an optional assistant. No ads, no tracking, no account. Android 7 and later. Version ${VERSION}.
+> Maglev is a free, open source Android app that downloads almost any link. Paste, share or select a link from YouTube, X (Twitter), Instagram, Reddit, Vimeo or TikTok, a web file, a magnet link or a .torrent file, and Maglev downloads it with a quality picker (including Audio only) for videos, multi-part HTTP acceleration, pause, resume and auto-retry. It also has a Browser tab with an ad blocker built on Brave's blocking engine and uBlock Origin's filter lists that saves HLS and DASH streams, search across 40+ torrent sources, optional debrid services (TorBox, AllDebrid, Real-Debrid and Offcloud, each needing its own paid plan; Maglev itself is free), RSS feeds, watches, subtitles from 22 sources including OpenSubtitles, and an optional assistant. No ads, no tracking, no account. Android 7 and later. Version ${VERSION}.
 
 Made by ${MAKER.name} (${MAKER.url}, GitHub: ${MAKER.github}). License: GPL-3.0.
 
 ## Video sites
 
 - Maglev downloads YouTube videos and Shorts, Instagram Reels and videos, and X (Twitter) videos on Android.
-- Share, paste or select a video page from YouTube, Instagram, X, TikTok and many more sites. Maglev reads the video with yt-dlp on the phone and shows up to 8 qualities, up to 4K, plus Audio only (best quality, Opus, M4A or MP3). You pick one, and it downloads with pause and resume into Download/Maglev.
+- Share, paste or select a video page from YouTube, Instagram, X, TikTok and many more sites. Maglev reads the video with yt-dlp on the phone and shows up to 8 qualities, up to 4K, plus Audio only (best quality, original, Opus, M4A or MP3). You pick one, and it downloads with pause and resume into Download/Maglev.
 - In Maglev's browser, long-press a video on YouTube, X or Instagram and choose Download this video.
 - yt-dlp updates itself once a day on Wi-Fi with checksum verification and automatic rollback if a new build fails. In Settings > Video sites you can turn this off or allow mobile data.
 - Videos that need an account (age-restricted, members-only, many Instagram posts): sign in to the site in Maglev's browser, or import a cookies.txt file, and Maglev uses it for that site only.
@@ -1136,6 +1241,7 @@ ${C.howItWorks.map((h) => `- ${h.title}: ${plain(h.text)}`).join('\n')}
 
 - [Website](${SITE_URL})${cmp ? `\n- [${cmp.page.title} (comparison with ${cmp.apps.filter((a) => a.id !== 'maglev').map((a) => a.name).join(', ')})](${abs('compare')})` : ''}
 ${G.guides.map((x) => `- [${x.h1}](${abs(x.slug)})`).join('\n')}
+- [Support Maglev](${abs('sponsor')})
 - [Download (latest release)](${RELEASES})
 - [Source code](${REPO})
 - [Report a bug](${ISSUES})
@@ -1174,6 +1280,7 @@ if (cmp) files['compare/index.html'] = comparePage(cmp);
 if (cmp) for (const alt of cmp.alternatives || []) files[`${alt.slug}/index.html`] = alternativePage(cmp, alt);
 for (const g of G.guides) files[`${g.slug}/index.html`] = guidePage(g);
 files['brand/index.html'] = brandPage(cmp);
+if (C.sponsor) files['sponsor/index.html'] = sponsorPage(C.sponsor, cmp);
 if (C.privacy) files['privacy/index.html'] = privacyPage(C.privacy, cmp);
 else fs.rmSync(path.join(SITE, 'privacy'), { recursive: true, force: true });
 if (!cmp) fs.rmSync(path.join(SITE, 'compare'), { recursive: true, force: true });

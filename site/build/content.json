@@ -2,11 +2,18 @@
   "_note": "Single source for the site's words. Inline links use [text](url). Run: node site/build/build-site.mjs",
   "screens": [
     {
-      "id": "browser",
-      "source": "browser-v2.html",
-      "title": "Save videos from any page",
-      "caption": "Play a video, then save it from the tray.",
-      "description": "Maglev's browser with the Files tray open: 9 files found on the page, including a video stream (sintel.m3u8, HLS), a WebM trailer, images, a PDF and an audio file, with filters for All, Video and Audio."
+      "id": "ad-blocker",
+      "source": "store/render ad-blocker",
+      "title": "Browse without the ads",
+      "caption": "Ads and trackers stop before they load.",
+      "description": "Maglev's browser with Site settings open for news.example.org: Blocking on this site is switched on with 27 blocked on this page, and pop-ups set to Ask."
+    },
+    {
+      "id": "quality",
+      "source": "store/render quality",
+      "title": "Pick quality, then save",
+      "caption": "Choose the size, or save just the sound.",
+      "description": "Add a link for Big Buck Bunny: quality choices 1080p (about 255 MB, selected), 720p, 480p and 360p, Audio only, and a Start button."
     },
     {
       "id": "stream-sheet",
@@ -17,24 +24,24 @@
     },
     {
       "id": "search",
-      "source": "search-v2.html",
+      "source": "store/render search",
       "title": "Search many sites at once",
       "caption": "One search, all results in one list.",
-      "description": "Search results for open movie: 5 of 5 sources answered with 23 results, sorted by most seeders, each with size, seeders, peers, age and the sources it came from."
+      "description": "Search results for blender open movie: 38 results sorted by Best match, each with size, seeders, peers, age and the sources it came from."
     },
     {
       "id": "transfers",
-      "source": "transfers-v2.html",
+      "source": "store/render any-link",
       "title": "See every download",
       "caption": "Speed and time left, in one list.",
-      "description": "The Transfers tab: total download and upload speed, a Pause all button, filters for Downloading and Seeding, and downloads with progress, time left and speed, one of them done."
+      "description": "The Transfers tab: filters for All, Downloading and Seeding, three downloads with progress, time left and speed, a torrent seeding and a finished video."
     },
     {
       "id": "feeds",
-      "source": "feeds-v2.html",
+      "source": "store/render feeds",
       "title": "Get new releases automatically",
       "caption": "Follow a feed and matching items download for you.",
-      "description": "The Feeds tab: 3 feeds with 6 new items, auto-download rules for Blender Studio and Debian releases, and new items with size, age and a download or done mark."
+      "description": "The Feeds tab: 5 feeds with 4 new items, Mark all seen and Auto-download rules, and new releases with size, age and a download or done mark."
     },
     {
       "id": "assistant",
@@ -42,35 +49,47 @@
       "title": "An assistant that asks first",
       "caption": "Optional. It shows every change and waits for you to confirm.",
       "description": "The assistant: a request to find Sintel in 4K and check it fits, its answer, and an Add torrent card with size and space left, waiting on Add or Not now."
+    },
+    {
+      "id": "subtitles",
+      "source": "store/render subtitles",
+      "title": "Subtitles in one tap",
+      "caption": "Results from several sources, best match first.",
+      "description": "The Subtitles sheet for Sintel.2010.1080p.mkv: Spanish picked, the first result marked Fits this file, three more releases, and a Download Spanish subtitle button."
     }
   ],
   "features": [
     {
       "id": "video-sites",
       "title": "Video links from YouTube, Instagram, X and more",
-      "text": "Share a video page from YouTube, Instagram, X, TikTok, SoundCloud and many more sites, and a card opens right away, over the app you were in. Tap Download for your usual quality, or More options for up to 8 qualities, Audio only, MP3, the sound language and subtitles. A playlist link lets you tick the videos you want.",
+      "text": "Share a video page from YouTube, Instagram, X, TikTok, SoundCloud and many more sites, and a card opens right away, over the app you were in. Tap Download for your usual quality, or More options for up to 8 qualities, Audio only, the sound language and subtitles. A playlist link lets you tick the videos you want.",
       "specs": [
-        "Pick a video quality up to 4K, or save Audio only in the sound's best quality, as Opus, M4A or MP3, picking the bitrate from a list with sizes",
-        "Paste a playlist link, tick the videos you want, and Maglev reads 100 at a time and queues the ticked ones",
+        "Pick a video quality up to 4K, or save Audio only as Best quality, Original, Opus, M4A or MP3, choosing the bitrate from a list that shows each size",
+        "Paste a playlist link and tick the videos you want, each shown with its picture, and Maglev queues the ticked ones",
         "An MP3 or Opus file gets title, uploader and cover art, and the site's subtitles can save next to the video",
         "A link from any site yt-dlp can read is tried, not only the big ones",
         "Pick the sound language when a video has dubs, in its original language or your phone's",
+        "A slow or stuck download can take another link: Change link keeps the file and carries on from where it stopped",
         "Joins separate video and sound files automatically on your phone",
         "Long-press a video in Maglev's browser and tap Download this video",
         "Updates yt-dlp on its own once a day on Wi-Fi, with checksum checks and automatic rollback if a new build fails",
         "Videos that need your account: sign in to the site in Maglev's browser, or import a cookies.txt file. Your account is used only for the sites you list"
-      ]
+      ],
+      "screen": "quality"
     },
     {
       "id": "transfers",
       "title": "Files and torrents in one list",
-      "text": "Web files, videos, magnets and torrents sit in the same list with size, progress, speed and time left. Multi-part HTTP downloads split supported files across up to 32 connections, and pause, resume and auto-retry survive an app or phone restart.",
+      "text": "Web files, videos, magnets and torrents sit in the same list with size, progress, speed and time left. Multi-part downloads split files across 8 connections by default and up to 32, and pause, resume and auto-retry survive an app or phone restart.",
       "specs": [
         "One + button to paste a link, pick a .torrent file, search or open the browser",
         "Share magnets, .torrent files (one or many) or links from any app; files with unknown extensions like .bin or .csv ask the server first",
-        "Multi-part link downloads (1 to 32 parts), stepping down automatically when a server limits connections",
+        "Multi-part downloads (1 to 32 parts, 8 by default) for links, video, browser and playlist downloads, stepping down automatically when a server limits connections, with a setting for how many video chunks load at once",
         "Update an expired link on a download's page to carry on from where it stopped, and auto-retry failed downloads on your schedule",
-        "Pick which files inside a torrent to download, set one to go first, move files mid-download, and watch videos before they finish",
+        "Pick which files inside a torrent to download (type in Filter files to find them, and one card says whether they fit), set one to go first, move files mid-download, and watch videos before they finish",
+        "A torrent whose files were moved or deleted waits as Needs your choice, so Maglev never switches its folder or starts it over without asking",
+        "Torrents reach more peers over uTP and IPv6, with 60 connections each by default, and the card says how many peers are reachable",
+        "Debrid services (experimental): send a torrent to your own TorBox, AllDebrid, Real-Debrid or Offcloud account, then save the files to your phone. Each service needs its own paid plan; Maglev is still free",
         "Shows why a download is held (Wi-Fi only, VPN, battery, schedule, storage full) with a button to change that setting",
         "Checks free space the same way everywhere, and tells you if a file was deleted or changed outside Maglev",
         "Swipe right to pause or resume, left to remove from the list with Undo; choose Compact or Detailed pages and 1 to 3 or Full name lines",
@@ -82,16 +101,20 @@
     {
       "id": "browser",
       "title": "A browser that blocks ads and finds page files",
-      "text": "Open any page inside Maglev. Ads, trackers and crypto-mining scripts are blocked before they load. Play a video and Maglev lists it with the page's other files in a tray you can filter by type, downloading with the page's cookies, Referer and User-Agent.",
+      "text": "Open any page inside Maglev, now in its own Browser tab. Ads and trackers are blocked before they load by Brave's blocking engine, running on your phone with uBlock Origin's filter lists. Play a video and Maglev lists it with the page's other files in a tray you can filter by type, downloading with the page's cookies, Referer and User-Agent.",
       "specs": [
-        "Over 42,000 blocked domains from [StevenBlack/hosts](https://github.com/StevenBlack/hosts), refreshed daily on Wi-Fi (with jsDelivr fallback), plus custom blocklists and per-site exceptions",
+        "Brave's blocking engine with nine built-in filter lists, including EasyList, EasyPrivacy, uBlock Origin's lists and HaGeZi's list; Settings → Browser → Filter lists offers every uBlock Origin list too, and lists for your language or country turn on by themselves",
+        "Hides the empty boxes ads leave behind, runs uBlock Origin's page fixes against \"turn off your ad blocker\" walls, and hides cookie notices, pop-up overlays and \"open in app\" banners",
+        "Removes tracking parameters from links and typed addresses, and sends the Global Privacy Control signal",
+        "Switch blocking off for one site from the ⋮ menu; a page that is itself an ad or tracker is blocked with a short page that says so",
         "Pop-ups and redirects you didn't tap for wait for Open, Block or Always allow, with a log of blocked pop-ups",
         "Upgrades pages to HTTPS when supported, stops pages from filling your Back history, and warns on app installers",
         "Bookmarks, recent pages and most-visited sites on every new tab, plus searchable history and Private browsing",
         "Dark pages mode, text size control, Find in page, Desktop site, and per-site data clearing from the address bar padlock",
-        "Swipe the address bar left or right to switch tabs or down to see all tabs, pull down to reload, and choose DuckDuckGo, Google, Bing or Brave"
+        "Swipe the address bar left or right to switch tabs or down to see all tabs, pull down to reload, tap it to open a link you copied, and choose DuckDuckGo, Google, Bing or Brave, or add your own search engine such as SearXNG or Kagi",
+        "The Browser tab is on by default for new installs (Settings → Appearance → Tabs turns tabs on or off)"
       ],
-      "screen": "browser"
+      "screen": "ad-blocker"
     },
     {
       "id": "streams",
@@ -108,15 +131,17 @@
     {
       "id": "subtitles",
       "title": "Subtitles for single videos or whole seasons",
-      "text": "Tap Find subtitles on a finished download or any video inside a torrent, or turn on Get subtitles for new videos in Settings. Maglev checks 21 free sources with no account and saves the subtitle next to the video so your player picks it up.",
+      "text": "Tap Find subtitles on a finished download or any video inside a torrent, or turn on Get subtitles for new videos in Settings. Maglev checks 21 free sources with no account, and OpenSubtitles.com too if you add your own free key, then saves the subtitle next to the video so your player picks it up.",
       "specs": [
         "Two broad sources (Gestdown and Subf2m) are on by default; 19 regional sources are switches in Settings",
+        "OpenSubtitles.com needs your own free API key (Settings → Subtitles → Add OpenSubtitles); signing in with a free account raises the limit from 5 to 20 downloads a day",
         "Results appear live as sources answer, grouped as Fits this file, Probably fits and May be out of sync, with Pick now while still searching",
         "Edit the search name right in the sheet (keeping the year), and merge matching releases across sources with automatic fallback",
         "For multi-episode torrents, See all shows every episode and Use the best match saves clear matches in one tap",
-        "Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name",
+        "Three sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish, and OpenSubtitles); the rest match by name",
         "Saved as <video name>.<lang>.srt (or .ass or .vtt), with Replace or Keep both if a file already exists"
-      ]
+      ],
+      "screen": "subtitles"
     },
     {
       "id": "search",
@@ -158,9 +183,9 @@
       "specs": [
         "Wi-Fi only, allowed Wi-Fi network names, VPN only, charging only, low-battery pause, speed limits and schedules",
         "Verified app updates: daily background check with signed release info, exact file hash check, resumable downloads and github.com fallback",
-        "Search sources, subtitle sources, trackers and the ad list update once a day on Wi-Fi without an app update",
+        "Search sources, subtitle sources, trackers and the filter lists update once a day on Wi-Fi without an app update",
         "OLED, Dim, Light and System themes, 8 accent colours, Clean, Retro and Mono font styles, 20 launcher icons, and customizable tabs",
-        "Local-only Stats with a Pixel City view by week, month or year, plus 55 built-in Tips in Settings",
+        "Local-only Stats with a Pixel City view by week, month or year, plus 76 built-in Tips in Settings",
         "Backup and restore in one file (settings, sources, feeds, bookmarks, transfers and optional stats; API keys are never exported)",
         "Save to Download/Maglev or any SAF folder, Quick Settings tile, Settings search, SOCKS5 proxy, IP blocklist, and a privacy-scrubbed debug log in About",
         "No analytics or ads SDKs"
@@ -174,7 +199,7 @@
     ],
     [
       "Does Maglev have ads?",
-      "No. Maglev has no ads and no ads SDK. Its built-in browser also blocks ads and trackers on the pages you open, using a list of over 42,000 ad and tracker domains. Once a day Maglev refreshes that list, the search source addresses and the default trackers, from harshdayal.dev/maglev/lists/sources.json and raw.githubusercontent.com (with jsDelivr fallback), with no cookies and no identifiers. You can replace the list or turn the updates off in Settings."
+      "No. Maglev has no ads and no ads SDK. Its built-in browser also blocks ads and trackers on the pages you open, with Brave's blocking engine and uBlock Origin's filter lists running on your phone. Once a day Maglev refreshes the filter lists and the list of lists, plus the search source addresses and the default trackers (from harshdayal.dev/maglev/lists/sources.json), with no cookies and no identifiers. You can switch lists on or off, add your own, turn the updates off, or switch blocking off for one site."
     ],
     [
       "Is Maglev safe to install?",
@@ -186,7 +211,7 @@
     ],
     [
       "Does Maglev collect my data or use analytics?",
-      "No. Maglev has no analytics or ads SDKs. It contacts only what you use: the sites you open, the block-list addresses in Settings, the public sources you search, the subtitle sources you turn on, and the AI provider you set up when you use the assistant. Torrents also connect to trackers and other peers, as every torrent client does."
+      "No. Maglev has no analytics or ads SDKs. It contacts only what you use: the sites you open, the filter lists you have on, the public sources you search, the subtitle sources you turn on (OpenSubtitles only if you add a key), a debrid service only if you turn one on, a custom search engine only if you add one, and the AI provider you set up when you use the assistant. Torrents also connect to trackers and other peers, as every torrent client does. The browser sends the Global Privacy Control signal, which asks sites not to sell or share your data."
     ],
     [
       "Why isn't Maglev on the Google Play Store?",
@@ -218,11 +243,11 @@
     ],
     [
       "Can Maglev download YouTube videos?",
-      "Yes. Share the link and a card opens right away: tap Download, or pick from up to 8 qualities, Audio only (best quality, Opus, M4A or MP3). Maglev reads it with yt-dlp on your phone, lets you pick the sound language when a video has dubs, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Video sites). For age-restricted or members-only videos, sign in to YouTube in Maglev's browser. See the [YouTube downloader guide](youtube-downloader-android)."
+      "Yes. Share the link and a card opens right away: tap Download, or pick from up to 8 qualities, Audio only (best quality, original, Opus, M4A or MP3). Maglev reads it with yt-dlp on your phone, lets you pick the sound language when a video has dubs, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Video sites). For age-restricted or members-only videos, sign in to YouTube in Maglev's browser. See the [YouTube downloader guide](youtube-downloader-android)."
     ],
     [
       "Can Maglev download subtitles?",
-      "Yes. Tap Find subtitles on a finished download or any video in a torrent's Files tab, or turn on Get subtitles for new videos in Settings > Subtitles to look them up as you add videos. Maglev has 21 free sources with no account (Gestdown and Subf2m are on by default, and 19 regional ones are switches), streams results live, lets you edit the search query, and can save clear matches for a whole season in one tap. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name."
+      "Yes. Tap Find subtitles on a finished download or any video in a torrent's Files tab, or turn on Get subtitles for new videos in Settings > Subtitles to look them up as you add videos. Maglev has 21 free sources with no account (Gestdown and Subf2m are on by default, and 19 regional ones are switches), plus OpenSubtitles.com if you add your own free API key (a free account raises its limit from 5 to 20 downloads a day). It streams results live, lets you edit the search query, and can save clear matches for a whole season in one tap. Three sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish, and OpenSubtitles); the rest match by name."
     ],
     [
       "Can Maglev download Instagram Reels?",
@@ -242,7 +267,19 @@
     ],
     [
       "Is there an ad-free browser for Android that downloads videos?",
-      "Yes, Maglev's built-in browser is one. It blocks ads, trackers and crypto-mining scripts before they load, lists the videos and files a page plays or links to, and saves them with the page's cookies and referrer. Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site, and you can also use bookmarks, Dark pages and Private browsing."
+      "Yes, Maglev's built-in browser is one. It blocks ads, trackers and crypto-mining scripts before they load with Brave's blocking engine and uBlock Origin's filter lists, hides empty ad boxes, cookie notices and \"open in app\" banners, lists the videos and files a page plays or links to, and saves them with the page's cookies and referrer. Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site, and you can also use bookmarks, Dark pages and Private browsing."
+    ],
+    [
+      "Does Maglev work with Real-Debrid, TorBox, AllDebrid or Offcloud?",
+      "Yes, as an experimental feature. Turn a service on in Settings → Debrid services, then pick Direct or Debrid when you add a torrent. The service downloads the torrent and Maglev saves the files to your phone. Each service needs its own paid plan; Maglev itself stays free. TorBox Free accounts can't be used from apps, so Maglev downloads directly for them."
+    ],
+    [
+      "How does Maglev's ad blocker work?",
+      "It runs Brave's blocking engine (adblock-rust) on your phone with nine built-in filter lists, including EasyList, EasyPrivacy, uBlock Origin's lists and HaGeZi's list. Settings → Browser → Filter lists offers every uBlock Origin list as well, and the lists for your language or country turn on by themselves. It also hides empty ad boxes, cookie notices, pop-up overlays and \"open in app\" banners, runs uBlock Origin's page fixes, removes tracking parameters from links and has a switch for each site in the ⋮ menu."
+    ],
+    [
+      "Can I use my own search engine in Maglev's browser?",
+      "Yes. Pick DuckDuckGo, Google, Bing or Brave, or add your own, such as SearXNG or Kagi, in Settings → Browser → General."
     ],
     [
       "What is a torrent, in plain words?",
@@ -250,7 +287,7 @@
     ],
     [
       "Is Maglev a good LibreTorrent or Flud alternative?",
-      "It can be. Like LibreTorrent and Flud, Maglev downloads torrents and magnet links, lets you pick files, moves files mid-download and follows RSS feeds. LibreTorrent also creates .torrent files and supports BitTorrent 2.0, and Flud has a tablet layout. Maglev adds video links, multi-part web downloads, an ad-free browser with stream capture, and 40+ source torrent search. The [comparison page](compare/) lists what each app's own page says."
+      "It can be. Like LibreTorrent and Flud, Maglev downloads torrents and magnet links, lets you pick files, moves files mid-download and follows RSS feeds. LibreTorrent also creates .torrent files and supports BitTorrent 2.0, and Flud has a tablet layout. Maglev adds video links, multi-part web downloads, an ad-free browser with stream capture, 40+ source torrent search and optional debrid services. The [comparison page](compare/) lists what each app's own page says."
     ],
     [
       "Can Maglev open magnet links and .torrent files?",
@@ -286,7 +323,7 @@
     ],
     [
       "Can I pause and resume downloads?",
-      "Yes. Pause, resume and auto-retry work for torrents and for multi-part web links, and they survive a restart. If a link has expired, open it and tap Update or Paste new link to continue where it stopped."
+      "Yes. Pause, resume and auto-retry work for torrents and for multi-part web links, and they survive a restart. If a link has expired or is slow, open it and tap Change link (or Update or Paste new link) to continue where it stopped."
     ],
     [
       "Do downloads keep going in the background?",
@@ -340,13 +377,17 @@
     },
     {
       "title": "Browser and video sites",
-      "text": "Android's own WebView inside a native view that inspects requests to block ads and capture streams, paired with on-device yt-dlp for supported video pages."
+      "text": "Android's own WebView inside a native view that inspects requests, with Brave's blocking engine (adblock-rust) running on the phone to block ads and capture streams, paired with on-device yt-dlp for supported video pages."
+    },
+    {
+      "title": "Debrid",
+      "text": "An optional, experimental step: you send a torrent to your own debrid account (TorBox, AllDebrid, Real-Debrid or Offcloud), the service downloads it, and Maglev saves the files from the service to your phone."
     }
   ],
   "privacy": {
     "title": "Privacy policy",
     "description": "Maglev has no account, no ads and no analytics. This page lists every time the app talks to the internet and what it sends.",
-    "updated": "2026-12-02",
+    "updated": "2026-12-05",
     "contact": "yojzt6j3@anonaddy.me",
     "intro": "Maglev has no account, no ads, no analytics and no server of its own. This page lists every time the app talks to the internet, and what it sends.",
     "sections": [
@@ -375,15 +416,17 @@
         "heading": "Search, feeds, links and the browser",
         "body": [
           "A search sends your search words to the sources you have turned on in Settings → Search sources. Feeds fetch the addresses you added. A link downloads from its own server, and the browser loads pages like any other browser. Each of those sites sees your IP address and follows its own privacy policy.",
-          "Find subtitles sends the video's file name to the subtitle sources you have turned on in Settings → Finding things → Subtitle sources. Two of them, Subtis and Napisy24, also get a fingerprint of the file: its size and a hash of its first and last 64 KB. Nothing is sent until you tap Find subtitles or enable Get subtitles for new videos. Each source sees your IP address and follows its own privacy policy.",
+          "Find subtitles sends the video's file name to the subtitle sources you have turned on in Settings → Finding things → Subtitle sources. Three of them, Subtis, Napisy24 and OpenSubtitles, also get a fingerprint of the file: its size and a hash of its first and last 64 KB. Nothing is sent until you tap Find subtitles or enable Get subtitles for new videos. Each source sees your IP address and follows its own privacy policy.",
           "A video link (YouTube, X, Instagram, TikTok and many more sites) is read on the phone by yt-dlp, which asks that site for the video the way a browser would. The site sees your IP address and follows its own privacy policy. To keep that working, Maglev checks GitHub once a day for a newer yt-dlp and downloads it on Wi-Fi unless you allow mobile data (Settings → Video sites, where you can turn it off). GitHub sees your IP address.",
-          "Ad blocking downloads a public blocklist from GitHub (raw.githubusercontent.com). GitHub sees an ordinary download request. If that download fails, Maglev tries once more through jsDelivr (cdn.jsdelivr.net), a public CDN that serves the same GitHub file. jsDelivr sees the same kind of request."
+          "Ad blocking downloads filter lists to your phone from the sites of the people who maintain them (easylist.to, ublockorigin.github.io, filters.adtidy.org, malware-filter.gitlab.io, GitHub and a few others), and the list of uBlock Origin's lists once a day from cdn.jsdelivr.net, a public CDN. Each of those sites sees an ordinary download request. Blocking itself happens on the phone, and the lists for your language or country are picked on the phone, with nothing sent. The browser also sends the Global Privacy Control signal on page loads and removes tracking parameters from links and addresses.",
+          "OpenSubtitles.com is used only if you add your own API key in Settings → Subtitles. Searching then sends it the file name and a 64 KB fingerprint of a finished video (a name you type never sends a fingerprint), with your key. If you sign in, it also gets your username, and your password is exchanged once for a 24-hour token and never saved. The key and token stay in Android's secure storage.",
+          "If you add your own search engine in Settings → Browser → General, the search words you type in the address bar go to that engine, which follows its own privacy policy."
         ]
       },
       {
         "heading": "Lists that update themselves",
         "body": [
-          "Once a day, and when you tap Check now in Settings → Updates, Maglev fetches harshdayal.dev/maglev/lists/sources.json and the ad block list addresses (raw.githubusercontent.com by default). The first holds search and subtitle source addresses, any source Maglev turned off, and the default trackers. Maglev checks its signature before it uses it.",
+          "Once a day, and when you tap Check now in Settings → Updates, Maglev fetches harshdayal.dev/maglev/lists/sources.json, the filter lists you have on (from their authors' sites) and the list of uBlock Origin's lists (cdn.jsdelivr.net). The first holds search and subtitle source addresses, any source Maglev turned off, and the default trackers. Maglev checks its signature before it uses it.",
           "These requests carry no cookies and no identifiers. The sites see your IP address, like any download. Turning off Update lists automatically in Settings → Updates stops the daily requests."
         ]
       },
@@ -414,6 +457,36 @@
           "Questions: write to [yojzt6j3@anonaddy.me](mailto:yojzt6j3@anonaddy.me) or [open an issue on GitHub](https://github.com/Kaos599/Maglev/issues)."
         ]
       }
+    ]
+  },
+  "sponsor": {
+    "title": "Support Maglev",
+    "description": "Maglev is free, open source and has no ads. Support it with GitHub Sponsors, Ko-fi or UPI.",
+    "intro": "Hi, I'm Harsh. I try to make apps my 12-year-old self would use and love. Maglev is free and open source, with no ads and no paid version. Support pays for the time that goes into fixing bugs, testing on real phones and building what people ask for.",
+    "cards": {
+      "sponsors": {
+        "title": "GitHub Sponsors",
+        "text": "Monthly or one-time.",
+        "button": "Sponsor on GitHub"
+      },
+      "kofi": {
+        "title": "Ko-fi",
+        "text": "One-time tips. Buy me a coffee.",
+        "button": "Open Ko-fi",
+        "qrAlt": "QR code for Ko-fi"
+      },
+      "upi": {
+        "title": "UPI",
+        "text": "Scan the code with any UPI app, or copy the ID.",
+        "qrAlt": "UPI QR code",
+        "button": "Open UPI app",
+        "note": "If your UPI app won't pay from a link, copy the ID or scan the QR."
+      }
+    },
+    "paysForTitle": "What your support pays for",
+    "paysFor": [
+      "Time. Support pays for fixing bugs, testing on real phones and building what people ask for.",
+      "Maglev stays free with no ads and no paid version. Every feature is free whether or not you support it, and there are no tiers."
     ]
   }
 }

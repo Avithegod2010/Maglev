@@ -72,3 +72,6 @@ e2e-out/
 
 # TLC (tla2tools.jar) and its working files, downloaded by scripts/check-models.js
 .cache/
+
+# Store screenshot renderer scratch (generated pages, bare site screens)
+store/render/out/

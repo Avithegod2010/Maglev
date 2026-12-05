@@ -166,8 +166,40 @@ async function main() {
   const w = web[0] || { data: [], cats: [] };
   const mimes = w.data.map((d) => d['android:mimeType']).filter(Boolean);
   check('http(s) filter has both schemes', w.data.some((d) => d['android:scheme'] === 'http') && w.data.some((d) => d['android:scheme'] === 'https'));
-  check('http(s) filter lists the types', ['application/octet-stream', 'application/zip', 'application/x-7z-compressed', 'application/x-iso9660-image', 'application/x-bittorrent', 'application/pdf', 'application/x-msdownload', 'application/force-download', 'binary/octet-stream', 'application/gzip', 'application/x-gzip', 'application/x-tar', 'application/epub+zip', 'video/*', 'audio/*'].every((t) => mimes.includes(t)), mimes.join(','));
-  check('no APK type', !mimes.some((t) => /android\.package-archive/.test(t)));
+  check('http(s) filter takes whole type families', ['application/*', 'binary/octet-stream', 'video/*', 'audio/*', 'image/*', 'font/*'].every((t) => mimes.includes(t)), mimes.join(','));
+  check('http(s) filter has no text type', !mimes.some((t) => /^text\//.test(t) || t === '*/*' || t === '*'));
+
+  // A small copy of IntentFilter.match for VIEW intents: every intent category must be in the filter, the scheme must
+  // be listed, a typed filter needs a matching type (a partial "x/*" takes any subtype), an untyped one needs no type,
+  // and host/path rules apply when present (pathPattern ".*\\.ext" read as a suffix test, good enough here).
+  const matches = (f, intent) => {
+    if (!f.actions.includes('VIEW')) return false;
+    if (!intent.cats.every((c) => f.cats.includes(c))) return false;
+    const u = new URL(intent.url);
+    const scheme = u.protocol.slice(0, -1);
+    if (!f.data.some((d) => d['android:scheme'] === scheme)) return false;
+    const types = f.data.map((d) => d['android:mimeType']).filter(Boolean);
+    if (types.length) {
+      if (!intent.type) return false;
+      const [major] = intent.type.split('/');
+      if (!types.some((t) => t === intent.type || t === `${major}/*`)) return false;
+    } else if (intent.type) return false;
+    const pp = f.data.map((d) => d['android:pathPattern'] || d['android:pathSuffix']).filter(Boolean);
+    if (pp.length && !pp.some((p) => u.pathname.endsWith(p.replace(/^(\.\*(\\\.\.\*)*)/, '').replace(/\\\./g, '.')))) return false;
+    return true;
+  };
+  const answers = (intent) => qf.some((f) => matches(f, intent));
+  // Firefox and its forks (Fennec, Iceraven, ...): "Downloads managed by another app" asks for VIEW url + Content-Type
+  // + BROWSABLE, and drops any app that answers an untyped BROWSABLE VIEW of a sample page (a browser).
+  const ff = (type) => ({ url: 'https://dl.example.com/get?id=1', type, cats: ['BROWSABLE'] });
+  for (const t of ['application/octet-stream', 'application/vnd.android.package-archive', 'application/x-apple-diskimage', 'application/x-xz', 'application/x-rar', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/png', 'video/x-matroska', 'audio/mpeg', 'font/woff2', 'binary/octet-stream']) {
+    check(`Firefox download prompt lists Maglev for ${t}`, answers(ff(t)));
+  }
+  check('a page opened with type text/html never offers Maglev', !answers(ff('text/html')));
+  check('Firefox browser probe (untyped sample page) never matches: Maglev is not a browser', !answers({ url: 'http://www.mozilla.org/index.html', type: null, cats: ['BROWSABLE'] }) && !answers({ url: 'https://www.mozilla.org/index.html', type: null, cats: ['BROWSABLE'] }));
+  check('a plain link tap (untyped, BROWSABLE) to a file never offers Maglev', !answers({ url: 'https://example.com/a/movie.mp4', type: null, cats: ['BROWSABLE'] }));
+  check('Kiwi probe (untyped, no category) still lists Maglev', answers({ url: 'http://test.com/file.rar', type: null, cats: [] }));
+  check('an untyped page link from another app never matches', !answers({ url: 'https://example.com/news/article', type: null, cats: [] }));
   check('typed http(s) filter is BROWSABLE and DEFAULT', w.cats.includes('BROWSABLE') && w.cats.includes('DEFAULT') && w.cats.length === 2);
 
   // Download manager pickers (issue #89). Kiwi and its forks list apps that answer
@@ -245,6 +277,12 @@ async function main() {
   check('video card: Download anyway passes anyway to the job, which saves it and skips its space check',
     /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
       && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /if \(!j\.optBoolean\("anyway"\)\) \(audio\?\.needBytes \?: option\?\.estBytes\)/.test(jobs));
+  check('video card: a JioSaavn album or list is a playlist on the card and in its job (Choose videos, not the first song)',
+    /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(url\)/.test(flow) && /if \(VideoHosts\.isPlaylist\(url\)\) \{ playlist\(c, id\)/.test(jobs));
+  const qtext = read(ENGINE_KT + 'share/QuickShareText.kt');
+  check('video card: Snapchat errors have their own title and body and end on Close',
+    /"SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"/.test(qtext) && /"SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved\."/.test(qtext)
+      && /"SITE_SNAPCHAT_DOWN", "SITE_SNAPCHAT_STORY"[^\n]*-> ErrorStep\.CLOSE to null/.test(qtext));
   check('a job joins the live read its holder already has instead of starting a second one',
     /readsByHolder\[holder\]\?\.let \{ !it\.finished && !it\.killing \} == true/.test(sites));
   check('a cookies file domain with a leading dot or #HttpOnly_ is a site',
