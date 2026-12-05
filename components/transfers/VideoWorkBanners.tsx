@@ -211,7 +211,8 @@ export function VideoWorkBanners() {
               body={body || undefined}
               actionLabel={q.state === 'undone' ? undefined : C.showDetails}
               onAction={q.state === 'undone' ? undefined : () => openQueue(q.id)}
-              onDismiss={() => void dismiss(q.id)}
+              // No Dismiss while Undo is offered: the notice's Undo needs the saved batch to find what it added.
+              onDismiss={canUndo ? undefined : () => void dismiss(q.id)}
               extraAction={canUndo ? actions : undefined}
             />
           );
