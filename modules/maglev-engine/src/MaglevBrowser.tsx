@@ -42,7 +42,7 @@ export type FoundItem = {
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };
 
-export type BrowserRefusalReason = 'popup' | 'scheme' | 'ssl' | 'permission' | 'local';
+export type BrowserRefusalReason = 'popup' | 'scheme' | 'ssl' | 'permission' | 'local' | 'notFound' | 'redirectNotFound';
 
 export type BrowserPageEvent = {
   url: string;

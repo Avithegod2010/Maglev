@@ -125,6 +125,14 @@ class BrowserHardeningTest {
         assertFalse(HttpsFirst.isLoop("example.com", "http://other.test/"))
     }
 
+    @Test fun aMissingHostIsNotASecurityProblem() {
+        assertEquals("redirectNotFound", HttpsFirst.notFoundReason(true))
+        assertEquals("notFound", HttpsFirst.notFoundReason(false))
+        // A redirect hop with no such name is not the typed host, so it never counts as the https try failing.
+        assertFalse(HttpsFirst.isUpgradeFailure("jwplayer.com", "https://www.https/"))
+        assertTrue(HttpsFirst.isUpgradeFailure("jwplayer.com", "https://www.jwplayer.com/"))
+    }
+
     @Test fun hostOfStripsPortAndUser() {
         assertEquals("example.com", HttpsFirst.hostOf("http://u:p@Example.com:8080/x"))
         assertEquals("2001:db8::1", HttpsFirst.hostOf("http://[2001:db8::1]:80/"))

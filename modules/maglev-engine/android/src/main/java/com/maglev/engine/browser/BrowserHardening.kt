@@ -182,6 +182,12 @@ object HttpsFirst {
     /** An error or SSL failure for [failedUrl] while the upgrade of [pendingHost] had not loaded yet. */
     fun isUpgradeFailure(pendingHost: String?, failedUrl: String?): Boolean = sameHost(pendingHost, failedUrl)
 
+    /**
+     * What to tell the user when a main-frame address has no host: `redirectNotFound` when a server redirect led there,
+     * `notFound` for an address the user typed or tapped. Neither is a certificate problem.
+     */
+    fun notFoundReason(viaRedirect: Boolean): String = if (viaRedirect) "redirectNotFound" else "notFound"
+
     /** The server answered the https try with a redirect to http on the same host: a loop. */
     fun isLoop(pendingHost: String?, redirectUrl: String): Boolean =
         pendingHost != null && redirectUrl.trim().startsWith("http://", ignoreCase = true) && isUpgradeFailure(pendingHost, redirectUrl)

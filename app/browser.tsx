@@ -90,6 +90,8 @@ const QUIET_NOTICE: Partial<Record<BrowserRefusalReason, string>> = {
   popup: notices.browser.popup,
   scheme: notices.browser.scheme,
   permission: notices.browser.permission,
+  notFound: notices.browser.notFound,
+  redirectNotFound: notices.browser.redirectNotFound,
 };
 
 /** How long the Undo row stays after Remove, Clear or closing tabs. */
