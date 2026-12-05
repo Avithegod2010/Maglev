@@ -1,6 +1,6 @@
 # Torrent folder: Needs your choice
 
-A torrent downloads into `Download/Maglev/<name>`. Two things can stand in the way. Files Maglev had verified pieces of can be deleted outside Maglev, by a file manager or the trash, sometimes while Maglev is closed. Or the folder can already hold the torrent's files from an earlier install of Maglev (a reinstall, or a build signed with another key): Android 11 and later show those files to the new install but won't let it open them for writing.
+A torrent downloads into `Download/Maglev/<name>`. Two things can stand in the way. Files Maglev had verified pieces of can be deleted outside Maglev, by a file manager or the trash, sometimes while Maglev is closed. Or the folder can already hold the torrent's files from an earlier install of Maglev (a reinstall, or a build signed with another key): Android 11 and later show those files to the new install but won't let it open them for writing. Or the folder can hold a file with the same name as one of the torrent's files that is bigger than the torrent says: adding the torrent would cut it to the torrent's length before a single piece is checked, so whatever was at its end would be gone. It is most likely another file that only shares the name. A file of the same length, or a shorter one, is fine: growing a file loses nothing, and its pieces are checked. Files you chose not to download are never opened, so they never count.
 
 Before this design Maglev handled both silently. Files from an earlier install sent the torrent to a new `<name> (1)`, `(2)` … folder, starting from zero each time (one phone reached `(3)` for a 2.2 GB torrent). Files deleted while Maglev was closed were made again, empty, the next time it started, and the torrent restarted at 0% with no message. Now Maglev stops the torrent and asks. The model checks that the folder never changes without your choice, an earlier install's files are never touched, valid pieces are never thrown away, Cancel changes nothing, the choice can always be reopened from the row, and a background check never pops up a dialog.
 
@@ -40,11 +40,12 @@ stateDiagram-v2
   Modal --> PickAny: Pick a folder
   PickAny --> Modal: you back out
   PickAny --> Modal: the chosen folder holds an earlier install's files too
+  PickAny --> Modal: the chosen folder holds a bigger file of the same name
   PickAny --> Recheck: you allow access to a usable folder
   Recheck --> Running: valid pieces kept, the rest downloads
 ```
 
-Needs your choice is saved, so it survives Maglev closing. The row shows "Needs your choice" with a Choose folder button that opens the torrent's page, where the choice is. The dialog says which problem it is: "Some files were deleted outside Maglev." or "Files from an earlier install are in this folder.", with one line of why: "Android doesn't let this install of Maglev change files an earlier install made."
+Needs your choice is saved, so it survives Maglev closing. The row shows "Needs your choice" with a Choose folder button that opens the torrent's page, where the choice is. The dialog says which problem it is: "Some files were deleted outside Maglev.", "Files from an earlier install are in this folder.", with one line of why: "Android doesn't let this install of Maglev change files an earlier install made.", or "A file with the same name is already here and is bigger than this one."
 
 ## Rules
 
@@ -60,6 +61,7 @@ Each rule is an invariant in `TorrentFolder.tla`. TLC checks it in every state i
 | `NoModalUninvited` | The dialog opens only on screen, for something you did. A watch, a feed, a magnet's metadata, a debrid hand-over, the scan and Maglev starting never open it. |
 | `NoSilentRecreate` | Progress never drops to zero, and deleted files are never made again, without your choice, including when Maglev starts after it was closed. |
 | `ChoicesWork` | A button in the choice never leads to a permission error. |
+| `NeverCutLonger` | A torrent is never added to a folder that holds a bigger file of the same name, so that file is never cut short. Grants don't change this: being allowed to write the file is exactly what would cut it. |
 | `CauseShown` | The row says why whenever, and only when, the torrent needs your choice. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
@@ -72,6 +74,7 @@ Each rule is an invariant in `TorrentFolder.tla`. TLC checks it in every state i
 | `NoGrant.cfg` | The dialog offers Use same folder for an earlier install's files too, and it starts writing at once. | `KeepVerified` breaks in 2 steps: the torrent runs from zero over files that may hold valid pieces, because Maglev can't even read them to recheck. One step later `NoTouchForeign` and `ChoicesWork` break too: the write is refused and the torrent stops on a permission error. |
 | `ModalAlways.cfg` | Every check that finds a problem opens the dialog, background ones too. | `NoModalUninvited` breaks in 1 step: a watch adds a torrent while you are using Maglev and the dialog pops up. |
 | `CancelHides.cfg` | Cancel also drops the row's button. | `NeverStuck` breaks in 2 steps: you add a torrent, Cancel, and nothing on screen reopens the choice. |
+| `CutLonger.cfg` | Before the length check: only an earlier install's files held the torrent, and a bigger file of the same name was added over. | `NeverCutLonger` breaks in 1 step: you add the torrent and the file is cut to the torrent's length. |
 | `TorrentFolder.cfg` | The approved design. | All rules hold in every reachable state. |
 
 ## Why there is no Use same folder for an earlier install's files

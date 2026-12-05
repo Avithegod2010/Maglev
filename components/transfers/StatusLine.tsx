@@ -3,6 +3,7 @@ import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, monoSlotWidth, spacing, type } from '../../constants/theme';
 import { PixelIcon } from '../PixelIcon';
+import { BoltGlyph } from '../ui/FlowChevrons';
 
 /** Status line font size; the value slot is sized in Space Mono glyphs at this size. */
 const STATUS_SIZE = 12;
@@ -29,6 +30,8 @@ export interface StatusLineModel {
   tone: LineTone;
   /** A 16 dp cloud before the phrase: the row is a torrent fetched by a debrid service. */
   cloud?: boolean;
+  /** A small bolt before the speed: the bytes are arriving through Boost or a debrid service. */
+  bolt?: boolean;
 }
 
 export function toneColor(tone: LineTone, c: ThemeColors): string {
@@ -46,7 +49,8 @@ export function StatusLine({ status, overlay }: { status: StatusLineModel; overl
   const { fontScale } = useWindowDimensions();
   const color = toneColor(status.tone, colors);
   const chars = SLOT_CHARS[status.slot ?? 'speed'];
-  const slotWidth = chars > 0 ? monoSlotWidth(chars, STATUS_SIZE, fontScale, type.slotAdvance) : 0;
+  const boltW = status.bolt ? 16 : 0;
+  const slotWidth = (chars > 0 ? monoSlotWidth(chars, STATUS_SIZE, fontScale, type.slotAdvance) : 0) + boltW;
   return (
     <View style={styles.row}>
       <View style={styles.left}>
@@ -68,7 +72,8 @@ export function StatusLine({ status, overlay }: { status: StatusLineModel; overl
             </Text>
           ) : null}
           {/* With an amount beside it, the speed keeps its own fixed width so a new digit never shifts the amount. */}
-          <View style={status.amount && chars > 0 ? { minWidth: slotWidth, alignItems: 'flex-end' } : null}>
+          {status.bolt ? <View style={styles.bolt}><BoltGlyph /></View> : null}
+          <View style={status.amount && chars > 0 ? { minWidth: slotWidth - boltW, alignItems: 'flex-end' } : null}>
             <Text style={[styles.text, styles.value, { color }]} numberOfLines={1}>
               {status.value}
             </Text>
@@ -87,6 +92,7 @@ const makeStyles = () =>
     left: { flex: 1, flexShrink: 1, flexDirection: 'row', alignItems: 'center' },
     text: { ...type.mono, fontSize: STATUS_SIZE, lineHeight: STATUS_LINE },
     cloud: { marginRight: spacing.xs },
+    bolt: { marginRight: spacing.xs },
     lead: { flexShrink: 1 },
     pct: { flexShrink: 0 },
     slot: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },

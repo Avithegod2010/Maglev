@@ -79,6 +79,13 @@ export function contrast(a: string, b: string): number {
 }
 
 /** Tint a #RRGGBB color with an alpha, returning an rgba() string. */
+/** Boost's moving bar: mobile data's chevrons (Wi-Fi's use the download colour), and the debrid bar's light ones. */
+export const flowColors = {
+  mobileDark: '#C4A7FF',
+  mobileLight: '#6D28D9',
+  debridChevron: '#FFFFFF',
+} as const;
+
 export function alpha(hex: string, a: number): string {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   return `rgba(${r}, ${g}, ${b}, ${a})`;
@@ -316,6 +323,10 @@ export const motion = {
     dotStep: 160,
     /** One step of the Assistant's "working" squares. */
     step: 320,
+    /** One tile of Boost's Wi-Fi and mobile chevrons sliding along a bar. */
+    boostFlow: 800,
+    /** One tile of debrid's chevrons sliding along a bar. */
+    debridFlow: 600,
   },
   /** Ease-out cubic as a CSS-style bezier; the same curve as Easing.out(Easing.cubic). */
   easeOutBezier: [0.33, 1, 0.68, 1] as const,
