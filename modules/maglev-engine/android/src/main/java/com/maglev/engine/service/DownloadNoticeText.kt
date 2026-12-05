@@ -178,6 +178,7 @@ object DownloadNoticeText {
     const val CHILD_QUEUED = "Waiting for a free slot"
     const val CHILD_CHECKING = "Checking files$ELLIPSIS"
     const val CHILD_LOOKING = "Looking for info$ELLIPSIS"
+    const val CHILD_FINISHING = "Finishing the file$ELLIPSIS"
 
     /** "Paused · 45%"; just "Paused" when the size is unknown. */
     fun childPaused(pct: Int): String = if (pct >= 0) "Paused$SEP$pct%" else "Paused"
