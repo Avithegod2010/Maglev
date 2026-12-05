@@ -843,7 +843,10 @@ object VideoSites {
         }
         val use = useOf(context, read.url, acct, resp)
         // An Instagram link with `img_index` (a carousel item Maglev saved by its place) reads the video at that place.
-        val trimmed = trim(raw, if (VideoHosts.isInstagram(read.url)) VideoHosts.photoPosition(read.url) else null)
+        val position = if (VideoHosts.isInstagram(read.url)) VideoHosts.photoPosition(read.url) else null
+        // A queue entry asked for one video; if that one is gone on this read, saving the first video under its name is wrong.
+        if (requestedVideoMissing(raw, position)) throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
+        val trimmed = trim(raw, position)
         // A post with neither a video nor a photo: what yt-dlp would have said without --ignore-no-formats-error.
         if ((trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && !trimmed.has("images") && keepsPhotos(read.url)) {
             throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
@@ -1201,6 +1204,15 @@ object VideoSites {
         "tbr", "abr", "audio_channels", "protocol", "http_headers", "language", "language_preference", "format_note",
         "has_drm", "dynamic_range", "manifest_url",
     )
+
+    /** True when [position] names an entry without formats while the post has other videos, so [trim] would fall back to another one. */
+    fun requestedVideoMissing(raw: JSONObject, position: Int?): Boolean {
+        if (position == null || raw.has("formats")) return false
+        val entries = raw.optJSONArray("entries") ?: return false
+        fun hasVideo(i: Int) = (entries.optJSONObject(i)?.optJSONArray("formats")?.length() ?: 0) > 0
+        if (position < 1 || position > entries.length() || hasVideo(position - 1)) return false
+        return (0 until entries.length()).any { hasVideo(it) }
+    }
 
     /**
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,

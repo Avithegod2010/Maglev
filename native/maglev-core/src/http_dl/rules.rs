@@ -41,6 +41,8 @@ pub enum ProbeVerdict {
     /// Any other failing status.
     Status(u16),
     Html,
+    /// An HLS or DASH playlist: a video to save as a stream, not a text file.
+    Stream,
 }
 
 /// A strong ETag wins; a weak one (`W/"..."`) is not a byte-exact validator, so Last-Modified is used instead.
@@ -106,14 +108,26 @@ fn is_html(content_type: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
+/// An HLS or DASH playlist, by its type or by the end of the link's path.
+fn is_playlist(content_type: Option<&str>, url: &str) -> bool {
+    let ct = content_type.map(|c| c.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).unwrap_or_default();
+    if matches!(ct.as_str(), "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "audio/x-mpegurl" | "application/dash+xml") {
+        return true;
+    }
+    let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    path.ends_with(".m3u8") || path.ends_with(".mpd")
+}
+
 /// Reads the answer to the `Range: bytes=0-0` probe.
 pub fn classify_probe(status: u16, h: &Headers, url: &str) -> ProbeVerdict {
     match status {
         200 | 206 => {
             // A web page is never the file, whatever the URL looks like (an HTML file download is rare).
-            let _ = url;
             if is_html(h.content_type.as_deref()) {
                 return ProbeVerdict::Html;
+            }
+            if is_playlist(h.content_type.as_deref(), url) {
+                return ProbeVerdict::Stream;
             }
             let validator = pick_validator(h.etag.as_deref(), h.last_modified.as_deref());
             if status == 206 {
@@ -844,6 +858,18 @@ mod tests {
             ProbeVerdict::Ok(i) => assert!(!i.resumable),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn probe_playlist_is_a_stream() {
+        for ct in ["application/vnd.apple.mpegurl", "application/x-mpegURL; charset=utf-8", "audio/mpegurl", "application/dash+xml"] {
+            let hd = Headers { content_type: Some(ct.into()), ..h() };
+            assert_eq!(classify_probe(200, &hd, "https://x.test/a"), ProbeVerdict::Stream, "{ct}");
+        }
+        let plain = Headers { content_type: Some("text/plain".into()), ..h() };
+        assert_eq!(classify_probe(206, &plain, "https://x.test/hls/master.m3u8?t=1"), ProbeVerdict::Stream);
+        assert_eq!(classify_probe(200, &plain, "https://x.test/v/manifest.mpd"), ProbeVerdict::Stream);
+        assert!(matches!(classify_probe(200, &plain, "https://x.test/notes.txt"), ProbeVerdict::Ok(_)));
     }
 
     #[test]

@@ -42,6 +42,8 @@ pub enum ErrorCode {
     FileChanged,
     /// URL downloads: the link opens a web page, not a file.
     NotAFile,
+    /// URL downloads: the link is an HLS or DASH playlist, to be saved as a stream.
+    IsStream,
     /// URL downloads: the finished file does not match the checksum.
     ChecksumMismatch,
     /// URL downloads: a redirect pointed at a device on the local network, so it was refused.
@@ -100,6 +102,7 @@ impl ErrorCode {
             ErrorCode::LinkExpired => "LINK_EXPIRED",
             ErrorCode::FileChanged => "FILE_CHANGED",
             ErrorCode::NotAFile => "NOT_A_FILE",
+            ErrorCode::IsStream => "IS_STREAM",
             ErrorCode::ChecksumMismatch => "CHECKSUM_MISMATCH",
             ErrorCode::LocalRedirect => "LOCAL_REDIRECT",
             ErrorCode::Blocked => "BLOCKED",

@@ -80,16 +80,15 @@ object PopupRules {
     }
 
     /**
-     * The form a site is kept in (mirrors normalizeSiteHost): trimmed, lower case, no dots at the ends and no single
-     * leading "www." or "m.". Returns "" when nothing is left.
+     * The form a site is kept in (mirrors normalizeSiteHost, step for step): trimmed, lower case, no dots at the ends,
+     * then one leading "www.", then one leading "m.". Both are stripped, so `www.m.example.com` and `m.example.com`
+     * are the same site on both sides of the bridge. Returns "" when nothing is left.
      */
     fun normalizeSite(input: String?): String {
         var h = input?.trim()?.lowercase()?.trim('.') ?: return ""
-        h = when {
-            h.startsWith("www.") -> h.substring(4)
-            h.startsWith("m.") -> h.substring(2)
-            else -> h
-        }
+        if (h.startsWith("www.")) h = h.substring(4)
+        h = h.trimStart('.')
+        if (h.startsWith("www.")) h = h.substring(4) else if (h.startsWith("m.")) h = h.substring(2)
         return h.trimStart('.')
     }
 
