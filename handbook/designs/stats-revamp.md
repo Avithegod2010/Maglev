@@ -22,7 +22,7 @@ The recorder's plans, the rollup, the finish write, restore and Forget history a
 12. [Is a model worth it](#is-a-model-worth-it)
 13. [Build units](#build-units)
 14. [Phone checks](#phone-checks)
-15. [Open questions](#open-questions)
+15. [Owner answers](#owner-answers)
 16. [Nemesis review](#nemesis-review)
 
 ## The locked decisions
@@ -98,8 +98,8 @@ The `source` and `category` columns stay as they are. The search source and cate
 |---|---|---|---|
 | `torrent_downloaded` | `INTEGER NOT NULL DEFAULT 0` | The part of `downloaded` that torrents moved that day, from the same per-item step in `planWrites` (`recorder.ts:143`) | 0, so the torrent share ratio counts from the update |
 | `blocked` | `INTEGER NOT NULL DEFAULT 0` | Network requests the browser's ad blocker blocked that day | 0 |
-| `blocked_trackers` | `INTEGER NOT NULL DEFAULT 0` | The part of `blocked` that matched a tracker list. Nothing writes it until Q1 is answered | 0 |
-| `cookies_hidden` | `INTEGER NOT NULL DEFAULT 0` | Pages where a cookie-notice rule hid something. Nothing writes it until Q1 is answered | 0 |
+| `blocked_trackers` | `INTEGER NOT NULL DEFAULT 0` | The part of `blocked` that matched a tracker list. Nothing writes it in the first release (owner answer 1) | 0 |
+| `cookies_hidden` | `INTEGER NOT NULL DEFAULT 0` | Pages where a cookie-notice rule hid something. Nothing writes it in the first release (owner answer 1) | 0 |
 
 The two columns exist now so that adding their sources later needs no migration. Until a source writes them, no card reads them (see Blocker).
 
@@ -424,8 +424,8 @@ From top to bottom, as in the mockup:
 
 | Section | Cards |
 |---|---|
-| Overview | Hero (big total, caption, vs line, Pixel city, readout), then 4 tiles: Finished → Saved, Time spent → Speed, Top source → Cargo, Blocked → Blocker |
-| Cargo | Cargo by source (Size / Count), Top stations (Count / Size) |
+| Overview | Hero (big total, caption, vs line, Pixel city, readout), then 4 tiles: Finished → Saved, Time spent → Speed, Top place → Cargo, Blocked → Blocker |
+| Cargo | Where it came from (Size / Count), Top stations (Count / Size) |
 | Saved | What you saved (4 tiles), Records, Quality and format |
 | Speed | Speed corner (fastest, average by source), Boost, Busiest day and hour (heatmap), speed histogram |
 | Blocker | Ad blocker |
@@ -489,7 +489,7 @@ Notation:
 | Wagons | `min(6, finished)` | daily | Bare engine |
 | Tile **Finished** | `Σ Dd.finished`; sub "`Σ Dd.failed` failed" when > 0, else "none failed"; crates as today (`crateUnit`) | daily | "0" and no sub |
 | Tile **Time spent** | `activeSecsIn` (`insights.ts:455`), with the hourglass against `mostInOneRange` | daily + rows | "0 min" |
-| Tile **Top source** | The `via` with the most session bytes in `R`; sub "`pct`% of finished bytes", using `largestRemainder` over the known vias. Cargo counts finished downloads only, while the hero counts every byte moved, so this tile says "finished" | rows | "—" and "Not enough yet" |
+| Tile **Top place** | The `via` with the most session bytes in `R`; sub "`pct`% of finished bytes", using `largestRemainder` over the known vias. Cargo counts finished downloads only, while the hero counts every byte moved, so this tile says "finished" | rows | "—" and "Not enough yet" |
 | Tile **Blocked** | `Σ Dd.blocked` (plus `Σ Dd.cookies_hidden` once Q1 gives it a source); sub "ads and trackers" | daily | "0" and sub "Counting from today" before `blocked_since` |
 
 ### Cargo
@@ -526,7 +526,7 @@ Notation:
 | Average by source | Per via: `Σ sessionBytes / Σ activeSecs` over timed rows (`viat.bytes / via.secs` for folded months). A via needs at least 3 timed rows | rows, parts `viat`, `via` | Row hidden |
 | Debrid line | "Debrid ran N× faster than your torrents." when both averages exist | — | Hidden |
 | Boost card | Downloads with `boost_mobile_bytes > 0`. The bar shows Wi-Fi vs mobile of those rows' `sessionBytes` (parts: `boost.secs`), with mobile = `Σ boost_mobile_bytes` (parts: `boost.bytes`) | rows, parts `boost` | **Card hidden** while no row has Boost bytes. That is every phone until Boost ships |
-| Boost sub line | See [Open questions](#open-questions) Q2 | — | — |
+| Boost sub line | "Boosted downloads ran N× faster than your others from the same site." N = median speed of boosted rows ÷ median speed of other rows with the same site host, rounded to one decimal; shown only when both sides have at least 5 timed rows and N ≥ 1.2 | rows | Line hidden |
 | Busiest day and hour | The weekday×hour cell with the most finishes in `R` | rows, parts `wkhr` | Card: "Not enough downloads yet" until 5 finishes (`hourReady`) |
 | "Downloads usually finish around HH:00" | `peakHour` (`finishHours`) | rows | Hidden below 5 finishes |
 | Heatmap cells | Finishes per cell; 4 shades by `min(3, 1+floor(v/max*3))`. Rows run Monday to Sunday as in the mockup. `wkhr` keys use Sunday = 0 (`time.ts:22`), and the card reorders | rows, parts `wkhr` | All blank |
@@ -548,7 +548,7 @@ The mockup's bucket ranges are the source.
 
 Cookie notices are left out of both estimates, because hiding one saves no request. The "How the estimates work" text says so.
 
-Until Q1 is answered the card draws the approved layout with one bar instead of three. No row ever shows a number that has no source.
+The first release draws the approved layout with one bar, **Ads and trackers blocked**, instead of three (owner answer 1). No row ever shows a number that has no source.
 
 ### Records
 
@@ -678,13 +678,13 @@ export const statsCopy = {
   tiles: {
     finished: 'Finished', failed: (n: string) => `${n} failed`, noneFailed: 'none failed',
     time: 'Time spent', timeSub: 'while downloading',
-    topSource: 'Top source', ofBytes: (p: number) => `${p}% of finished bytes`, notEnough: 'Not enough yet',
+    topSource: 'Top place', ofBytes: (p: number) => `${p}% of finished bytes`, notEnough: 'Not enough yet',
     blocked: 'Blocked', blockedSub: 'ads and trackers', countingFromToday: 'Counting from today',
   },
   vias: { torrent: 'Torrents', video: 'Video sites', link: 'File links', browser: 'Browser', debrid: 'Debrid', share: 'Shared to Maglev', unknown: 'Unknown (before the update)' },
   viaShort: { torrent: 'torrent', video: 'video site', link: 'file link', browser: 'browser', debrid: 'debrid', share: 'shared' },
   cargo: {
-    title: 'Cargo by source', size: 'Size', count: 'Count', measureLabel: 'Measure sources by',
+    title: 'Where it came from', size: 'Size', count: 'Count', measureLabel: 'Measure by',
     biggest: 'Biggest share', selected: 'Selected', ofDownloads: 'of all downloads',
     items: (n: string) => `${n} items`,
     olderLeftOut: "Some older downloads aren't counted here",
@@ -713,7 +713,7 @@ export const statsCopy = {
   },
   speed: {
     title: 'Speed corner', scope: 'for the nerds',
-    fastest: 'Fastest download', bySource: 'Average speed by source',
+    fastest: 'Fastest download', bySource: 'Average speed by where it came from',
     debridFaster: (x: string) => `Debrid ran ${x}× faster than your torrents.`,
     boost: 'Boost', boosted: 'downloads boosted', boostOf: 'Of the bytes in boosted downloads.',
     wifi: 'Wi-Fi', mobile: 'Mobile',
@@ -772,7 +772,7 @@ export const statsCopy = {
   footer: 'Stats stay on this phone.', privacyLink: 'Privacy',
   privacy: {
     title: 'What Stats keeps',
-    rows: { title: 'One row per finished download', keep: '1 year', what: 'Size, time, Wi-Fi and mobile bytes, retries, kind, file name, source, site name (host only), format, length.' },
+    rows: { title: 'One row per finished download', keep: '1 year', what: 'Size, time, Wi-Fi and mobile bytes, retries, kind, file name, where it came from, site name (host only), format, length.' },
     days: { title: 'Daily totals', keep: 'Until you forget them', what: 'Bytes, finished, failed, time spent, ads and trackers blocked (overall only).' },
     months: { title: 'Monthly totals', keep: 'Until you forget them', what: 'Rows older than 1 year are folded in here.' },
     names: 'File names stay on this phone. They never go on the shared ticket.',
@@ -870,7 +870,7 @@ To avoid parallel edits of `recorder.ts`, U1a adds every recorder hook once. Tho
 | **U1b Rollup, Forget, milestones** | Month-aligned 12-month `foldOld` with parts and best; the 20,000 cap; `last_fold`; foreground trigger; `recorder.forget` and `store.forget`; `milestones.ts` and its runs | `utils/stats/store.ts`, `recorder.ts`, `index.ts`, new `milestones.ts`, `app/_layout.tsx` (foreground hook) | U1a | U2, U3, U4, U8 |
 | **U2 Engine field** | `stats` on download and torrent add options, persisted in Rust and echoed on both snapshots; debrid `start_child` sets `via` and `site`; every Kotlin add tagged (video options, audio, streams, Quick card file and torrent, playlist `batch`); `view` id on the blocked-count event | `MaglevEngine.types.ts`, `MaglevBrowser.tsx`, `native/maglev-core/src/http_dl/*`, torrent record, `debrid/host.rs`, `VideoSiteInfo.kt`, `VideoStreams.kt`, `QuickShareAdd.kt`, `PlaylistQueue.kt`, `MaglevBrowserView.kt` (+ a Rust test for the round trip) | — | U1a, U1b, U8 |
 | **U3 Capture in JS** | `statsTag` on every JS add path; `siteHost` with its filters; `deriveStats` with the precedence and fallback; `from=share` and `private=1` params | `app/add-download.tsx`, `app/download-options.tsx`, `utils/videoSiteStream.ts`, `components/browser/FoundDownload.tsx`, `startFound.ts`, `StreamSheet.tsx`, `app/browser.tsx` (`:987,1453`), `app/+native-intent.tsx`, `app/add-torrent.tsx`, new `utils/stats/site.ts`, `tag.ts`, `derive.ts` | U1a, U2 | U1b, U4, U5 |
-| **U4 Blocker counter** | `noteBlockedTotal` with view ids and the private and off gates; `blocked_since`. Trackers and cookie notices only per Q1 | `app/browser.tsx` (`:795`), `utils/stats/blocker.ts` | U1a, U2 | U1b, U3, U5 |
+| **U4 Blocker counter** | `noteBlockedTotal` with view ids and the private and off gates; `blocked_since`. No tracker or cookie-notice counting in the first release (owner answer 1) | `app/browser.tsx` (`:795`), `utils/stats/blocker.ts` | U1a, U2 | U1b, U3, U5 |
 | **U5 Backup v2** | Section v2 export as one read transaction; parse v1 and v2; sanity cap; merge rules; milestone check and rollup after restore; backup note copy | `utils/stats/backup.ts`, `store.ts` (`exportSection`, `importSection`), `utils/backup/io.ts`, `constants/copy.ts:739` | U1b | U3, U4, U6 |
 | **U6 Slice and math** | `slice(range)` over rows and parts in one read transaction; All range; vs month and year; every formula in [Every number](#every-number-on-every-card); ranged reads | new `utils/stats/slice.ts`, `insights.ts`, `delight.ts`, `format.ts` | U1b | U3, U4, U5 |
 | **U7 Screen** | All tab, section bar, the six sections, Privacy and Forget sheets, reduce motion, `statsCopy` and the empty and notice entries, settingsIndex entries, route params; delete `SHOW_STREAK_CARD` and the dropped cards | `app/stats.tsx`, `components/stats/*` (one file per section: `OverviewSection.tsx`, `CargoSection.tsx`, `SavedSection.tsx`, `SpeedSection.tsx`, `BlockerSection.tsx`, `RecordsSection.tsx`), `constants/copy.ts`, `utils/settingsIndex.ts`, `scripts/test-copy-voice.js` | U6, U8 | — |
@@ -954,7 +954,7 @@ Saved shows the songs "in 1 albums or playlists" for the playlist, and the Quick
 - TalkBack reads the city value and every legend row.
 - Forget history empties the screen and the files stay.
 - Search Settings for "forget stats" and it opens the sheet.
-- The Blocker card shows one bar while Q1 is open.
+- The Blocker card shows one bar, "Ads and trackers blocked".
 
 **U9:**
 
@@ -962,23 +962,13 @@ Saved shows the songs "in 1 albums or playlists" for the playlist, and the Quick
 - On 1 February the teaser shows.
 - After a restart the cached PNG is gone.
 
-## Open questions
+## Owner answers
 
-Only things the owner must answer. The UI and the 11 decisions are settled.
+Answered by the owner on 2026-12-05.
 
-1. **Ads vs trackers vs cookie notices.** The block engine merges every list into one, so a block can't tell which list matched (`native/maglev-core/src/filters/mod.rs:136-145`). Cosmetic hides, cookie notices included, are not counted at all (`CosmeticBridge.kt`). The approved card shows three rows.
-
-   **Proposed:** the first release draws one bar, "Ads and trackers", with the real total. The Trackers and Cookie notices rows are added once the engine can tell them apart (a list tag kept per rule, or a second small engine for the tracker lists, which costs memory). The columns already exist.
-
-   Is one bar acceptable at first, or should the engine work come first?
-
-2. **Boost line.** The mockup's "Boost cut their time by about a third on average" can't be measured, because Maglev never sees the same download without Boost.
-
-   **Proposed:** replace it with "Boosted downloads ran N× faster than your other downloads from the same source.", shown once both sides have at least 5 timed downloads. The card stays hidden until Boost ships anyway.
-
-3. **"Source" in the glossary.** `constants/copy.ts` defines "source" as a place Search looks in. The approved mockup uses it for where a download came from ("Cargo by source", "Top source").
-
-   **Proposed:** keep the mockup's words, and widen the glossary line to cover both.
+1. **Ads vs trackers vs cookie notices.** The first release draws one bar, **Ads and trackers blocked**, with the real total. The Trackers and Cookie notices rows wait until the engine can tell them apart; their columns already exist, so no migration is needed later.
+2. **Boost line.** "Boosted downloads ran N× faster than your others from the same site." Formula in the Speed table. The card stays hidden until Boost ships.
+3. **"Source".** Stats never says "source", because in the app that word means a place Search looks in. The mockup's "Cargo by source" is **Where it came from**, the "Top source" tile is **Top place**, and the speed row is **Average speed by where it came from**. The glossary is unchanged. Code names (`via`, `bySource`) may stay.
 
 ## Nemesis review
 
@@ -1001,7 +991,7 @@ An adversarial review read this spec, the model and the code it touches. Every f
 | 13 | LAN and device-only hosts could reach the ticket | Medium | `siteHost` drops private addresses and local names; the ticket never prints IP addresses |
 | 14 | The ticket's "always detail" claim was false under the cap; the cap was only checked at open; `last_fold` reruns | Medium | The ticket reads `slice`; the cap is checked at every `commitPlan`; `last_fold` is written on every run; approximate parts are named |
 | 15 | The model's export and fold were coarser than the code | Medium | Folding is one month per step in the model; export is one read transaction in the code; the step-to-lock table is updated |
-| 16 | Copy voice: `statsCopy` was never linted, and empty and notice strings broke the rules | Low | Empty states and notices moved to the linted groups and rewritten; `statsCopy` added to the lint; format names checked against existing app text. The "source" glossary clash is Q3 |
+| 16 | Copy voice: `statsCopy` was never linted, and empty and notice strings broke the rules | Low | Empty states and notices moved to the linted groups and rewritten; `statsCopy` added to the lint; format names checked against existing app text. The "source" clash is answered in Owner answers 3 |
 | 17 | Ticket: "No." had no source, the example date fell outside the window, two night rules | Low | No. = the year's downloads; example "1 Jan to 5 Dec"; one night rule, 21 to 4 |
 | 18 | Weekday order was unstated | Low | Heatmap rows run Monday to Sunday; keys stay Sunday = 0 |
 | 19 | U1 was too big, recorder edits would conflict, acceptance checks were missing | Low | U1 split into U1a and U1b; recorder hooks land once in U1a; new phone checks for Forget during a download, restore during a finish, the baseline move, read while write, the month edge, blocker remounts and Quick card magnets; U6 extends the existing stats scripts |
