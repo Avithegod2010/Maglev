@@ -159,6 +159,7 @@ object VideoJobs {
         var wasReading = false
         var added: String? = null
         // The tap is what Undo's window is measured to: waiting for the lock behind another job's add must not use it up.
+        // A download that lands after the tap (the add held the lock) still counts, so there is no lower bound on the age.
         val tapped = System.currentTimeMillis()
         synchronized(VideoWork.lock) {
             val j = VideoWork.load(c, id)
@@ -167,7 +168,7 @@ object VideoJobs {
                 wasReading = j.optString("state") == "reading"
                 VideoWork.delete(c, id)
             } else {
-                added = recentAdds.remove(id)?.takeIf { tapped - it.at in 0 until RECENT_ADD_MS }?.downloadId
+                added = recentAdds.remove(id)?.takeIf { tapped - it.at < RECENT_ADD_MS }?.downloadId
             }
         }
         // A killed read ends on CANCELLED; its `fail` finds no file and posts nothing.
