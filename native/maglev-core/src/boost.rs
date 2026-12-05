@@ -19,7 +19,7 @@
 
 use parking_lot::Mutex;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -357,6 +357,10 @@ struct Count {
     /// The period the count belongs to: `2026-12-05` for a day, `2026-12` for a month (the month that started on
     /// the chosen day).
     key: String,
+    /// Counts of the other periods seen lately (the clock went back or forward): a period's count is never
+    /// forgotten while it is in this small window, so moving the clock gives no extra data and a clock that
+    /// jumped ahead for one write does not pin the count to a future day.
+    others: BTreeMap<String, u64>,
     /// On disk: used plus the lease handed out.
     saved: u64,
     /// Written down, not spent yet.
@@ -377,6 +381,7 @@ static COUNT: LazyLock<Mutex<Count>> = LazyLock::new(|| {
         period: Period::Day,
         month_start: 1,
         key: String::new(),
+        others: BTreeMap::new(),
         saved: 0,
         lease: 0,
         used: 0,
@@ -389,8 +394,46 @@ static COUNT: LazyLock<Mutex<Count>> = LazyLock::new(|| {
 static MOBILE_BYTES: AtomicU64 = AtomicU64::new(0);
 static SPEED: LazyLock<Mutex<(Instant, u64, u64)>> = LazyLock::new(|| Mutex::new((Instant::now(), 0, 0)));
 
+/// Past periods kept besides the current one, and how far ahead (in days or months) a future period may be and
+/// still be kept: anything further is a clock gone wrong and is forgotten once the clock is back.
+const KEEP_PAST: usize = 14;
+const KEEP_FUTURE_DAYS: i64 = 3;
+const KEEP_FUTURE_MONTHS: i64 = 1;
+
+/// Position of a period key on a line: days since 1970 for `2026-12-05`, months for `2026-12`.
+fn key_ordinal(key: &str) -> Option<i64> {
+    let mut p = key.split('-');
+    let y: i64 = p.next()?.parse().ok()?;
+    let m: i64 = p.next()?.parse().ok()?;
+    if !(1..=12).contains(&m) {
+        return None;
+    }
+    match p.next() {
+        None => Some(y * 12 + m),
+        Some(d) => {
+            let d: i64 = d.parse().ok()?;
+            if p.next().is_some() || !(1..=31).contains(&d) {
+                return None;
+            }
+            let y2 = if m <= 2 { y - 1 } else { y };
+            let era = y2.div_euclid(400);
+            let yoe = y2.rem_euclid(400);
+            let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+            Some(era * 146_097 + doe - 719_468)
+        }
+    }
+}
+
+#[cfg(test)]
+static TEST_TODAY: Mutex<Option<(i32, u32, u32)>> = Mutex::new(None);
+
 /// Local calendar date (year, month 1-12, day 1-31).
 fn today() -> (i32, u32, u32) {
+    #[cfg(test)]
+    if let Some(d) = *TEST_TODAY.lock() {
+        return d;
+    }
     #[cfg(unix)]
     {
         // SAFETY: localtime_r fills the zeroed tm from a valid time_t.
@@ -450,36 +493,64 @@ pub fn period_key(period: Period, start: u32, (y, m, d): (i32, u32, u32)) -> Str
 struct Saved {
     period: String,
     used: u64,
+    /// Other periods' counts. Missing in files from before: those hold one period only.
+    #[serde(default)]
+    others: BTreeMap<String, u64>,
 }
 
 impl Count {
     fn write(&mut self, saved: u64) -> bool {
         let Some(dir) = self.dir.clone() else { return false };
-        let ok = write_count(&dir, &self.key, saved).is_ok();
+        let ok = write_counts(&dir, &self.key, saved, &self.others).is_ok();
         self.broken = !ok;
         ok
     }
 
-    /// A later period starts again at 0. An earlier one (the clock went back) or a change between day and month
-    /// keeps the count: a clock or setting change never hands out a fresh limit by itself.
+    /// Moves to the period the clock says. Each period keeps its own count: a period not seen yet starts at 0, one
+    /// seen before gets its real count back (so setting the clock back gives no extra data, and a clock that was
+    /// ahead for a moment leaves today's count as it was). A change between day and month keeps the count: a
+    /// setting change never hands out a fresh limit by itself.
     fn roll(&mut self) {
+        self.move_to_today(false);
+    }
+
+    /// `keep`: the move comes from a setting change (the reset day), not from the clock, so the count goes with it.
+    fn move_to_today(&mut self, keep: bool) {
         let key = period_key(self.period, self.month_start, today());
         if key == self.key {
             return;
         }
-        let same_kind = key.len() == self.key.len();
-        if same_kind && key < self.key {
-            return;
-        }
-        self.key = key;
-        if same_kind || self.key.is_empty() {
-            self.saved = 0;
+        if self.key.is_empty() || key.len() != self.key.len() {
+            self.others.clear();
+            self.key = key;
+        } else {
+            let old = std::mem::replace(&mut self.key, key);
+            self.others.insert(old, self.saved);
+            let known = self.others.remove(&self.key).unwrap_or(0);
+            self.saved = if keep { self.saved.max(known) } else { known };
             self.lease = 0;
-            self.used = 0;
+            self.used = self.saved;
             self.epoch += 1;
+            self.prune();
         }
         let s = self.saved;
         self.write(s);
+    }
+
+    /// Keeps the other periods' counts bounded: the newest few past ones, and future ones only when close to the
+    /// current period.
+    fn prune(&mut self) {
+        let Some(now) = key_ordinal(&self.key) else {
+            self.others.clear();
+            return;
+        };
+        let slack = if self.key.len() == 7 { KEEP_FUTURE_MONTHS } else { KEEP_FUTURE_DAYS };
+        let current = self.key.clone();
+        self.others.retain(|k, _| k.len() == current.len() && key_ordinal(k).is_some_and(|o| o <= now + slack));
+        let past: Vec<String> = self.others.keys().filter(|k| **k < current).cloned().collect();
+        for k in past.iter().take(past.len().saturating_sub(KEEP_PAST)) {
+            self.others.remove(k);
+        }
     }
 
     fn cap_hit(&self) -> bool {
@@ -499,9 +570,15 @@ impl Count {
     }
 }
 
+#[cfg(test)]
 fn write_count(dir: &Path, key: &str, used: u64) -> io::Result<()> {
+    write_counts(dir, key, used, &BTreeMap::new())
+}
+
+/// `period` and `used` are the current period, as before; `others` is the rest of the window.
+fn write_counts(dir: &Path, key: &str, used: u64, others: &BTreeMap<String, u64>) -> io::Result<()> {
     let tmp = dir.join(format!("{COUNT_FILE}.tmp"));
-    let body = serde_json::json!({ "period": key, "used": used }).to_string();
+    let body = serde_json::json!({ "period": key, "used": used, "others": others }).to_string();
     {
         let mut f = std::fs::File::create(&tmp)?;
         io::Write::write_all(&mut f, body.as_bytes())?;
@@ -523,14 +600,18 @@ pub fn init(dir: &Path) {
     let disk: Option<Saved> = std::fs::read(dir.join(COUNT_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     c.saved = 0;
     c.lease = 0;
+    c.others.clear();
     if let Some(s) = disk {
-        let same_kind = s.period.len() == c.key.len();
-        // The disk's period is this one, or later (the clock went back), or of the other kind: keep its count.
-        if !same_kind || s.period >= c.key {
-            if same_kind && s.period > c.key {
-                c.key = s.period;
-            }
+        if s.period.len() != c.key.len() {
+            // The limit was counted another way (day or month): keep its count rather than hand out a fresh one.
             c.saved = s.used;
+        } else {
+            let mut all = s.others;
+            let e = all.entry(s.period).or_insert(0);
+            *e = (*e).max(s.used);
+            c.saved = all.remove(&c.key).unwrap_or(0);
+            c.others = all;
+            c.prune();
         }
     }
     c.used = c.saved;
@@ -540,11 +621,16 @@ pub fn init(dir: &Path) {
 /// The limit in bytes and how it is counted. Lowering it below what was used pauses Boost at once.
 pub fn set_limit(limit: u64, period: Period, month_start: u32) {
     let mut c = COUNT.lock();
+    // The clock first, under the old settings: a day that passed since the last look starts at its own count. Only
+    // then does a change of settings move the period, and that move carries the count.
+    if c.dir.is_some() {
+        c.roll();
+    }
     c.limit = limit.max(1);
     c.period = period;
     c.month_start = month_start.clamp(1, 31);
     if c.dir.is_some() {
-        c.roll();
+        c.move_to_today(true);
     }
     // What may still be spent is the new limit less what is spent; an unspent lease above that is never handed out.
     let spent = c.saved - c.lease;
@@ -554,12 +640,15 @@ pub fn set_limit(limit: u64, period: Period, month_start: u32) {
 /// Sets the count for this period to 0 (a plan renewed on another day).
 pub fn reset_count() {
     let mut c = COUNT.lock();
+    if c.dir.is_some() {
+        // Move to today's period first, so it is today's count that goes to 0 and the one it replaces is kept.
+        c.roll();
+    }
     c.saved = 0;
     c.lease = 0;
     c.used = 0;
     c.epoch += 1;
     if c.dir.is_some() {
-        c.key = period_key(c.period, c.month_start, today());
         c.write(0);
     }
 }
@@ -1030,20 +1119,197 @@ mod tests {
         assert_eq!(period_key(Period::Month, 31, (2026, 2, 27)), "2026-01");
     }
 
+    /// Pins the clock the count sees; drops the pin when the test ends, even by a panic.
+    struct Clock;
+    impl Clock {
+        fn at(d: (i32, u32, u32)) -> Clock {
+            *TEST_TODAY.lock() = Some(d);
+            Clock
+        }
+        fn set(&self, d: (i32, u32, u32)) {
+            *TEST_TODAY.lock() = Some(d);
+        }
+    }
+    impl Drop for Clock {
+        fn drop(&mut self) {
+            *TEST_TODAY.lock() = None;
+        }
+    }
+
+    /// Spends something and returns what the count is now.
+    fn spend() -> u64 {
+        assert!(take(4096).bytes > 0, "the count must have room");
+        let c = COUNT.lock();
+        c.saved
+    }
+
+    fn now_used() -> u64 {
+        let mut c = COUNT.lock();
+        c.roll();
+        c.used
+    }
+
     #[test]
-    fn an_earlier_period_on_disk_starts_at_zero_and_a_later_one_is_kept() {
+    fn an_earlier_or_later_period_on_disk_is_not_today() {
         let _g = test_lock();
         let d = tmpdir("roll");
+        let _clock = Clock::at((2026, 12, 5));
         COUNT.lock().dir = None;
         set_limit(1_000_000_000, Period::Day, 1);
         write_count(&d, "2000-01-01", 777).unwrap();
         init(&d);
         assert_eq!(COUNT.lock().used, 0);
         COUNT.lock().dir = None;
+        // A future period on disk never pins today's count.
         write_count(&d, "2999-01-01", 777).unwrap();
         init(&d);
-        assert_eq!(COUNT.lock().used, 777);
+        assert_eq!(COUNT.lock().used, 0);
         COUNT.lock().dir = None;
+        write_count(&d, "2026-12-05", 777).unwrap();
+        init(&d);
+        assert_eq!(COUNT.lock().used, 777);
+    }
+
+    #[test]
+    fn a_clock_that_jumped_ahead_for_one_write_and_came_back_keeps_todays_count() {
+        let _g = test_lock();
+        let d = tmpdir("jump");
+        let clock = Clock::at((2026, 12, 5));
+        fresh(&d, 100 * 1024 * 1024);
+        let today_saved = spend();
+        clock.set((2026, 12, 8));
+        let ahead = spend();
+        assert!(ahead > 0);
+        clock.set((2026, 12, 5));
+        assert_eq!(now_used(), today_saved);
+        assert!(!cap_hit(), "nothing is stuck at the future day");
+        assert!(spend() > today_saved);
+        // The same after a restart: the disk holds both days.
+        let before = COUNT.lock().saved;
+        COUNT.lock().dir = None;
+        init(&d);
+        assert_eq!(COUNT.lock().used, before);
+        clock.set((2026, 12, 8));
+        assert_eq!(now_used(), ahead, "the future day keeps what it really used");
+    }
+
+    #[test]
+    fn setting_the_clock_back_a_day_gives_that_days_real_count_and_no_more() {
+        let _g = test_lock();
+        let d = tmpdir("back");
+        let clock = Clock::at((2026, 12, 4));
+        fresh(&d, 100 * 1024 * 1024);
+        let yesterday = spend();
+        clock.set((2026, 12, 5));
+        assert_eq!(now_used(), 0, "a new day starts at 0");
+        let today = spend();
+        clock.set((2026, 12, 4));
+        assert_eq!(now_used(), yesterday);
+        clock.set((2026, 12, 5));
+        assert_eq!(now_used(), today);
+    }
+
+    #[test]
+    fn crossing_midnight_and_reset_count_work_on_todays_period_only() {
+        let _g = test_lock();
+        let d = tmpdir("midnight");
+        let clock = Clock::at((2026, 12, 5));
+        fresh(&d, 100 * 1024 * 1024);
+        let first = spend();
+        clock.set((2026, 12, 6));
+        assert_eq!(now_used(), 0);
+        let epoch = COUNT.lock().epoch;
+        spend();
+        reset_count();
+        assert_eq!(now_used(), 0);
+        assert!(COUNT.lock().epoch > epoch);
+        clock.set((2026, 12, 5));
+        assert_eq!(now_used(), first, "reset only cleared the day it was pressed on");
+    }
+
+    #[test]
+    fn a_file_from_before_one_period_and_a_count_still_reads() {
+        let _g = test_lock();
+        let d = tmpdir("migrate");
+        let clock = Clock::at((2026, 12, 5));
+        COUNT.lock().dir = None;
+        set_limit(100 * 1024 * 1024, Period::Day, 1);
+        std::fs::write(d.join(COUNT_FILE), br#"{"period":"2026-12-05","used":777}"#).unwrap();
+        init(&d);
+        assert_eq!(COUNT.lock().used, 777);
+        clock.set((2026, 12, 6));
+        assert_eq!(now_used(), 0);
+        clock.set((2026, 12, 5));
+        assert_eq!(now_used(), 777, "today's count survives the move");
+        assert_eq!(on_disk(&d), 777);
+    }
+
+    #[test]
+    fn the_saved_periods_stay_few_and_a_far_future_day_is_forgotten_once_the_clock_is_back() {
+        let _g = test_lock();
+        let d = tmpdir("bounded");
+        let clock = Clock::at((2026, 1, 1));
+        fresh(&d, 100 * 1024 * 1024);
+        for day in 1..=28 {
+            clock.set((2026, 2, day));
+            spend();
+        }
+        assert!(COUNT.lock().others.len() <= KEEP_PAST);
+        clock.set((2999, 1, 1));
+        let far = spend();
+        assert!(far > 0);
+        assert!(COUNT.lock().others.contains_key("2026-02-28"));
+        clock.set((2026, 2, 28));
+        let back = now_used();
+        assert!(back > 0, "the day in use keeps its count");
+        let c = COUNT.lock();
+        assert!(!c.others.contains_key("2999-01-01"));
+        assert!(c.others.len() <= KEEP_PAST);
+        drop(c);
+        let text = std::fs::read_to_string(d.join(COUNT_FILE)).unwrap();
+        assert!(!text.contains("2999"));
+    }
+
+    #[test]
+    fn moving_the_reset_day_keeps_the_count() {
+        let _g = test_lock();
+        let d = tmpdir("resetday");
+        let _clock = Clock::at((2026, 12, 5));
+        COUNT.lock().dir = None;
+        init(&d);
+        set_limit(100 * 1024 * 1024, Period::Month, 1);
+        reset_count();
+        let used = spend();
+        // Day 10 puts today in the month that began in November, which has no count of its own yet.
+        set_limit(100 * 1024 * 1024, Period::Month, 10);
+        assert_eq!(COUNT.lock().used, used);
+        assert_eq!(on_disk(&d), used);
+        set_limit(100 * 1024 * 1024, Period::Day, 1);
+        reset_count();
+    }
+
+    #[test]
+    fn a_setting_pushed_on_a_new_day_does_not_carry_yesterdays_count() {
+        let _g = test_lock();
+        let d = tmpdir("newdaysetting");
+        let clock = Clock::at((2026, 12, 5));
+        COUNT.lock().dir = None;
+        init(&d);
+        set_limit(100 * 1024 * 1024, Period::Day, 1);
+        reset_count();
+        spend();
+        clock.set((2026, 12, 6));
+        set_limit(100 * 1024 * 1024, Period::Day, 1);
+        assert_eq!(COUNT.lock().used, 0);
+    }
+
+    #[test]
+    fn key_ordinals_count_days_and_months() {
+        assert_eq!(key_ordinal("1970-01-01"), Some(0));
+        assert_eq!(key_ordinal("2026-12-06").unwrap() - key_ordinal("2026-12-05").unwrap(), 1);
+        assert_eq!(key_ordinal("2027-01-01").unwrap() - key_ordinal("2026-12-31").unwrap(), 1);
+        assert_eq!(key_ordinal("2027-01").unwrap() - key_ordinal("2026-12").unwrap(), 1);
+        assert_eq!(key_ordinal("junk"), None);
     }
 
     #[test]
