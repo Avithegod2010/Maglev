@@ -41,8 +41,8 @@ permissions:
 env:
   # What the jobs check out: dev for the nightly run, else the commit that triggered the run.
   SOURCE_REF: ${{ github.event_name == 'schedule' && 'dev' || '' }}
-  # Which runs write the Gradle, ccache, Cargo and npm caches: pushes to dev and main, runs by hand on dev or main, and
-  # the nightly run (ref main). The nightly run is what keeps main's caches warm: main itself almost never builds (it
+  # Which runs write the Gradle, ccache and npm caches (about 3 GB a scope; the Cargo caches keep to pushes, see Rust
+  # tests): pushes to dev and main, runs by hand on dev or main, and the nightly run (ref main). The nightly run is what keeps main's caches warm: main itself almost never builds (it
   # re-signs the pull request's APKs), and a pull request into main, a run by hand on another branch and the nightly
   # run read only their own scope and main's. Other branches and pull requests never write: each save would sit in a
   # scope nothing else reads, and at 1 to 2.5 GB each they pushed the repository over GitHub's 10 GB cap. Jobs read
@@ -190,8 +190,11 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/maglev-core
-          # Same rule as the Gradle cache (SAVE_CACHES).
-          save-if: ${{ env.SAVE_CACHES }}
+          # Only pushes to dev and main write it, not every run in SAVE_CACHES: the Cargo caches are about 1.3 GB a
+          # scope, and a second copy in main's scope would take the repository past GitHub's 10 GB cap. A Rust change
+          # costs a pull request into main about a minute and a half of cold cargo; the libraries themselves are
+          # cached by their sources (Rust Android).
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
       - name: Fetch the filter lists the APK carries
         run: node scripts/build-filter-lists.js "$RUNNER_TEMP/filter-lists"
@@ -339,8 +342,8 @@ jobs:
       ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
       # Reuse a library built from exactly these sources (each ABI's .so, by a hash of native/ and the build workflow).
       cache-so: true
-      # SAVE_CACHES, repeated: env isn't available here.
-      save-cache: ${{ github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}
+      # The Cargo caches: pushes to dev and main only, as in Rust tests (the 10 GB cap).
+      save-cache: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
       # Pushes to dev and main, pull requests into main and the nightly run build all three ABIs; com.maglev.pr builds
       # (pull requests into dev and other branches, runs by hand) build arm64 only. Same rule as MAGLEV_ABIS in `apk`.
       abis: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
