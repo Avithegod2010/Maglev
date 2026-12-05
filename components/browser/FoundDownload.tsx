@@ -105,8 +105,9 @@ export function FoundDownloadSheet({
 
   const url = target?.url ?? null;
   useEffect(() => {
-    if (!url || !target) return;
+    // Closing the sheet counts as a new probe too, so an answer that lands after it can't open the stream sheet.
     const mine = ++token.current;
+    if (!url || !target) return;
     editedRef.current = false;
     setPhase('probing');
     setProbe(null);
