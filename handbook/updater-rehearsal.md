@@ -4,7 +4,7 @@ Before 1.2 ships, run the whole update path once where nothing real can break: a
 
 The owner creates the fork and every key. Nothing here touches `Kaos599/Maglev`, its secrets or its releases.
 
-Design: [designs/updater-never-strand.md](designs/updater-never-strand.md). Models: [specs/app-updater/](../specs/app-updater/README.md). Release checklist: [release-1.2.md](release-1.2.md).
+Design: [designs/updater-never-strand.md](designs/updater-never-strand.md). Models: [specs/app-updater/](../specs/app-updater/README.md). Release steps: [maintaining.md](maintaining.md#releasing).
 
 ## What it proves, and what it doesn't
 

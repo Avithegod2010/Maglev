@@ -13,7 +13,6 @@ How Maglev works and how to change it. Start with the page that matches what you
 | Run the checks, or understand one that failed | [testing.md](testing.md) |
 | Build a screen | [DESIGN.md](../DESIGN.md) |
 | Cut a release, bump a version, or understand signing | [maintaining.md](maintaining.md) |
-| Ship 1.2, the updater's stepping stone | [release-1.2.md](release-1.2.md) |
 | Rehearse an update end to end in a throwaway fork | [updater-rehearsal.md](updater-rehearsal.md) |
 | Build debrid support (TorBox; AllDebrid, Real-Debrid and Offcloud are experimental) | [designs/debrid.md](designs/debrid.md) |
 | Know what a label on an issue means | [labels.md](labels.md) |
