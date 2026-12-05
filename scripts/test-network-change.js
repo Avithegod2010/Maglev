@@ -1,5 +1,6 @@
 // Source-level check: a default-network change reaches Rust as nativeNetworkChanged.
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 let failed = 0;
@@ -13,8 +14,8 @@ const native = read(A + 'NativeCore.kt');
 const host = read(A + 'EngineHost.kt');
 const mgr = read(A + 'network/NetworkGovernanceManager.kt');
 const jni = read('native/maglev-core/src/jni.rs');
-const engine = read('native/maglev-core/src/engine.rs');
-const drv = read('native/maglev-core/src/http_dl/driver.rs');
+const engine = readRustModule('native/maglev-core/src/engine.rs');
+const drv = readRustModule('native/maglev-core/src/http_dl/driver.rs');
 
 check('Kotlin declares nativeNetworkChanged(): String', /@JvmStatic external fun nativeNetworkChanged\(\): String/.test(native));
 const sig = jni.match(/pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeNetworkChanged\(([^)]*)\)\s*->\s*jstring/);

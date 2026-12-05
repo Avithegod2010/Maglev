@@ -4,6 +4,7 @@
 // Needs Node 22.18+ (runs the TypeScript source directly).
 process.removeAllListeners('warning');
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -78,9 +79,9 @@ async function main() {
   check('config has peer_timeout_secs with a 600 default', /pub peer_timeout_secs: u32/.test(cfgRs) && /peer_timeout_secs: DEFAULT_PEER_TIMEOUT_SECS/.test(cfgRs));
   const sch = read('native/maglev-core/src/scheduler.rs');
   check('default constant is 10 minutes', /DEFAULT_PEER_TIMEOUT_SECS: u32 = 10 \* 60/.test(sch));
-  check('no fixed 10 minute constant left', !/NO_PEERS_AFTER_MS/.test(sch + read('native/maglev-core/src/engine.rs')));
+  check('no fixed 10 minute constant left', !/NO_PEERS_AFTER_MS/.test(sch + readRustModule('native/maglev-core/src/engine.rs')));
   check('stall rule and clock tests exist', /fn stall_exclusions\(/.test(sch) && /fn a_peer_one_tick_before_the_limit_resets_the_clock\(/.test(sch) && /fn never_does_not_run_the_stall_clock\(/.test(sch) && /fn a_live_config_change_applies_to_the_running_clock\(/.test(sch));
-  const eng2 = read('native/maglev-core/src/engine.rs');
+  const eng2 = readRustModule('native/maglev-core/src/engine.rs');
   check('tick uses the stall rule', /is_waiting_for_peers\(&StallInputs/.test(eng2) && /stall_step\(/.test(eng2));
   check('Never clears no_peers tags on config apply', /peer_timeout_is_never\(&self\.config\.lock\(\)\)/.test(eng2) && /set_health\(&id, ""\)/.test(eng2));
   check('Keep trying resets the stall clock', /m\.stalled_since_ms = None;/.test(eng2));

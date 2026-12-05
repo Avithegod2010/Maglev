@@ -38,6 +38,7 @@ export function parse(body: string, ctx: ParseContext): SearchResult[] {
         publishedAt: uploaded ? uploaded * 1000 : undefined,
         category: 'movies',
         detailUrl: typeof m.url === 'string' ? m.url : undefined,
+        torrentUrl: typeof t.url === 'string' && /^https:\/\//i.test(t.url) ? t.url : undefined,
       });
       if (out.length >= ctx.limit) return out;
     }

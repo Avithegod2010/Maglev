@@ -8,6 +8,7 @@
  */
 const assert = require('assert');
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
@@ -135,7 +136,7 @@ check('the muxer remuxes without re-encoding and writes through a temp file', ()
 
 check('the part and temp names agree between Rust and Kotlin', () => {
   const rs = read('native/maglev-core/src/http_dl/stream/plan.rs');
-  const driver = read('native/maglev-core/src/http_dl/driver.rs');
+  const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   assert(/\{name\}\.video\.part/.test(rs) && /\{name\}\.audio\.part/.test(rs), 'Rust part names');
   assert(/"\$name\.video\.part"/.test(muxJobs) && /"\$name\.audio\.part"/.test(muxJobs), 'Kotlin part names');
   assert(driver.includes('".mux.tmp"') && /\.mux\.tmp/.test(muxer), 'temp name on both sides');
@@ -181,7 +182,7 @@ check('segments go through the shared download rules', () => {
 });
 
 check('the snapshot carries stream and the mux layout', () => {
-  const driver = read('native/maglev-core/src/http_dl/driver.rs');
+  const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   assert(/"stream": r\.stream/.test(driver) && /"segments_done"/.test(driver) && /"segments_total"/.test(driver), 'stream object');
   assert(/"mux_needed":/.test(driver), 'mux_needed');
   assert(/"remux_to_mp4": r\.remux_to_mp4/.test(driver) && /d\["remux_to_mp4"\]/.test(muxJobs), 'the mux job learns a stream waits to be rewrapped into MP4');
@@ -190,7 +191,7 @@ check('the snapshot carries stream and the mux layout', () => {
 });
 
 check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that fails', () => {
-  const driver = read('native/maglev-core/src/http_dl/driver.rs');
+  const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
   // Saved with the download; records from before the field load as false and keep their .ts name.
   assert(/#\[serde\(default\)\]\s*pub remux_to_mp4: bool/.test(driver), 'DlRecord.remux_to_mp4 with a serde default');
@@ -211,7 +212,7 @@ check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that f
 });
 
 check('audio extraction wires extract_audio from TS -> Rust -> Kotlin without re-encoding', () => {
-  const driver = read('native/maglev-core/src/http_dl/driver.rs');
+  const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   assert(/pub extract_audio: bool/.test(driver), 'Rust DownloadOptions/DlRecord extract_audio');
   assert(/remove_file\(part_path\(&folder, &rec\.name\)\)/.test(driver), 'Rust finish_files cleans extracted .part');
   assert(/"extract_audio"/.test(muxJobs) && /\$name\.part/.test(muxJobs), 'MuxJobs reads extract_audio and .part');

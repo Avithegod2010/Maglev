@@ -32,6 +32,8 @@ export function parseNyaaRss(providerId: string, body: string, ctx: ParseContext
     const name = tagText(item, 'title');
     const hash = normalizeInfoHash(tagText(item, 'nyaa:infoHash'));
     if (!name || !hash) continue;
+    // The item's <link> is the .torrent file; only that form is used.
+    const link = tagText(item, 'link');
     out.push({
       providerId,
       name,
@@ -43,6 +45,7 @@ export function parseNyaaRss(providerId: string, body: string, ctx: ParseContext
       publishedAt: toMs(tagText(item, 'pubDate')),
       category: forceCategory ?? nyaaCategory(tagText(item, 'nyaa:categoryId')),
       detailUrl: tagText(item, 'guid'),
+      torrentUrl: link && /^https:\/\/[^/\s]+\/download\/\d+\.torrent$/i.test(link) ? link : undefined,
     });
     if (out.length >= ctx.limit) break;
   }

@@ -1,4 +1,4 @@
-# Add many links at once
+# Add multiple links at once
 
 Issue: #552. Not built yet. This page is the design the code will follow. Where it says "must", a pull request that breaks it will not be merged.
 
@@ -73,7 +73,7 @@ Each link has to be pasted and added on its own. People with a list (a chat mess
 1. **In.** Any of:
    - Add a link: type or paste text. The line under the field says "Found 12 links" and the button becomes **Review 12 links**. One link keeps Get info and the recognised line, exactly as today.
    - Add a link: **Import a .txt file** opens the system picker (`expo-document-picker`, `type: ['text/plain']`).
-   - Transfers: the **+** button's menu gets **Add many links**, right after Type a link. It opens the same Add a link screen with the field focused, and Import a .txt file is on that screen. No second screen.
+   - Transfers: the **+** button's menu gets **Add multiple links**, right after Type a link. It opens the same Add a link screen with the field focused, and Import a .txt file is on that screen. No second screen.
    - Share text with 2+ links from another app, or share a `.txt` file. The review list opens in the app, not on the Quick card (one link still uses the Quick card).
    - The clipboard offer on Transfers, when the clipboard holds 2+ links: "Review 12 copied links".
 2. **Review** (`app/add-links.tsx`): each link with a tick box, its kind, a name, a line saying why when it isn't ticked. Options row. **Add N links**.
@@ -223,10 +223,10 @@ The parser, the merge keys and the review list are pure functions and are not mo
 
 ## Copy
 
-New object in `constants/copy.ts`, next to `PLAYLIST_COPY`. The + menu gets two lines in the existing `addMenu` object: `manyTitle: 'Add many links'`, `manyHint: 'Paste a list or import a .txt file'`. Notices follow the voice rules (past tense or what's true now, at most 12 words, ends with a period).
+New object in `constants/copy.ts`, next to `PLAYLIST_COPY`. The + menu gets two lines in the existing `addMenu` object: `multipleTitle: 'Add multiple links'`, `multipleHint: 'Paste a list or import a .txt file'`. Notices follow the voice rules (past tense or what's true now, at most 12 words, ends with a period).
 
 ```ts
-/** Add many links: the Add a link field's count, the review screen, its options, and the batch's notice and line. */
+/** Add multiple links: the Add a link field's count, the review screen, its options, and the batch's notice and line. */
 export const linkBatchCopy = {
   fieldLabel: 'Links',
   found: (n: number) => `Found ${n} ${n === 1 ? 'link' : 'links'}`,
@@ -317,15 +317,15 @@ How the text reaches the screen: never through route params (500 links overflow 
 | `utils/linkBatch.ts` (new) | `extractLinks`, `keyOf`, `classify`, `matchTransfers`. Plain node can import it. |
 | `utils/linkBatchHandoff.ts` (new) | One-time in-memory handoff by id. |
 | `app/add-links.tsx` (new) | The review screen and options sheet. |
-| `components/add/AddMenuSheet.tsx`, `app/(tabs)/index.tsx` | A sixth row, `Add many links` (icon `queue`, a new `onAddMany` prop), after Type a link. It navigates to `/add-download` with `focus=many`, which focuses the field. Clipboard needs nothing. |
-| `app/add-download.tsx` | Field label "Links", count line, **Review N links**, **Import a .txt file**, Paste keeps every link. |
+| `components/add/AddMenuSheet.tsx`, `app/(tabs)/index.tsx` | A sixth row, `Add multiple links` (icon `queue`, a new `onAddMultiple` prop), after Type a link. It navigates to `/add-torrent` with `multiple=1`, the Add a link screen, which focuses the field and titles itself "Add multiple links". Clipboard needs nothing. |
+| `app/add-torrent.tsx` (the screen titled Add a link; `add-download.tsx` is the one-file screen) | Field label "Links", count line, **Review N links**, **Import a .txt file**, Paste keeps every link. |
 | `app/choose-videos.tsx`, `components/transfers/VideoWorkBanners.tsx` | Show a batch's line and results with the batch copy. |
 | `context/EngineContext.tsx`, `utils/addableLink.ts` | Clipboard with 2+ links offers the review. |
 | `KT/videosites/PlaylistQueue.kt`, `VideoWork.kt` | Entry `kind` and a kind-aware `start`, two passes, check-before-add with `preexisting`, per-site stop (`stoppedSites`), step time limits, `waitingNetwork` and the network check, `paused`, `undoing`/`undone` (live in `busy`, `nextRunning`, refused by `dismiss`), look-ups per kind, a count-only `videoWorkList`. |
 | `native/maglev-core` | Save an `origin` string on a link download and return it in the list. |
 | `KT/share/ShareClassify.kt`, `QuickShareActivity.kt`, `plugins/withShareIntents.js` | `countLinks`; 2+ links → write the text, open the app's review; accept a `text/plain` `EXTRA_STREAM`. |
 | `modules/maglev-engine/src/*` | `linkQueueStart`, `linkQueueUndo` bridge and types; mock. |
-| `constants/copy.ts` | `linkBatchCopy`, `mobileDataCountLine`, and `addMenu.manyTitle` / `addMenu.manyHint` ("Add many links" / "Paste a list or import a .txt file"). |
+| `constants/copy.ts` | `linkBatchCopy`, `mobileDataCountLine`, and `addMenu.multipleTitle` / `addMenu.multipleHint` ("Add multiple links" / "Paste a list or import a .txt file"). |
 | `specs/video-sites-quick/PlaylistQueue.tla` and README | The three changes above. |
 | `scripts/test-add-flow.js` (existing) | Cases for `extractLinks` and `matchTransfers`. |
 
@@ -334,7 +334,7 @@ How the text reaches the screen: never through route params (500 links overflow 
 - Text with one link and lots of prose: one link → the one-link flow.
 - The same video as `youtu.be/x` and `youtube.com/watch?v=x`: the key rewrites the short form, so they merge.
 - A magnet with and without trackers: same info hash, merged.
-- `http` and `https` of the same file: different keys, both shown. Rare; the engine's own duplicate check catches it when the final URL matches.
+- `http` and `https` of the same page: one key, so they merge and the first spelling is added (the key drops the scheme, as the one-link "already downloaded" check does).
 - Links inside HTML (`href="…"`): the regex stops at `"`, so they come out clean.
 - Non-Latin text around links and IDN hosts: kept as typed; names use the full font (no Latin-only subset).
 - A shared `.torrent` file next to text links: the existing torrent-file path takes it; the text part goes to review.
@@ -348,7 +348,8 @@ How the text reaches the screen: never through route params (500 links overflow 
 
 ## Build units
 
-1. **Parser and screen** (TS): `utils/linkBatch.ts`, handoff, `app/add-links.tsx`, Add a link changes, the **Add many links** row in the Transfers + menu, copy, tests in `scripts/test-add-flow.js`, and the finder's shared fixture (Kotlin `countLinks` and TS `extractLinks` read one file). Sonnet. Its Add button calls the bridge from unit 2, so unit 2 merges first.
+1. **Parser and screen** (TS): `utils/linkBatch.ts`, handoff, `app/add-links.tsx`, Add a link changes, the **Add multiple links** row in the Transfers + menu, copy, tests in `scripts/test-add-flow.js`, and the finder's shared fixture (Kotlin `countLinks` and TS `extractLinks` read one file). Sonnet. Its Add button calls the bridge from unit 2, so unit 2 merges first.
+   Unit 1 as built: the key reuses `linkKey` (`utils/alreadyDownloaded.ts`), so `http` and `https` of one page merge; Kotlin's `LinkFinder` mirrors it and reads `utils/linkBatch.fixture.json`. Add loops over torrents and file links one at a time; video pages, streams and other web links are listed but wait for the queue.
 2. **Queue** (Kotlin + model): `PlaylistQueue` entry kinds, two passes, per-site stop, `paused`, Undo with removes, look-ups per kind; bridge and mock; `PlaylistQueue.tla` changes and TLC on that spec only. Opus for the model, Sonnet for the Kotlin. Merges first.
 3. **Ways in** (Kotlin + TS): share with 2+ links and `.txt` shares, the clipboard offer. Sonnet.
 4. **Transfers line and results** wording for batches. Haiku.
@@ -358,7 +359,7 @@ How the text reaches the screen: never through route params (500 links overflow 
 On Android 16, with a PR build (`com.maglev.pr`):
 
 1. Paste the mockup's sample text: 12 found, 7 ticked, 2 already in Transfers (add those two first), 3 can't be added, the YouTube link shows "2×".
-2. Tap + on Transfers: **Add many links** is after Type a link and opens the paste box with the field focused. Then Add: back on Transfers, the notice with Undo (about 8 s); magnets and files appear within 2 s; video pages one at a time.
+2. Tap + on Transfers: **Add multiple links** is after Type a link and opens the paste box with the field focused. Then Add: back on Transfers, the notice with Undo (about 8 s); magnets and files appear within 2 s; video pages one at a time.
 3. Undo within the 8 s window (also from the Transfers line after an error notice replaced it): every item from the batch is gone; the two that were there before are still there.
 4. Import a 534-line `.txt` from Files: the list opens in under a second, scrolls without dropped frames, the cap note shows, 500 ticked.
 5. Share a WhatsApp or Notes message with 5 links: the review screen opens with all 5.
@@ -377,7 +378,7 @@ On Android 16, with a PR build (`com.maglev.pr`):
 3. **"Already in Transfers" items.** They can still be ticked by hand.
 4. **Sizes.** No probing before Add. Sizes show as they arrive after Add.
 5. **Share with 2+ links.** The review list opens in the app, not on the Quick card.
-6. **New entry point.** The + (add) button on Transfers gets an **Add many links** option next to the existing add options. It opens the same paste box and review list, with the .txt import inside it. The mockup's first frame shows the menu.
+6. **New entry point.** The + (add) button on Transfers gets an **Add multiple links** option next to the existing add options. It opens the same paste box and review list, with the .txt import inside it. The mockup's first frame shows the menu.
 
 ## Review findings and what changed
 
