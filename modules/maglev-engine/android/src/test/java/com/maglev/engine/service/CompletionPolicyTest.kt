@@ -633,3 +633,144 @@ class DownloadBatchTest {
         assertNull(b.observe(listOf(item("t:f")), false, 0))
     }
 }
+
+class NoticeFollowTest {
+    private val gib = 1024L * 1024 * 1024
+
+    private fun item(
+        key: String,
+        p: DownloadNoticeModel.Phase = DownloadNoticeModel.Phase.DOWNLOADING,
+        total: Long = 100,
+        added: Long = 0,
+        errored: Boolean = false,
+        by: String? = null,
+    ) = DownloadNoticeModel.Item(
+        key, "$key.iso", DownloadNoticeModel.Kind.LINK, p, done = total / 2, total = total, addedAt = added, errored = errored, pausedBy = by,
+    )
+
+    @Test fun bigNeedsTheSwitchAKnownSizeOverOneGibAndNoOptOut() {
+        val big = item("t:big", total = 2 * gib)
+        val small = item("d:small", total = 50L * 1024 * 1024)
+        val unknown = item("d:unknown", total = 0)
+        val exactly = item("d:exact", total = gib)
+        val all = listOf(big, small, unknown, exactly)
+        assertEquals(emptySet<String>(), NoticeFollow.effective(all, emptySet(), emptySet(), false))
+        assertEquals(setOf("t:big"), NoticeFollow.effective(all, emptySet(), emptySet(), true))
+        assertEquals(emptySet<String>(), NoticeFollow.effective(all, emptySet(), setOf("t:big"), true))
+    }
+
+    @Test fun aFollowedItemStaysFollowedWhateverItsSize() {
+        val small = item("d:small", total = 10)
+        assertEquals(setOf("d:small"), NoticeFollow.effective(listOf(small), setOf("d:small"), emptySet(), false))
+    }
+
+    @Test fun seedingAndReadingItemsAreNeverFollowed() {
+        val items = listOf(item("t:s", DownloadNoticeModel.Phase.SEEDING), item("v:r", DownloadNoticeModel.Phase.READING))
+        assertEquals(emptySet<String>(), NoticeFollow.effective(items, setOf("t:s", "v:r"), emptySet(), false))
+    }
+
+    @Test fun atMostFiveShownNewestFollowedFirst() {
+        val items = (1..7).map { item("d:$it") }
+        val at = (1..7).associate { "d:$it" to it * 10L }
+        val shown = NoticeFollow.pick(items, items.map { it.key }.toSet(), at, emptySet(), false)
+        assertEquals(listOf("d:7", "d:6", "d:5", "d:4", "d:3"), shown.map { it.key })
+    }
+
+    @Test fun aSixthFollowTakesAFreedSlot() {
+        val items = (1..6).map { item("d:$it") }
+        val at = (1..6).associate { "d:$it" to it * 10L }
+        val keys = items.map { it.key }.toSet()
+        assertEquals(false, NoticeFollow.pick(items, keys, at, emptySet(), false).any { it.key == "d:1" })
+        val after = NoticeFollow.pick(items.filter { it.key != "d:6" }, keys - "d:6", at, emptySet(), false)
+        assertEquals(true, after.any { it.key == "d:1" })
+    }
+
+    @Test fun theBigRuleSortsAfterExplicitFollowsThenByAge() {
+        val items = listOf(item("d:old", added = 1), item("d:new", added = 9), item("d:mine", added = 0))
+        val shown = NoticeFollow.pick(items, setOf("d:old", "d:new", "d:mine"), mapOf("d:mine" to 5L), emptySet(), false)
+        assertEquals(listOf("d:mine", "d:new", "d:old"), shown.map { it.key })
+    }
+
+    @Test fun aSwipedAwayNoticeIsLeftOutSoTheSummaryCountsItAgain() {
+        val items = listOf(item("d:a"), item("d:b"))
+        val shown = NoticeFollow.pick(items, setOf("d:a", "d:b"), emptyMap(), setOf("d:a"), false)
+        assertEquals(listOf("d:b"), shown.map { it.key })
+    }
+
+    @Test fun pausedAndWaitingItemsKeepTheirNoticeButSeedingErrorsAndGivenUpLookupsDoNot() {
+        val items = listOf(
+            item("d:p", DownloadNoticeModel.Phase.PAUSED), item("d:r", DownloadNoticeModel.Phase.PAUSED_RULE), item("d:q", DownloadNoticeModel.Phase.QUEUED),
+            item("d:e", errored = true), item("t:i", DownloadNoticeModel.Phase.INITIALIZING),
+        )
+        val keys = items.map { it.key }.toSet()
+        assertEquals(setOf("d:p", "d:r", "d:q", "t:i"), NoticeFollow.pick(items, keys, emptyMap(), emptySet(), false).map { it.key }.toSet())
+        assertEquals(setOf("d:p", "d:r", "d:q"), NoticeFollow.pick(items, keys, emptyMap(), emptySet(), true).map { it.key }.toSet())
+    }
+
+    @Test fun whatEndedIsForgottenButAMovingTorrentIsNot() {
+        val items = listOf(item("d:live"), item("t:seed", DownloadNoticeModel.Phase.SEEDING), item("d:bad", errored = true))
+        assertEquals(setOf("d:live", "t:moving"), NoticeFollow.keep(items, setOf("t:moving")))
+    }
+
+    @Test fun anEmptyListKeepsNothingSoOnlyAGoodPollMayPrune() {
+        // The rule is that Kotlin calls keep() only after a successful list call; an empty answer would drop everything.
+        assertEquals(emptySet<String>(), NoticeFollow.keep(emptyList(), emptySet()))
+    }
+
+    @Test fun idsStayInTheirBandAndKeepTheirKey() {
+        NoticeIds.clear()
+        val a = NoticeIds.idFor("d:a")
+        assertEquals(a, NoticeIds.idFor("d:a"))
+        assertTrue(NoticePoster.isChildId(a))
+        assertEquals(NoticePoster.CHILD_BAND_START + ("d:a".hashCode() and 0xFFFF), a)
+    }
+
+    @Test fun twoKeysWithTheSameHashGetDifferentIds() {
+        NoticeIds.clear()
+        // "Aa" and "BB" have the same hashCode.
+        assertEquals("Aa".hashCode(), "BB".hashCode())
+        val a = NoticeIds.idFor("Aa")
+        val b = NoticeIds.idFor("BB")
+        assertTrue(a != b)
+        assertTrue(NoticePoster.isChildId(b))
+        NoticeIds.retain(setOf("BB"))
+        // Once the first is forgotten its id is free again.
+        assertEquals(a, NoticeIds.idFor("Aa"))
+    }
+
+    @Test fun theNoticeSaysItsStateAndOffersTheRightFirstButton() {
+        val m = DownloadNoticeModel
+        val down = m.childOf(item("d:a").copy(downBps = 2 * 1024 * 1024, etaSecs = 180))
+        assertEquals("d:a.iso", down.title)
+        assertEquals("50% · 2.00 MB/s · 3 min left", down.text)
+        assertEquals(DownloadNoticeModel.ChildAction.PAUSE, down.action)
+        assertEquals("1 download · 50%", down.publicText)
+
+        val paused = m.childOf(item("d:a", DownloadNoticeModel.Phase.PAUSED))
+        assertEquals("Paused · 50%", paused.text)
+        assertEquals(DownloadNoticeModel.ChildAction.RESUME, paused.action)
+
+        val rule = m.childOf(item("d:a", DownloadNoticeModel.Phase.PAUSED_RULE, by = "wifi_only"))
+        assertEquals("Waiting for Wi-Fi · 50%", rule.text)
+        assertEquals(DownloadNoticeModel.ChildAction.PAUSE, rule.action)
+
+        assertEquals("Waiting for a free slot", m.childOf(item("d:a", DownloadNoticeModel.Phase.QUEUED)).text)
+    }
+
+    @Test fun anUnknownSizeShowsNoPercent() {
+        val c = DownloadNoticeModel.childOf(item("d:a", DownloadNoticeModel.Phase.PAUSED, total = 0))
+        assertEquals("Paused", c.text)
+        assertEquals(-1, c.pct)
+        assertEquals("1 download", c.publicText)
+    }
+
+    @Test fun theSummaryLeavesFollowedItemsOutOfItsCount() {
+        val items = listOf(item("d:a"), item("d:b"), item("d:c"))
+        val s = TransferSummary(downloading = 3, downBps = 1)
+        val n = DownloadNoticeModel.build(items, setOf("d:a"), s, emptyList())
+        assertTrue(n.title.startsWith("2 on the way"))
+        val all = DownloadNoticeModel.build(items, setOf("d:a", "d:b", "d:c"), s, emptyList())
+        assertEquals("3 on the way", all.title)
+        assertEquals("Each has its own notification", all.text)
+    }
+}

@@ -31,6 +31,8 @@ import com.maglev.engine.schedule.ScheduleState
 import com.maglev.engine.service.CompletionPolicy
 import com.maglev.engine.service.DownloadBatch
 import com.maglev.engine.service.DownloadNoticeModel
+import com.maglev.engine.service.NoticeFollow
+import com.maglev.engine.service.NoticeIds
 import com.maglev.engine.service.NoticePoster
 import com.maglev.engine.service.StorageHealthDriver
 import com.maglev.engine.service.MaglevTileService
@@ -213,7 +215,7 @@ object EngineHost {
     private val noticeBatch = DownloadBatch()
     /** The items the last poll saw, so a shutdown can say who was paused. */
     @Volatile private var lastNoticeItems: List<DownloadNoticeModel.Item> = emptyList()
-    /** Keys whose own notification replaces the summary's count. Empty until follow exists. */
+    /** Keys whose own notification replaces the summary's count: the followed items that really have one right now. */
     @Volatile private var noticeFollowed: Set<String> = emptySet()
     /** Per finished item: its "Open" action, built when it finished, taken when the batch's one notice names it. */
     private val finishOpen = ConcurrentHashMap<String, PendingIntent>()
@@ -490,6 +492,8 @@ object EngineHost {
         )
         if (RestartPolicy.decide(intent) == RestartDecision.StayStopped) {
             stopService()
+            // Followed notices of an earlier process aren't the service's and won't go with it.
+            NoticePoster.cancelBand()
             return
         }
         if (!initialized) {
@@ -859,11 +863,18 @@ object EngineHost {
         }
         val items = DownloadNoticeModel.items(torrents, downloads, ctx?.let { com.maglev.engine.videosites.VideoWork.readingJobs(it) } ?: emptyList())
         lastNoticeItems = items
+        // Pruning and picking only here, after a good list call, so a half-started engine can't wipe the user's follows.
+        // What the summary leaves out of its count is exactly what gets its own notice (swiped away or over the limit
+        // counts in the summary again).
+        val moving = torrents.filter { it["state"] == "MOVING" }.mapNotNull { (it["id"] as? String)?.let(DownloadNoticeModel::keyOfTorrent) }.toSet()
+        val followShown = ctx?.let { NoticeFollow.onPoll(it, items, moving, summary.initializing == 0) } ?: emptyList()
+        noticeFollowed = followShown.map { it.key }.toSet()
         val notice = DownloadNoticeModel.build(items, noticeFollowed, summary, noticeBatch.savedSnapshot())
         lastNotice = notice
         // Before the service decision: the poll that ends the last batch is often the one that stops the service.
         noticeBatch.observe(items, summary.initializing == 0, SystemClock.elapsedRealtime())?.let { deliverBatchDone(it) }
         driveService(summary, notice)
+        postFollowed(followShown)
         healthTick(torrents, summary)
         copyStagedTorrents(torrents)
         // Joining video and audio parts comes first: the copy into the user's folder only sees `finished`.
@@ -1272,6 +1283,62 @@ object EngineHost {
             }
         } else if (svc != null && svc.isForeground) {
             stopService()
+        }
+    }
+
+    /**
+     * Hands the followed downloads' notices to the poster and drops every other one in the band. They are posted only
+     * while the service runs: they aren't the service's, so one posted with no service would have nothing to remove it.
+     */
+    private fun postFollowed(shown: List<DownloadNoticeModel.Item>) {
+        if (ctx == null) return
+        val up = MaglevTorrentService.instance?.isForeground == true
+        val wanted = if (up) shown else emptyList()
+        NoticeIds.retain(wanted.map { it.key }.toSet())
+        val ids = HashSet<Int>()
+        for (i in wanted) {
+            val id = NoticeIds.idFor(i.key)
+            ids.add(id)
+            val child = DownloadNoticeModel.childOf(i)
+            NoticePoster.postChild(id, child.contentKey) { Notifications.followed(it, child) }
+        }
+        NoticePoster.retainChildren(ids)
+    }
+
+    /** The menu's switch: turns a download's own notice on or off, and redraws at once. */
+    fun setFollowed(key: String, on: Boolean) {
+        val c = ctx ?: return
+        NoticeFollow.set(c, key, on, System.currentTimeMillis())
+        pollNow()
+    }
+
+    /** Every unfinished download that is followed, the big-download rule included. Empty before the first poll. */
+    fun followedKeys(): List<String> {
+        val c = ctx ?: return emptyList()
+        return NoticeFollow.effectiveNow(c, lastNoticeItems).toList()
+    }
+
+    /**
+     * Pause, Resume or Cancel from a followed download's notification. Started before the engine is up (a tap after
+     * Android closed Maglev), it starts the engine first, like Pause all. Cancel removes a link download with its
+     * unfinished file, which is only ever Maglev's, and a torrent with its files kept: it may have been added onto
+     * files already on the phone, and one tap in the shade must never delete those.
+     */
+    fun noticeAction(verb: String, key: String) {
+        val id = DownloadNoticeModel.idOf(key) ?: return
+        val torrent = key.startsWith("t:")
+        scope.launch {
+            if (!engineReadyForAction("notice_$verb")) return@launch
+            when (verb) {
+                "pause" -> {
+                    // The service must stay up to show "Paused" with Resume, as it does after Pause all.
+                    holdForPaused = true
+                    if (torrent) call { NativeCore.nativePause(id) } else call { NativeCore.nativePauseDownload(id) }
+                }
+                "resume" -> if (torrent) call { NativeCore.nativeResume(id) } else call { NativeCore.nativeResumeDownload(id) }
+                "cancel" -> if (torrent) deleteTorrent(id, false) else removeDownload(id, true)
+            }
+            pollNow()
         }
     }
 

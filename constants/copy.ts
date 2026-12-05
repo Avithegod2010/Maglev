@@ -1649,3 +1649,9 @@ export const audioCopy = {
   /** The MP3 is set above what the site's sound has, so it only gets bigger. */
   mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
 } as const;
+
+/** Download notifications: the menu row that gives one download its own notification. */
+export const notificationsCopy = {
+  followTitle: 'Show in notifications',
+  followBody: "Gets its own notification until it's done.",
+} as const;

@@ -46,7 +46,7 @@ maglevEngine.pause(id)
 
 `maglevEngine` (from `maglev-engine`) implements `MaglevEngineApi`. Every method resolves an `EngineResult<T>` unless the table says otherwise. The JNI column names the Rust export a call reaches; "Kotlin" means Kotlin answers it without Rust.
 
-These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `pickFolder`, `pickDownloadFolder` and `useDefaultDownloadFolder`, `getAppIcon`, `openBatterySettings`, `openNotificationSettings` and `openLiveUpdateSettings`, `getPlaybackSupport`, `getScheduleStatus`, `getFeedAutomationStatus`, `getInstallSource`, `getPermissionStatus`, `verifyListSignature`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` and `videoSitesReport`, `listsConfigure`, and `getActiveBlocks`. `getPieceBitfield`, `version` and `sortPreview` are plain too (see their rows).
+These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `pickFolder`, `pickDownloadFolder` and `useDefaultDownloadFolder`, `getAppIcon`, `openBatterySettings`, `openNotificationSettings` and `openLiveUpdateSettings`, `getPlaybackSupport`, `getScheduleStatus`, `getFeedAutomationStatus`, `getInstallSource`, `getPermissionStatus`, `verifyListSignature`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` and `videoSitesReport`, `listsConfigure`, and `getActiveBlocks`. `setFollowed` and `getFollowed` are plain too. `getPieceBitfield`, `version` and `sortPreview` are plain too (see their rows).
 
 ### Engine and torrents
 
@@ -164,6 +164,7 @@ For `files_foreign` there is no Use same folder: Android doesn't let this instal
 |---|---|
 | `setGovernance(config)` | Wi-Fi only, allowed Wi-Fi names, charging only, battery cut-off, VPN only, seeding on mobile data, resume after restart. Kotlin watches the network and battery and tells Rust through `nativeSetTransfersAllowed`. |
 | `getActiveBlocks()`, `addBlocksListener(fn)` | Every rule holding transfers right now (`ActiveBlock[]`). Never throws. |
+| `setFollowed(key, on)`, `getFollowed()` | Kotlin. Gives an unfinished download its own notification (`t:<id>` torrent, `d:<id>` link download), kept in SharedPreferences so it survives a restart. `getFollowed()` is the effective set, the big-download rule included. Plain values; neither throws. |
 | `setSchedule`, `getScheduleStatus` | Kotlin alarms. |
 | `setFeedAutomation`, `getFeedAutomationStatus`, `runFeedCheckNow` | Kotlin WorkManager job. |
 

@@ -1290,6 +1290,10 @@ export interface MaglevEngineApi {
   setGovernance(config: GovernanceConfig): Promise<EngineResult>;
   /** Every rule holding transfers right now. Empty when nothing blocks. Never throws. */
   getActiveBlocks(): Promise<ActiveBlock[]>;
+  /** Gives a download (`t:<id>` torrent, `d:<id>` link download) its own notification, or takes it away. Never throws. */
+  setFollowed(key: string, on: boolean): Promise<void>;
+  /** The keys of unfinished downloads that have their own notification, the big-download rule included. Never throws. */
+  getFollowed(): Promise<string[]>;
   /** Fires with the full list whenever it changes. Returns an unsubscribe function. */
   addBlocksListener(listener: (blocks: ActiveBlock[]) => void): () => void;
   // URL downloads

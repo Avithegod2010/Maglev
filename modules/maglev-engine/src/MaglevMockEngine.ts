@@ -1895,6 +1895,17 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return this.activeBlocks.map((b) => ({ ...b }));
   }
 
+  private followed = new Set<string>();
+
+  public async setFollowed(key: string, on: boolean): Promise<void> {
+    if (on) this.followed.add(key);
+    else this.followed.delete(key);
+  }
+
+  public async getFollowed(): Promise<string[]> {
+    return [...this.followed];
+  }
+
   public addBlocksListener(listener: (blocks: ActiveBlock[]) => void): () => void {
     this.blocksListeners.add(listener);
     return () => {

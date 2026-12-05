@@ -29,6 +29,8 @@ object DownloadNoticeModel {
         val etaSecs: Long = -1,
         val addedAt: Long = 0,
         val errored: Boolean = false,
+        /** What holds a [Phase.PAUSED_RULE] item (`wifi_only`, `battery`, ...), so its own notice can say why. */
+        val pausedBy: String? = null,
     )
 
     /** A video the Quick card is still reading. It has no key of its own until it becomes a download. */
@@ -136,7 +138,7 @@ object DownloadNoticeModel {
                     done = long(t["progress_bytes"]), total = long(t["total_bytes"]),
                     downBps = long(t["down_bps"]), upBps = long(t["up_bps"]),
                     etaSecs = (t["eta_secs"] as? Number)?.toLong() ?: -1L,
-                    addedAt = long(t["added_at"]), errored = errored,
+                    addedAt = long(t["added_at"]), errored = errored, pausedBy = t["paused_by"] as? String,
                 ),
             )
         }
@@ -158,7 +160,7 @@ object DownloadNoticeModel {
                     done = long(d["downloaded"]), total = long(d["size"]),
                     downBps = long(d["down_bps"]), upBps = 0,
                     etaSecs = (d["eta"] as? Number)?.toLong() ?: -1L,
-                    addedAt = long(d["added_at"]), errored = errored,
+                    addedAt = long(d["added_at"]), errored = errored, pausedBy = d["paused_by"] as? String,
                 ),
             )
         }
@@ -268,6 +270,45 @@ object DownloadNoticeModel {
         Phase.CHECKING -> DownloadNoticeText.rowChecking(i.name)
         Phase.INITIALIZING -> DownloadNoticeText.rowLooking(i.name)
         else -> DownloadNoticeText.rowQueued(i.name)
+    }
+
+    /** The first button of a followed item's own notice: Pause while it runs or waits, Resume once the user paused it. */
+    enum class ChildAction { PAUSE, RESUME }
+
+    /** One followed download's own notice. [slot] is its bar; [pct] -1 means the size is unknown (a moving bar). */
+    data class Child(
+        val key: String,
+        val title: String,
+        val text: String,
+        val slot: Slot,
+        val pct: Int,
+        val action: ChildAction,
+        val publicText: String,
+    ) {
+        /** Same content, same key: the poster skips a post whose key hasn't changed. */
+        val contentKey: String get() = toString()
+    }
+
+    /** The notice a followed item gets: its name, one line of state, one bar. Items with no phase of its own never come here. */
+    fun childOf(i: Item): Child {
+        val pct = pctOf(i.done, i.total)
+        val text = when (i.phase) {
+            Phase.DOWNLOADING -> DownloadNoticeText.oneText(pct, i.downBps, i.etaSecs)
+            Phase.PAUSED -> DownloadNoticeText.childPaused(pct)
+            Phase.PAUSED_RULE -> DownloadNoticeText.childWaitingRule(i.pausedBy, pct)
+            Phase.CHECKING -> DownloadNoticeText.CHILD_CHECKING
+            Phase.INITIALIZING -> DownloadNoticeText.CHILD_LOOKING
+            else -> DownloadNoticeText.CHILD_QUEUED
+        }
+        return Child(
+            key = i.key,
+            title = i.name,
+            text = text,
+            slot = slotOf(i),
+            pct = pct,
+            action = if (i.phase == Phase.PAUSED) ChildAction.RESUME else ChildAction.PAUSE,
+            publicText = DownloadNoticeText.publicChild(pct),
+        )
     }
 
     /**

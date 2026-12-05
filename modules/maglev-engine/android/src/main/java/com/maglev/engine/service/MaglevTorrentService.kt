@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -45,6 +46,23 @@ class MaglevTorrentService : Service() {
         /** A background video job's Try again, from its notification. */
         const val ACTION_RETRY_JOB = "com.maglev.engine.action.RETRY_JOB"
         const val EXTRA_JOB_ID = "com.maglev.engine.extra.JOB_ID"
+        /** A followed download's own notification: Pause, Resume, Cancel. The verb and key ride in the data. */
+        const val ACTION_NOTICE_PAUSE = "com.maglev.engine.action.NOTICE_PAUSE"
+        const val ACTION_NOTICE_RESUME = "com.maglev.engine.action.NOTICE_RESUME"
+        const val ACTION_NOTICE_CANCEL = "com.maglev.engine.action.NOTICE_CANCEL"
+        private const val NOTICE_SCHEME = "maglev-notice"
+
+        /** `maglev-notice:<verb>:<key>`, so every button is a PendingIntent of its own whatever the extras. */
+        fun noticeData(verb: String, key: String): Uri = Uri.fromParts(NOTICE_SCHEME, "$verb:$key", null)
+
+        /** Reads `<verb>:<key>` back from a notice action's data, or null when it isn't one. */
+        fun parseNotice(data: Uri?): Pair<String, String>? {
+            if (data?.scheme != NOTICE_SCHEME) return null
+            val spec = data.schemeSpecificPart ?: return null
+            val at = spec.indexOf(':')
+            if (at <= 0 || at == spec.length - 1) return null
+            return spec.substring(0, at) to spec.substring(at + 1)
+        }
 
         /**
          * API 34+ foreground type. specialUse has no 6-hour cap (dataSync does on Android 15).
@@ -115,6 +133,8 @@ class MaglevTorrentService : Service() {
             ACTION_DEBRID_WAIT -> EngineHost.debridWaitRound()
             ACTION_PAUSE_ALL -> EngineHost.pauseAllFromNotification()
             ACTION_RESUME_ALL -> EngineHost.resumeAllFromNotification()
+            ACTION_NOTICE_PAUSE, ACTION_NOTICE_RESUME, ACTION_NOTICE_CANCEL ->
+                parseNotice(intent.data)?.let { (verb, key) -> EngineHost.noticeAction(verb, key) }
             ACTION_SHUTDOWN -> EngineHost.shutdownFromNotification()
             ACTION_SCHEDULE_RESUME -> EngineHost.scheduleResume()
             ACTION_DRAIN_FEED_ADDS -> EngineHost.drainFeedAdds()

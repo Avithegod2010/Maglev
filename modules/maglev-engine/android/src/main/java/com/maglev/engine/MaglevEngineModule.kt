@@ -353,6 +353,23 @@ class MaglevEngineModule : Module() {
             }
             promise.resolve(list)
         }
+        // Kotlin only: whether a download has its own notification. Plain values, never rejects.
+        AsyncFunction("setFollowed") { key: String, on: Boolean, promise: Promise ->
+            try {
+                EngineHost.setFollowed(key, on)
+            } catch (t: Throwable) {
+                android.util.Log.w("MaglevEngine", "setFollowed failed", t)
+            }
+            promise.resolve(null)
+        }
+        AsyncFunction("getFollowed") { promise: Promise ->
+            val keys = try {
+                EngineHost.followedKeys()
+            } catch (t: Throwable) {
+                emptyList<String>()
+            }
+            promise.resolve(keys)
+        }
         AsyncFunction("listTorrents") { promise: Promise ->
             engine(promise) { EngineHost.listTorrents() }
         }
