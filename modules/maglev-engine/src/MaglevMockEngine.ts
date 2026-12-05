@@ -1218,6 +1218,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
     this.batches.delete(id);
     return Promise.resolve({ ok: true });
   }
+  public videoWorkCancel(_id: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: true });
+  }
   public videoSitesVersion(): Promise<string | null> {
     return Promise.resolve(null);
   }
@@ -1685,7 +1688,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
 
   public async openLiveUpdateSettings(): Promise<void> {}
 
-  public async openNotificationSettings(_channel?: 'completed'): Promise<void> {}
+  public async openNotificationSettings(_channel?: 'completed' | 'problems'): Promise<void> {}
 
   public async setGlobalLimits(down: number, up: number): Promise<EngineResult> {
     const bw = this.settings.bandwidth;

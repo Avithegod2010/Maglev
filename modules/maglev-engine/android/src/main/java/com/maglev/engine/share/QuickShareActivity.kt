@@ -12,13 +12,19 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.view.WindowCompat
 import com.maglev.engine.EngineHost
 import com.maglev.engine.debrid.DebridService
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.videosites.VideoHosts
+import com.maglev.engine.videosites.VideoJobs
+import com.maglev.engine.videosites.VideoNotices
 import java.util.concurrent.Executors
 import kotlin.math.ln
 import kotlin.math.pow
@@ -39,6 +45,10 @@ class QuickShareActivity : Activity() {
     private var card: QuickShareCard? = null
     /** The Quick card for a video link, when this share is one. Main thread only. */
     private var video: QuickVideoFlow? = null
+    /** The bar of a share that started at once (Download right away), and the job it confirmed. Main thread only. */
+    private var bar: QuickShareBar? = null
+    private var barJob: String? = null
+    private val closeBar = Runnable { finish() }
 
     /** A `.torrent` copied to a path the core can read (content:// shares), or the path of a file:// share. */
     @Volatile private var localTorrent: String? = null
@@ -120,7 +130,14 @@ class QuickShareActivity : Activity() {
         // card at once, reading in the background. A channel or a feed on the same site doesn't match its path rule and
         // takes the server check below. A link from a web page is not read until you tap.
         if (cls.kind == ShareKind.WEB_PAGE && VideoHosts.videoPage(applicationContext, cls.source) != null) {
-            startVideo(cls.source ?: "", viaPage = false, fromPage = fromBrowser)
+            val link = cls.source ?: ""
+            // Download right away: one video starts with the saved defaults and a small bar, no card. A link from a web
+            // page never starts a download without a tap, and a playlist always needs Choose videos.
+            if (!fromBrowser && !VideoHosts.isYouTubePlaylist(link) && QuickSharePrefs.shareDownloads(applicationContext)) {
+                shareDirect(link)
+                return
+            }
+            startVideo(link, viaPage = false, fromPage = fromBrowser)
             return
         }
         // With a debrid service connected, a magnet is not read from peers before the user chose where it downloads: it goes
@@ -218,7 +235,17 @@ class QuickShareActivity : Activity() {
         finish()
     }
 
+    /** A tap outside the bar reaches the app behind (the window doesn't hold it) and closes the bar. It never undoes. */
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (bar != null && event.action == MotionEvent.ACTION_OUTSIDE) {
+            finish()
+            return true
+        }
+        return super.onTouchEvent(event)
+    }
+
     override fun onDestroy() {
+        ui.removeCallbacks(closeBar)
         // The card's read dies with it: closing, Back, a tap outside and a second share all end here.
         video?.kill()
         CurrentCard.release(this)
@@ -436,6 +463,83 @@ class QuickShareActivity : Activity() {
         flow.share(url, sharedTitle(original), viaPage, fromPage)
     }
 
+    /**
+     * `YouShareDirect`: a share with Download right away on. Anything that needs a choice still gets the card: Ask each
+     * time for video (with a line saying how to skip it), or notifications off (a failure after the bar would have
+     * nowhere to show). Otherwise the job is written first and the bar shows only once it is on disk; a job that couldn't
+     * be written opens the card with "Couldn't add that. Try again.", so the share is never lost quietly.
+     */
+    private fun shareDirect(url: String) {
+        val app = applicationContext
+        val audio = QuickSharePrefs.videoType(app) == "audio"
+        val quality = QuickSharePrefs.videoQuality(app)
+        // Ask each time is a promise to ask, for pictures only: with Save as on Audio there is nothing to ask.
+        if (!audio && quality == "ask") {
+            startVideo(url, viaPage = false, fromPage = false)
+            video?.askHint = true
+            render()
+            return
+        }
+        if (!VideoNotices.canPost(app)) {
+            startVideo(url, viaPage = false, fromPage = false)
+            video?.shareNote = QuickShareText.NEEDS_NOTIFICATIONS
+            render()
+            return
+        }
+        val site = VideoHosts.siteOf(VideoHosts.all(app), url)?.name ?: VideoHosts.hostOf(url)?.removePrefix("www.") ?: url
+        val what = if (audio) QuickShareText.audioBeforeRead(QuickSharePrefs.audio(app).format) else QuickShareText.upTo(quality)
+        val title = sharedTitle(original)?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("http", ignoreCase = true) }
+        worker.execute {
+            val out = VideoJobs.createDirect(app, url, title, if (audio) "audio" else quality)
+            ui.post {
+                if (isDestroyed || isFinishing) return@post
+                when (out) {
+                    is VideoJobs.Direct.Added -> showBar(
+                        QuickShareText.ADDING_TO_MAGLEV,
+                        if (out.serviceStarted) QuickShareText.barLine(site, what) else QuickShareText.BAR_STARTS_LATER,
+                        out.id,
+                    )
+                    VideoJobs.Direct.Already -> showBar(QuickShareText.BAR_ALREADY, site, null)
+                    VideoJobs.Direct.Failed -> {
+                        startVideo(url, viaPage = false, fromPage = false)
+                        video?.writeFailed()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Shrinks this activity to the bar: a window only as tall as the bar, at the bottom, that lets every tap outside it
+     * through to the app behind (and closes on that tap). [job] is the job Undo takes back; null shows Open only.
+     */
+    private fun showBar(title: String, line: String?, job: String?) {
+        val w = window
+        w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        w.setGravity(Gravity.BOTTOM)
+        w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        w.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
+        val b = QuickShareBar(this, QuickShareCard.palette(this, QuickSharePrefs.appearanceMode(applicationContext)))
+        bar = b
+        barJob = job
+        val open = QuickShareBar.Action(QuickShareText.OPEN) { launchApp("maglev://from/notification") }
+        val actions = if (job != null) listOf(QuickShareBar.Action(QuickShareText.UNDO) { undo() }, open) else listOf(open)
+        b.show(title, line, actions)
+        setContentView(b.view)
+        ui.postDelayed(closeBar, QuickShareBar.showMs(this))
+    }
+
+    /** Undo on the bar: the job goes at whatever state it reached, then "Cancelled" for a moment. Nothing is posted. */
+    private fun undo() {
+        val id = barJob ?: return
+        barJob = null
+        val app = applicationContext
+        worker.execute { VideoJobs.cancel(app, id) }
+        ui.removeCallbacks(closeBar)
+        bar?.show(QuickShareText.BAR_CANCELLED, null, emptyList())
+        ui.postDelayed(closeBar, QuickShareBar.CANCELLED_MS)
+    }
+
     /** The title the sending app put with the link (the YouTube app does), shown until the read brings the real one. */
     private fun sharedTitle(i: Intent): String? = try {
         (i.getCharSequenceExtra(Intent.EXTRA_TITLE) ?: i.getCharSequenceExtra(Intent.EXTRA_SUBJECT))?.toString()
@@ -617,6 +721,7 @@ class QuickShareActivity : Activity() {
                 CardAction.PRIVATE_SETTINGS -> v.privateSettings()
                 CardAction.ASK_YES -> v.answerNextTime(true)
                 CardAction.ASK_NO -> v.answerNextTime(false)
+                CardAction.CHANGE_SETTINGS -> v.changeSettings()
                 CardAction.FREE_UP_SPACE -> openMaglev(Uri.parse("maglev://free-space"))
                 CardAction.OPEN_IN_MAGLEV, CardAction.COPY_DETAILS -> Unit
             }
@@ -632,7 +737,7 @@ class QuickShareActivity : Activity() {
             CardAction.COPY_DETAILS -> copyDetails()
             CardAction.MORE_OPTIONS, CardAction.OPEN_BROWSER, CardAction.CHOOSE_VIDEOS, CardAction.GET_PLAYLIST,
             CardAction.READ_VIDEO, CardAction.UPDATE, CardAction.SIGN_IN, CardAction.TRY_ACCOUNT, CardAction.OPEN_OPTIONS,
-            CardAction.OTHER_WAYS, CardAction.PRIVATE_SETTINGS, CardAction.ASK_YES, CardAction.ASK_NO -> Unit
+            CardAction.OTHER_WAYS, CardAction.PRIVATE_SETTINGS, CardAction.ASK_YES, CardAction.ASK_NO, CardAction.CHANGE_SETTINGS -> Unit
         }
     }
 

@@ -44,7 +44,7 @@ object ShareHandoff {
      * `browser?url=` is a video job's "Open in Maglev's browser"; any app can already open that route in the app itself
      * (the maglev:// scheme), and the app sends it through the same refusals a tapped link gets.
      */
-    private val ROUTES = Regex("^maglev://(from/(tile|notification)|free-space|settings/updates|torrent/[^/?#\\s]+|debrid/[^/?#\\s]+|(add-torrent|search|choose-videos|download-options|browser)\\?\\S*)$")
+    private val ROUTES = Regex("^maglev://(from/(tile|notification)|free-space|settings/(updates|storage)|torrent/[^/?#\\s]+|debrid/[^/?#\\s]+|(add-torrent|search|choose-videos|download-options|browser)\\?\\S*)$")
 
     private val lock = Any()
 

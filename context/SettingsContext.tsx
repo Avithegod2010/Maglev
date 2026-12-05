@@ -58,6 +58,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         audioQuality: p.audioQuality,
         audioFormat: p.audioFormat,
         mp3Bitrate: p.mp3Bitrate,
+        shareAction: p.shareAction,
       });
     };
     push();

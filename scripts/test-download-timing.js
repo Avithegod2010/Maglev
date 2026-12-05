@@ -8,6 +8,7 @@
 process.removeAllListeners('warning');
 
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -58,7 +59,7 @@ async function main() {
   for (const k of SNAKE) check(`Rust download snapshot writes ${k}`, new RegExp(`"${k}": r\\.timing`).test(drv));
   check('Rust: link FILE_CHANGED retry resets the timing', /FileChanged[\s\S]{0,400}timing\.reset\(\)/.test(drv));
   check('Rust: link timing is saved while it runs', /TIMING_SAVE_EVERY/.test(drv));
-  check('Rust: engine tick feeds both torrents and links', /downloads\.account\(elapsed, metered\)/.test(read('native/maglev-core/src/engine.rs')) && /m\.timing\.tick\(elapsed, downloading\)/.test(read('native/maglev-core/src/engine.rs')));
+  check('Rust: engine tick feeds both torrents and links', /downloads\.account\(elapsed, metered\)/.test(readRustModule('native/maglev-core/src/engine.rs')) && /m\.timing\.tick\(elapsed, downloading\)/.test(readRustModule('native/maglev-core/src/engine.rs')));
   check('Rust: torrent timing persists in the meta file', /pub timing: Timing/.test(read('native/maglev-core/src/meta.rs')));
   check('Rust: JNI exports nativeSetNetworkMetered', /Java_com_maglev_engine_NativeCore_nativeSetNetworkMetered/.test(read('native/maglev-core/src/jni.rs')));
   check('Kotlin declares nativeSetNetworkMetered', /external fun nativeSetNetworkMetered\(metered: Boolean\): String/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/NativeCore.kt')));

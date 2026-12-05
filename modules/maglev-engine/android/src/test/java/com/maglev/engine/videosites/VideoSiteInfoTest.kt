@@ -107,6 +107,23 @@ class VideoSiteInfoTest {
         assertTrue(opts["parts"] == null && opts["extractAudio"] == null)
     }
 
+    @Test fun aJobFollowsTheKindTheReadHas() {
+        val prefs = com.maglev.engine.share.QuickSharePrefs.AudioPrefs("best", "best", "variable")
+        // Save as Video on a sound-only read (a SoundCloud track) saves the sound, as the card does.
+        val (sound, row) = VideoJobs.kindFor(VideoSiteInfo.build(fixture("soundcloud")), "1080p", prefs, "1080p")
+        assertTrue(sound != null && row == null)
+        // A read with both kinds keeps what Save as says.
+        val yt = VideoSiteInfo.build(fixture("youtube"))
+        val (a1, v1) = VideoJobs.kindFor(yt, "720p", prefs, "1080p")
+        assertTrue(a1 == null && v1?.height == 720)
+        val (a2, v2) = VideoJobs.kindFor(yt, "audio", prefs, "1080p")
+        assertTrue(a2 != null && v2 == null)
+        // Save as Audio on a read with no sound Maglev can save takes the picture at the Video quality setting.
+        val noSound = yt.copy(options = yt.options.filter { !it.audioOnly }, audioSources = emptyList())
+        val (a3, v3) = VideoJobs.kindFor(noSound, "audio", prefs, "480p")
+        assertTrue(a3 == null && v3?.height == 480)
+    }
+
     @Test fun anMp3PlaylistIsNotAnAudioRow() {
         // Only AAC is copied into an .m4a; an MP3 playlist would be saved as something no player opens.
         val raw = JSONObject("""{"title":"x","formats":[{"format_id":"m","url":"https://s.test/m.m3u8","ext":"mp3","vcodec":"none","acodec":"mp3","abr":128,"protocol":"m3u8_native"}]}""")

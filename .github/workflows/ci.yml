@@ -140,6 +140,15 @@ jobs:
         continue-on-error: true
         run: cargo clippy --manifest-path native/maglev-core/Cargo.toml --no-default-features -- -D warnings
 
+      # A warning annotation, never a failure: a file this long is hard to review and every PR that touches it
+      # conflicts with the others. Split it by concern into a module folder.
+      - name: Warn about Rust files over 2,000 lines
+        run: |
+          find native/maglev-core/src -name '*.rs' -print0 | xargs -0 wc -l | awk '
+            $2 != "total" && $1 > 2000 {
+              printf "::warning file=%s,title=Large Rust file::%s has %d lines (over 2,000). Split it by concern into a module folder.\n", $2, $2, $1
+            }'
+
   js:
     name: JS checks (typecheck, tests, assistant eval)
     runs-on: ubuntu-latest
@@ -350,7 +359,7 @@ jobs:
           test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties" || { echo "NDK install failed"; exit 1; }
 
       - name: Restore C++ compile cache (ccache)
-        uses: hendrikmuhs/ccache-action@v1.2.25
+        uses: hendrikmuhs/ccache-action@v1.2.26
         with:
           # One cache for every build: dev now builds all three ABIs, and an arm64-only build finds its objects in it.
           key: android-all-abis
@@ -607,7 +616,7 @@ jobs:
           test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties" || { echo "NDK install failed"; exit 1; }
 
       - name: Restore C++ compile cache (ccache)
-        uses: hendrikmuhs/ccache-action@v1.2.25
+        uses: hendrikmuhs/ccache-action@v1.2.26
         with:
           # Shares the `apk` job's all-abis cache (same sources, same flags). Only `apk` saves it, so the two jobs
           # never write the same key.

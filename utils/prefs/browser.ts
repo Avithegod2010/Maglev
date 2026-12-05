@@ -94,6 +94,11 @@ export interface BrowserPrefs {
   audioFormat: AudioFormatPref;
   /** The MP3 rate when the format is MP3: Variable adapts to the sound, the others are fixed. */
   mp3Bitrate: Mp3BitratePref;
+  /**
+   * What sharing one video link does: open the Quick card, or start the download at once with the defaults above.
+   * Kotlin reads it in the share activity with no JS running. A missing or unknown value reads as the card.
+   */
+  shareAction: ShareAction;
   /** Refuse cookies set by other sites than the one in the address bar. Read by the browser view. */
   blockThirdPartyCookies: boolean;
   /** Try the https:// address of an http:// page first. Read by the browser view. */
@@ -108,6 +113,8 @@ export const STREAM_QUALITIES: readonly StreamQuality[] = ['2160', '1440', '1080
 
 export type VideoType = 'video' | 'audio';
 export const VIDEO_TYPES: readonly VideoType[] = ['video', 'audio'];
+export type ShareAction = 'card' | 'download';
+export const SHARE_ACTIONS: readonly ShareAction[] = ['card', 'download'];
 
 export type SoundLanguage = 'original' | 'phone';
 export const SOUND_LANGUAGES: readonly SoundLanguage[] = ['original', 'phone'];
@@ -164,6 +171,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     audioQuality: 'best',
     audioFormat: 'best',
     mp3Bitrate: 'variable',
+    shareAction: 'card',
     blockThirdPartyCookies: true,
     httpsFirst: true,
     globalPrivacyControl: true,
@@ -250,6 +258,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     audioQuality: (AUDIO_QUALITIES as readonly unknown[]).includes(o.audioQuality) ? (o.audioQuality as AudioQualityPref) : d.audioQuality,
     audioFormat: (AUDIO_FORMATS as readonly unknown[]).includes(o.audioFormat) ? (o.audioFormat as AudioFormatPref) : d.audioFormat,
     mp3Bitrate: (MP3_BITRATES as readonly unknown[]).includes(o.mp3Bitrate) ? (o.mp3Bitrate as Mp3BitratePref) : d.mp3Bitrate,
+    shareAction: (SHARE_ACTIONS as readonly unknown[]).includes(o.shareAction) ? (o.shareAction as ShareAction) : d.shareAction,
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,
     globalPrivacyControl: o.globalPrivacyControl !== false,

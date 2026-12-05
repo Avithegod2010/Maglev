@@ -684,6 +684,8 @@ export interface GovernanceConfig {
   audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
   /** The MP3 rate when the format is MP3. Saved for Kotlin. */
   mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
+  /** What sharing one video link does: `card` (the Quick card) or `download` (start at once with the defaults). Saved by `QuickSharePrefs` as `share_action`. */
+  shareAction?: 'card' | 'download';
   /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
   /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
@@ -745,6 +747,8 @@ export interface DownloadSnapshot {
   origin?: string | null;
   /** Started from a video-site read (see handbook/engine-boundary.md). Absent or false on downloads from before the field. */
   fromRead?: boolean;
+  /** Saves sound only (set by the video-site screens and jobs). Absent on downloads from before the field. */
+  sound?: boolean;
   /** Bytes, or null while the server has not said. */
   size: number | null;
   downloaded: number;
@@ -1004,6 +1008,8 @@ export interface DownloadOptions {
    * `pageUrl` on any site. Needs `pageUrl`; ignored by `refreshDownloadUrl`.
    */
   fromRead?: boolean;
+  /** The download saves sound only, so a later video of the same page isn't taken for a duplicate. */
+  sound?: boolean;
   /** Where the add came from, for the Stats screen. Stored with the download and echoed on its snapshot. */
   stats?: StatsTag;
   /** Save an HLS or DASH stream. The link is the playlist. */
@@ -1086,6 +1092,8 @@ export interface NativePermissionStatus {
   /** Manufacturer known for aggressive background killing (link to dontkillmyapp.com), else null. */
   /** Android 16+ Live Updates. 'n/a' below API 36. */
   liveUpdates?: 'granted' | 'denied' | 'n/a';
+  /** Whether a failed video download can reach you: notifications on and the "Problems" channel not blocked. */
+  videoAlerts?: 'granted' | 'denied';
   oemHint?: 'xiaomi' | 'samsung' | 'huawei' | 'oneplus' | 'oppo' | 'vivo' | null;
 }
 
@@ -1234,8 +1242,8 @@ export interface MaglevEngineApi {
   shareExportedTorrent(path: string): Promise<EngineResult>;
   getFreeSpace(): Promise<EngineResult<FreeSpace>>;
   openLiveUpdateSettings(): Promise<void>;
-  /** Opens the Android notification settings for the "Completed" channel (or the app page below API 26). */
-  openNotificationSettings(channel?: 'completed'): Promise<void>;
+  /** Opens the Android notification settings for the "Completed" or "Problems" channel (or the app page below API 26). */
+  openNotificationSettings(channel?: 'completed' | 'problems'): Promise<void>;
   setGlobalLimits(down: number, up: number): Promise<EngineResult>;
   applyConfig(config: NativeConfig): Promise<EngineResult<{ restartRequired: boolean }>>;
   getEffectiveConfig(): Promise<EngineResult<EffectiveConfig>>;
@@ -1432,6 +1440,11 @@ export interface MaglevEngineApi {
   videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>>;
   /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
   videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
+  /**
+   * Stops a background video job at any state (Cancel on its banner): a read is killed, and a video the job added in
+   * the last 30 s is removed with its partial files. `{}` once the job is gone, or was already.
+   */
+  videoWorkCancel(id: string): Promise<EngineResult<{}>>;
   /** Where the account for a site stands. Never returns a cookie name or value. `SIGN_IN_BAD_SITE` for text that isn't a site. */
   signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>>;
   signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>>;
@@ -1760,7 +1773,7 @@ export interface VideoJob {
   /** The site that asked for an account, set with a sign-in code. */
   site?: string | null;
   source?: SignInSource | null;
-  action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | string;
+  action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | 'open' | 'storage' | string;
 }
 
 // region sign-in for video sites
