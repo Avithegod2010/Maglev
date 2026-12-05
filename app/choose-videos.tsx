@@ -260,7 +260,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     const list = entries
       .filter((e) => picked.has(e.url))
       .slice(0, C.addLimit)
-      .map((e) => ({ id: e.id, title: e.title, url: e.url }));
+      .map((e) => ({ id: e.id, title: e.title, url: e.url, ...(e.kind ? { kind: e.kind } : {}) }));
     const res = await maglevEngine.videoQueueStart({
       title,
       pageUrl: url,

@@ -555,6 +555,8 @@ object PlaylistQueue {
                     "id" to e.optString("id"),
                     "title" to e.optString("title"),
                     "url" to e.optString("url"),
+                    // What an All queue's entry is (photo or video), so a Try again sends it back the same way.
+                    "kind" to (if (e.has("kind")) e.optString("kind") else null),
                     "result" to e.optString("result"),
                     "code" to (if (e.has("code")) e.optString("code") else null),
                     "site" to (if (e.has("site")) e.optString("site") else null),

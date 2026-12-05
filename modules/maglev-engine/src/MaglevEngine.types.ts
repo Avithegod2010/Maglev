@@ -1654,6 +1654,8 @@ export interface VideoQueueEntry {
   id: string;
   title: string;
   url: string;
+  /** In a queue of a post's photos and videos (All): what the entry is. Absent in any other queue. */
+  kind?: 'photo' | 'video' | null;
   result: VideoQueueEntryResult;
   /** The read's error code, set with `failed`. */
   code?: string | null;
