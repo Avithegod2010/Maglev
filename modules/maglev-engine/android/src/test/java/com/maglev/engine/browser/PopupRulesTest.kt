@@ -34,4 +34,13 @@ class PopupRulesTest {
         assertEquals(PopupRules.ASK, PopupRules.decide("ask", false, false, false, "window"))
         assertEquals(PopupRules.BLOCK, PopupRules.decide("block", false, false, false, "redirect"))
     }
+
+    @Test fun siteNormalizingMatchesTheAppSide() {
+        // Same answers as normalizeSiteHost in utils/browser/popups.ts.
+        assertEquals("example.com", PopupRules.normalizeSite("www.m.example.com"))
+        assertEquals("example.com", PopupRules.normalizeSite("m.example.com"))
+        assertEquals("example.com", PopupRules.normalizeSite("WWW.Example.com."))
+        assertEquals("www.example.com", PopupRules.normalizeSite("m.www.example.com"))
+        assertTrue(PopupRules.hostListed("www.m.example.com", listOf("example.com")))
+    }
 }
