@@ -1,5 +1,5 @@
 /**
- * Site choices made in a private tab (pop-ups allowed or blocked, ads allowed) are put back as they were when the
+ * Site choices made in a private tab (pop-ups allowed or blocked, ads allowed, redirects blocked) are put back as they were when the
  * private session ends, unless "Keep site choices from private tabs" is on. Otherwise the saved lists would show which
  * sites someone visited privately.
  *
@@ -12,8 +12,8 @@ import type { BrowserPrefs } from '../prefs/browser';
 
 export const PRIVATE_SITE_CHOICES_KEY = 'maglev.browser.privateSiteChoices.v1';
 
-export type ListKey = 'popupAllowHosts' | 'popupBlockHosts' | 'allowAdsHosts';
-export const LISTS: readonly ListKey[] = ['popupAllowHosts', 'popupBlockHosts', 'allowAdsHosts'];
+export type ListKey = 'popupAllowHosts' | 'popupBlockHosts' | 'allowAdsHosts' | 'redirectBlockHosts';
+export const LISTS: readonly ListKey[] = ['popupAllowHosts', 'popupBlockHosts', 'allowAdsHosts', 'redirectBlockHosts'];
 
 /** For each site changed in the session: the entries of each list that covered it before the change. */
 export type SiteChoiceRecord = Record<string, Record<ListKey, string[]>>;
@@ -38,7 +38,7 @@ export function noteBefore(record: SiteChoiceRecord, host: string, prefs: Pick<B
   if (!h || record[h]) return record;
   const recorded = Object.keys(record);
   const before = {} as Record<ListKey, string[]>;
-  for (const k of LISTS) before[k] = prefs[k].filter((e) => related(e, h) && !recorded.some((r) => related(e, r)));
+  for (const k of LISTS) before[k] = (prefs[k] ?? []).filter((e) => related(e, h) && !recorded.some((r) => related(e, r)));
   return { ...record, [h]: before };
 }
 
@@ -50,7 +50,7 @@ export function restoreLists(record: SiteChoiceRecord, prefs: Pick<BrowserPrefs,
   const hosts = Object.keys(record);
   const out = {} as Pick<BrowserPrefs, ListKey>;
   for (const k of LISTS) {
-    const kept = prefs[k].filter((e) => !hosts.some((h) => related(e, h)));
+    const kept = (prefs[k] ?? []).filter((e) => !hosts.some((h) => related(e, h)));
     for (const h of hosts) for (const e of record[h][k] ?? []) if (!kept.includes(e)) kept.push(e);
     out[k] = kept;
   }
