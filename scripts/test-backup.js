@@ -221,6 +221,7 @@ async function main() {
   const opus = E.downloadToBackup(vid({ audioConvert: { format: 'opus', kbps: 0, title: '', artist: '', coverPath: '' } })).video;
   const m4a = E.downloadToBackup(vid({ extractAudio: true })).video;
   check('video site: audio choices (MP3 bitrate, Opus, M4A) are kept', mp3.kind === 'audio' && mp3.audio.format === 'mp3' && mp3.audio.mp3Bitrate === 320 && opus.audio.format === 'opus' && m4a.audio.format === 'm4a');
+  check('video site: an unfinished video whose file link expired is still saved by its page link', E.downloadToBackup(vid({ state: 'needs_link' })).video.page === 'https://video.example/watch?v=abc123');
   check('plain file link has no video part', E.downloadToBackup(dl('https://host.example/a.zip')).video === undefined);
   const vText = E.serializeBackup(await E.buildBackup({ ...deps, downloads: [vid(), vid({ pageUrl: null, urlDisplay: 'https://cdn.example/v/other.mp4' }), vid({ pageUrl: 'https://video.example/watch?v=song', audioConvert: { format: 'mp3', kbps: 0, title: '', artist: '', coverPath: '' } })] }));
   const vb = M.parseBackup(vText).backup;
