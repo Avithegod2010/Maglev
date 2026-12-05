@@ -446,6 +446,8 @@ export interface Snapshot {
   health: HealthTag | null;
   /** The folder a "Pick a folder" answer left the old files in, while it exists. Null or absent otherwise. */
   oldFolder?: string | null;
+  /** With `files_foreign`: `longer` when a file of the same name in its folder is bigger than the torrent's file, so adding it would cut that file. Null or absent for an earlier install's files. */
+  holdReason?: 'longer' | null;
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */
@@ -1110,7 +1112,7 @@ export interface MaglevEngineApi {
    * `needsChoice: 'files_foreign'` when the torrent's folder holds its files from an earlier install: nothing was opened
    * or created, and the torrent waits in Needs your choice.
    */
-  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>;
+  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign'; holdReason?: 'longer' }>>;
   listTorrents(): Promise<
     EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
   >;

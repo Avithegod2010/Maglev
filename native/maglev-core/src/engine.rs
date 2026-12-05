@@ -70,7 +70,7 @@ use crate::trackers::{
     TrackerStore, validate_tracker_url,
 };
 use crate::types::{
-    can_open_for_write, choose_torrent_dir, foreign_file_in, subfolder_for, AddOptions, Detail, ErrorInfo, FileDetail, FileEntry, Metadata, PeerDetail,
+    can_open_for_write, choose_torrent_dir, foreign_file_in, longer_file_in, subfolder_for, AddOptions, Detail, ErrorInfo, FileDetail, FileEntry, Metadata, PeerDetail,
     Snapshot, TrackerDetail,
 };
 
@@ -379,6 +379,10 @@ pub struct AddResult {
     /// user's folder choice and nothing was added to the session. Missing otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs_choice: Option<String>,
+    /// With `needs_choice`: `longer` when the hold is for a file of the same name that is bigger than the torrent's
+    /// file, rather than an earlier install's files. Missing otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold_reason: Option<String>,
 }
 
 /// Answer of `nativeAddTrackers`.
@@ -804,33 +808,50 @@ fn foreign_folder_error() -> EngineError {
     )
 }
 
-/// `(name, file count, relative paths of the included non-padding files)` of a held torrent's `.torrent`.
-/// "Included" is worked out as `add_resolved` does: per-file choices win over `only_files`, so files the
-/// user skipped are never counted (they are never opened, so they can't make a folder unusable).
-fn torrent_files(bytes: &[u8], pending: &PendingAdd) -> Result<(String, usize, Vec<String>), EngineError> {
+/// `(name, file count, relative paths and lengths of the included non-padding files)` of a held torrent's
+/// `.torrent`. "Included" is worked out as `add_resolved` does: per-file choices win over `only_files`, so files
+/// the user skipped are never counted (they are never opened, so they can't make a folder unusable).
+fn torrent_files(bytes: &[u8], pending: &PendingAdd) -> Result<(String, usize, Vec<(String, u64)>), EngineError> {
     let bad = || EngineError::internal("This torrent's info couldn't be read. Remove it and add it again.");
     let t = librqbit::torrent_from_bytes(bytes).map_err(|_| bad())?;
     let info = t.info.data.validate().map_err(|_| bad())?;
     let name = info.name().map(|n| n.into_owned()).unwrap_or_default();
-    let all: Vec<(usize, bool, String)> = info
+    let all: Vec<(usize, bool, String, u64)> = info
         .iter_file_details()
         .enumerate()
-        .map(|(i, d)| (i, d.attrs().padding, d.filename.to_string()))
+        .map(|(i, d)| (i, d.attrs().padding, d.filename.to_string(), d.len))
         .collect();
     let count = all.len();
     let included: Option<HashSet<usize>> = match &pending.file_priorities {
         Some(entries) => {
-            let valid: Vec<usize> = all.iter().filter(|(_, pad, _)| !pad).map(|(i, _, _)| *i).collect();
+            let valid: Vec<usize> = all.iter().filter(|(_, pad, _, _)| !pad).map(|(i, _, _, _)| *i).collect();
             Some(plan_priorities(entries, &valid, count)?.included)
         }
         None => pending.only_files.as_ref().map(|o| o.iter().map(|i| *i as usize).collect()),
     };
-    let rel = all
+    let files = all
         .into_iter()
-        .filter(|(i, pad, _)| !pad && included.as_ref().is_none_or(|inc| inc.contains(i)))
-        .map(|(_, _, path)| path)
+        .filter(|(i, pad, _, _)| !pad && included.as_ref().is_none_or(|inc| inc.contains(i)))
+        .map(|(_, _, path, len)| (path, len))
         .collect();
-    Ok((name, count, rel))
+    Ok((name, count, files))
+}
+
+/// `hold_reason` of a held torrent: a file of the same name in its folder is bigger than the torrent's file.
+const HOLD_LONGER: &str = "longer";
+
+/// Why a held torrent waits, while it is held. A reason left over from an earlier hold never shows.
+fn hold_reason_of(m: &TorrentMeta) -> Option<String> {
+    m.hold_reason.clone().filter(|_| m.health.as_deref() == Some(HEALTH_FILES_FOREIGN))
+}
+
+/// A folder answer that would meet a file bigger than the torrent's file of the same name. Refused like an
+/// earlier install's files, so the dialog comes back: adding there would cut that file short.
+fn longer_folder_error() -> EngineError {
+    EngineError::new(
+        ErrorCode::Permission,
+        "A file with the same name is in that folder and is bigger than this one. Pick another folder.",
+    )
 }
 
 /// The old folder a "Pick a folder" answer left behind, while it is still there.
@@ -1206,6 +1227,7 @@ impl MaglevEngine {
             move_progress: moving.map(|e| e.progress.fraction()),
             health: m.health.clone(),
             old_folder: old_folder_of(m),
+            hold_reason: hold_reason_of(m),
             included_bytes: if exact.is_some() { total_bytes } else { included_bytes(h) },
             main_file: main_file(h),
             resolving_secs: None,
@@ -1263,6 +1285,7 @@ impl MaglevEngine {
             move_progress: Some(e.progress.fraction()),
             health: m.health.clone(),
             old_folder: old_folder_of(m),
+            hold_reason: hold_reason_of(m),
             included_bytes: e.total_bytes,
             main_file: None,
             resolving_secs: None,
@@ -1323,6 +1346,7 @@ impl MaglevEngine {
             move_progress: None,
             health: m.health.clone(),
             old_folder: old_folder_of(m),
+            hold_reason: hold_reason_of(m),
             included_bytes: 0,
             main_file: None,
             resolving_secs: resolving,
@@ -1815,29 +1839,37 @@ impl MaglevEngine {
         } else {
             (explicit_root.map(PathBuf::from), None, false)
         };
-        let output_folder = match base_dir {
-            Some(base) => {
-                let dir = match subfolder_for(&r.name, r.file_count) {
-                    Some(s) if !opts.folder_exact => base.join(s),
-                    _ => base,
-                };
-                // Files left by an earlier install belong to another UID (Android 11+) and can't be opened
-                // for writing. The torrent waits for the user's choice; it never moves to another folder or
-                // starts over on its own. Skipped files are never opened, so they don't count.
-                let rel: Vec<String> = r
-                    .files
-                    .iter()
-                    .filter(|f| only_files.as_ref().is_none_or(|o| o.contains(&(f.index as usize))))
-                    .map(|f| f.path.clone())
-                    .collect();
-                if foreign_file_in(&dir, &rel, &can_open_for_write) {
-                    self.hold_for_choice(r, opts, &dir, sorted_into, sort_fallback)?;
-                    return Ok(AddOutcome::Held);
-                }
-                Some(dir.to_string_lossy().into_owned())
-            }
-            None => None,
+        // The folder librqbit will write in. With no folder given it uses its default folder, plus the torrent's
+        // name for a torrent with several files, the way `subfolder_for` does.
+        let explicit = base_dir.is_some();
+        let dir = match subfolder_for(&r.name, r.file_count) {
+            Some(s) if !opts.folder_exact => base_dir.unwrap_or_else(|| self.default_dir.clone()).join(s),
+            _ => base_dir.unwrap_or_else(|| self.default_dir.clone()),
         };
+        // Skipped files are never opened, so they don't count.
+        let included: Vec<(String, u64)> = r
+            .files
+            .iter()
+            .filter(|f| only_files.as_ref().is_none_or(|o| o.contains(&(f.index as usize))))
+            .map(|f| (f.path.clone(), f.length))
+            .collect();
+        let rel: Vec<String> = included.iter().map(|(p, _)| p.clone()).collect();
+        // Files left by an earlier install belong to another UID (Android 11+) and can't be opened for writing.
+        // A file longer than the torrent's would be cut to the torrent's length by librqbit before any piece is
+        // checked, losing whatever was at its end. Either way the torrent waits for the user's choice; it never
+        // moves to another folder, starts over or touches the file on its own.
+        let hold = if foreign_file_in(&dir, &rel, &can_open_for_write) {
+            Some(None)
+        } else if longer_file_in(&dir, &included) {
+            Some(Some(HOLD_LONGER))
+        } else {
+            None
+        };
+        if let Some(reason) = hold {
+            self.hold_for_choice(r, opts, &dir, sorted_into, sort_fallback, reason)?;
+            return Ok(AddOutcome::Held);
+        }
+        let output_folder = explicit.then(|| dir.to_string_lossy().into_owned());
         let add_opts = AddTorrentOptions {
             // Always added paused; the planner starts it when a slot is free.
             paused: true,
@@ -1881,7 +1913,7 @@ impl MaglevEngine {
     }
 
     /// Keeps a torrent out of the session until the user chooses a folder, because `dir` holds its files
-    /// from an earlier install. Its `.torrent` is saved under `<sessionDir>/held/` and its record becomes a
+    /// from an earlier install, or (`reason` `longer`) a file of the same name that is bigger than the torrent's. Its `.torrent` is saved under `<sessionDir>/held/` and its record becomes a
     /// pending entry tagged `files_foreign`, stopped. Nothing in `dir` is opened, created or moved.
     /// The type folder it was sorted into is recorded now, because the add that follows the user's choice
     /// uses the folder as it is and doesn't sort again; the copy to a picked storage folder still needs it.
@@ -1893,6 +1925,7 @@ impl MaglevEngine {
         dir: &Path,
         sorted_into: Option<String>,
         sort_fallback: bool,
+        reason: Option<&str>,
     ) -> Result<(), EngineError> {
         let id = r.info_hash.to_ascii_lowercase();
         let path = held_torrent_path(&self.session_dir, &id);
@@ -1921,6 +1954,7 @@ impl MaglevEngine {
             meta.update(&id, |m| {
                 m.pending = Some(pending);
                 m.health = Some(HEALTH_FILES_FOREIGN.to_string());
+                m.hold_reason = reason.map(str::to_string);
                 m.paused_by = Some(HEALTH_FILES_FOREIGN.to_string());
                 m.queued = false;
                 m.resolving_since_ms = None;
@@ -2037,6 +2071,7 @@ impl MaglevEngine {
                     info_hash: id.clone(),
                     id,
                     needs_choice: None,
+                    hold_reason: None,
                 })
             }
             Source::Url(_) | Source::File(_) => {
@@ -2075,10 +2110,12 @@ impl MaglevEngine {
                     }
                 };
                 let _ = self.run(OP_TIMEOUT, self.tick_soon());
+                let hold_reason = if held { self.meta.lock().get(&id).and_then(hold_reason_of) } else { None };
                 Ok(AddResult {
                     info_hash: id.clone(),
                     id,
                     needs_choice: held.then(|| HEALTH_FILES_FOREIGN.to_string()),
+                    hold_reason,
                 })
             }
         }
@@ -2498,7 +2535,30 @@ impl MaglevEngine {
             .with_metadata(|m| m.torrent_bytes.clone())
             .map_err(|_| EngineError::internal("This torrent has no info to check yet"))?;
         let only_files = h.only_files();
+        let picked = folder.is_some();
         let folder = folder.unwrap_or_else(|| h.output_folder().to_string_lossy().into_owned());
+        // The add below sets every included file to the torrent's length before checking a piece, so a longer
+        // file of the same name would lose its end. Refused before the torrent is forgotten, so it stays as it was.
+        let included: Vec<(String, u64)> = h
+            .with_metadata(|md| {
+                md.file_infos
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, fi)| !fi.attrs.padding && only_files.as_ref().is_none_or(|o| o.contains(i)))
+                    .map(|(_, fi)| (fi.relative_filename.to_string_lossy().into_owned(), fi.len))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if longer_file_in(Path::new(&folder), &included) {
+            return Err(if picked {
+                longer_folder_error()
+            } else {
+                EngineError::new(
+                    ErrorCode::Permission,
+                    "A file in this torrent's folder is bigger than the torrent's file of the same name. Maglev left it alone.",
+                )
+            });
+        }
         let added = {
             // Holding the tick lock keeps the governance pass (and its stale-entry sweep) away from
             // this torrent between the delete and the re-add, so its Maglev metadata survives.
@@ -4711,7 +4771,7 @@ impl MaglevEngine {
     /// the same `.torrent` before it switches it, so two answers at once can't both add it.
     fn resolve_held(self: &Arc<Self>, id: &str, action: &str, dir: &str) -> Result<(), EngineError> {
         self.refuse_folder_change_if_debrid_owns(id)?;
-        let pending = {
+        let (pending, longer) = {
             let meta = self.meta.lock();
             let m = meta.get(id).ok_or_else(EngineError::not_found)?;
             if m.health.as_deref() != Some(HEALTH_FILES_FOREIGN) {
@@ -4722,7 +4782,7 @@ impl MaglevEngine {
                 }
                 return Err(EngineError::not_found());
             }
-            m.pending.clone().ok_or_else(EngineError::not_found)?
+            (m.pending.clone().ok_or_else(EngineError::not_found)?, m.hold_reason.as_deref() == Some(HOLD_LONGER))
         };
         if action != "folder" {
             return Err(EngineError::new(ErrorCode::InvalidArgument, "Pick a folder for this torrent first."));
@@ -4730,19 +4790,25 @@ impl MaglevEngine {
         let picked = picked_dir(dir)?;
         let bytes = std::fs::read(&pending.source)
             .map_err(|_| EngineError::internal("This torrent's info is gone. Remove it and add it again."))?;
-        let (name, file_count, rel) = torrent_files(&bytes, &pending)?;
+        let (name, file_count, files) = torrent_files(&bytes, &pending)?;
+        let rel: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
         let target = choose_torrent_dir(&picked, &name, file_count, &rel, &|p| p.exists());
         let old = pending.output_folder.clone().unwrap_or_default();
         // Picking the folder that holds the old files, or its parent (which lands in the same `<name>`
         // folder), would only meet the same files again.
         if target.as_path() == Path::new(&old) {
-            return Err(EngineError::new(
-                ErrorCode::Permission,
-                "That folder holds the old files. Pick a different folder.",
-            ));
+            let message = if longer {
+                "That folder holds the bigger file. Pick a different folder."
+            } else {
+                "That folder holds the old files. Pick a different folder."
+            };
+            return Err(EngineError::new(ErrorCode::Permission, message));
         }
         if foreign_file_in(&target, &rel, &can_open_for_write) {
             return Err(foreign_folder_error());
+        }
+        if longer_file_in(&target, &files) {
+            return Err(longer_folder_error());
         }
         probe_writable(&target)
             .map_err(|_| EngineError::new(ErrorCode::Permission, "Maglev can't write to that folder. Pick another one."))?;
@@ -4761,6 +4827,7 @@ impl MaglevEngine {
             switched = true;
             m.pending = Some(next.clone());
             m.health = None;
+            m.hold_reason = None;
             if m.paused_by.as_deref() == Some(HEALTH_FILES_FOREIGN) {
                 m.paused_by = None;
             }
@@ -5362,6 +5429,123 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Waits until the torrent with `hash` is in the session, up to 20 seconds.
+    fn wait_added(engine: &Arc<MaglevEngine>, hash: Id20) -> Option<Handle20> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(h) = engine.find(hash) {
+                return Some(h);
+            }
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    // A file of the same name that is bigger than the torrent's file is never cut: librqbit would set it to the
+    // torrent's length before checking a piece. The torrent is held for the user's choice instead, with a reason
+    // the page can show; its own folder is refused again, and a folder without the file adds it there.
+    #[test]
+    fn a_longer_file_of_the_same_name_is_never_cut_and_holds_the_torrent() {
+        let (engine, base) = debrid_test_engine("longer-hold");
+        let bytes: &[u8] = b"d4:infod6:lengthi16384e4:name5:l.bin12:piece lengthi16384e6:pieces20:llllllllllllllllllllee";
+        let tpath = base.join("l.torrent");
+        std::fs::write(&tpath, bytes).unwrap();
+        let dl = base.join("dl");
+        let file = dl.join("l.bin");
+        let theirs = vec![7u8; 20_000];
+        std::fs::write(&file, &theirs).unwrap();
+        let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
+        let added = engine.add_torrent(&tpath.to_string_lossy(), &opts).unwrap();
+        assert_eq!(added.needs_choice.as_deref(), Some(HEALTH_FILES_FOREIGN));
+        assert_eq!(added.hold_reason.as_deref(), Some(HOLD_LONGER));
+        let id = added.id.clone();
+        let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+        assert!(engine.find(hash).is_none(), "a held torrent never enters the session");
+        assert_eq!(std::fs::read(&file).unwrap(), theirs, "the bigger file is untouched");
+        {
+            let meta = engine.meta.lock();
+            let m = meta.get(&id).unwrap();
+            assert_eq!(m.health.as_deref(), Some(HEALTH_FILES_FOREIGN));
+            assert_eq!(hold_reason_of(m).as_deref(), Some(HOLD_LONGER));
+        }
+        {
+            let meta = engine.meta.lock();
+            let m = meta.get(&id).unwrap();
+            let snap = engine.pending_snapshot(&id, m, m.pending.as_ref().unwrap());
+            assert_eq!(snap.hold_reason.as_deref(), Some(HOLD_LONGER));
+        }
+        // Its own folder again would cut the same file.
+        let same = engine.resolve_files(&id, "folder", "[]", &dl.to_string_lossy()).unwrap_err();
+        assert_eq!(same.code, ErrorCode::Permission);
+        assert!(same.message.contains("bigger file"), "{}", same.message);
+        // Another folder that also has a bigger file of that name is refused the same way.
+        let busy = base.join("busy");
+        std::fs::create_dir_all(&busy).unwrap();
+        std::fs::write(busy.join("l.bin"), vec![1u8; 16_385]).unwrap();
+        let err = engine.resolve_files(&id, "folder", "[]", &busy.to_string_lossy()).unwrap_err();
+        assert_eq!((err.code, err.message.clone()), (ErrorCode::Permission, longer_folder_error().message));
+        assert_eq!(std::fs::read(busy.join("l.bin")).unwrap().len(), 16_385);
+        // An empty folder: added there, and the reason goes with the hold.
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        engine.resolve_files(&id, "folder", "[]", &other.to_string_lossy()).unwrap();
+        assert!(engine.meta.lock().get(&id).unwrap().hold_reason.is_none());
+        let h = wait_added(&engine, hash).expect("added at the picked folder");
+        assert_eq!(h.output_folder(), other.as_path());
+        assert_eq!(std::fs::read(&file).unwrap(), theirs, "the bigger file stays as it was");
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // A file of the same length, or a shorter one, is added as before: growing a file loses nothing, and librqbit
+    // checks the pieces already in it. A bigger file the user skipped is never opened, so it doesn't hold the torrent.
+    #[test]
+    fn equal_or_shorter_files_and_skipped_files_add_as_before() {
+        let (engine, base) = debrid_test_engine("longer-fine");
+        let dl = base.join("dl");
+        let add = |tname: &str, bytes: &[u8], extra: serde_json::Value| {
+            let tpath = base.join(tname);
+            std::fs::write(&tpath, bytes).unwrap();
+            let mut opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false });
+            for (k, v) in extra.as_object().unwrap() {
+                opts[k] = v.clone();
+            }
+            engine.add_torrent(&tpath.to_string_lossy(), &opts.to_string()).unwrap()
+        };
+        // Same length.
+        std::fs::write(dl.join("e.bin"), vec![0u8; 16_384]).unwrap();
+        let eq = add(
+            "e.torrent",
+            b"d4:infod6:lengthi16384e4:name5:e.bin12:piece lengthi16384e6:pieces20:eeeeeeeeeeeeeeeeeeeeee",
+            serde_json::json!({}),
+        );
+        assert!(eq.needs_choice.is_none() && eq.hold_reason.is_none());
+        assert!(wait_added(&engine, MaglevEngine::parse_id(&eq.id).unwrap().1).is_some());
+        // Shorter.
+        std::fs::write(dl.join("s.bin"), b"short").unwrap();
+        let short = add(
+            "s.torrent",
+            b"d4:infod6:lengthi16384e4:name5:s.bin12:piece lengthi16384e6:pieces20:ssssssssssssssssssssee",
+            serde_json::json!({}),
+        );
+        assert!(short.needs_choice.is_none());
+        assert!(wait_added(&engine, MaglevEngine::parse_id(&short.id).unwrap().1).is_some());
+        // Two files; the bigger `b.bin` sits in the folder but only `a.bin` is downloaded.
+        let pack = dl.join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        let theirs = vec![9u8; 40_000];
+        std::fs::write(pack.join("b.bin"), &theirs).unwrap();
+        let multi: &[u8] = b"d4:infod5:filesld6:lengthi16384e4:pathl5:a.bineed6:lengthi16384e4:pathl5:b.bineee4:name4:pack12:piece lengthi16384e6:pieces40:aaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbee";
+        let skipped = add("p.torrent", multi, serde_json::json!({ "only_files": [0] }));
+        assert!(skipped.needs_choice.is_none(), "a skipped file never holds the torrent");
+        assert!(wait_added(&engine, MaglevEngine::parse_id(&skipped.id).unwrap().1).is_some());
+        assert_eq!(std::fs::read(pack.join("b.bin")).unwrap(), theirs, "the skipped file is untouched");
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     // A second folder answer while the first one's add is still under way says so, instead of "gone".
     #[test]
     fn a_second_folder_answer_says_the_torrent_already_has_one() {
@@ -5414,10 +5598,10 @@ mod tests {
             total_bytes: 0,
         };
         let (name, count, rel) = torrent_files(bytes, &p).unwrap();
-        assert_eq!((name.as_str(), count, rel), ("x", 2, vec!["a.bin".to_string()]));
+        assert_eq!((name.as_str(), count, rel), ("x", 2, vec![("a.bin".to_string(), 8)]));
         p.file_priorities = None;
         p.only_files = Some(vec![1]);
-        assert_eq!(torrent_files(bytes, &p).unwrap().2, vec!["b.bin".to_string()]);
+        assert_eq!(torrent_files(bytes, &p).unwrap().2, vec![("b.bin".to_string(), 8)]);
         p.only_files = None;
         assert_eq!(torrent_files(bytes, &p).unwrap().2.len(), 2);
     }
