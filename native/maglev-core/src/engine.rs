@@ -368,6 +368,8 @@ struct Resolved {
     total_bytes: u64,
     files: Vec<FileEntry>,
     torrent_bytes: Bytes,
+    /// The `ws` web seeds of the magnet this came from; empty for a .torrent, which carries its own.
+    web_seeds: Vec<String>,
 }
 
 /// What `add_resolved` did with a resolved torrent.

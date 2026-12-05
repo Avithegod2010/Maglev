@@ -202,6 +202,13 @@ export const banners = {
   },
   detail: {
     updatesPaused: { title: 'Updates paused' },
+    // A magnet that has found no one to ask for its file list after a couple of minutes.
+    noMetadata: {
+      title: 'No one has sent the file list yet',
+      body: "Some listings aren't shared any more. The site's page or .torrent file may still work.",
+      openPage: 'Open page',
+      tryTorrent: 'Try the .torrent',
+    },
     torrentProblem: { title: 'This torrent has a problem' },
     deleteFailed: { title: "Couldn't delete" },
     removeFailed: { title: "Couldn't remove" },

@@ -68,6 +68,10 @@ async function main() {
   check('tokyotoshokan: adult rows hidden by default, kept when allowed', t.every((r) => r.category !== 'adult') && tt.parse(fx('tokyotoshokan_search.html'), ctx('all', { hideAdult: false })).some((r) => r.category === 'adult'));
   check('tokyotoshokan: details URL absolute', t[0].detailUrl === 'https://example.test/details.php?id=1943387', t[0].detailUrl);
 
+  check('tokyotoshokan: nyaa-hosted rows carry the download link', t.some((r) => /^https:\/\/nyaa\.si\/download\/\d+\.torrent$/.test(r.torrentUrl || '')));
+  const mkT = mk.parse(fx('mikan_search.html'), ctx());
+  check('mikan: torrentUrl is the site download link with the base added', mkT[0].torrentUrl === 'https://example.test/Download/20261017/8e4e8471b226e311eb7b3b77476eec7834052dbd.torrent', String(mkT[0].torrentUrl));
+
   const n = nb.parse(fx('nekobt_search.json'), ctx());
   check('nekobt: size, seeders, leechers, date, hash', n[0].infoHash === '07a748304e430ed0367e293cab7c3f0d8d89175e' && n[0].sizeBytes === 6107202578 && n[0].seeders === 22 && n[0].leechers === 1 && n[0].publishedAt === 1787099818069, JSON.stringify(n[0]));
   check('nekobt: item without infohash skipped', nb.parse(JSON.stringify({ data: { results: [{ title: 'x' }] } }), ctx()).length === 0);
