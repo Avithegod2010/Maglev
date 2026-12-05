@@ -11,6 +11,8 @@ import { debridSettingsCopy as settingsCopy, debridSheetCopy as copy } from '../
 import { DEBRID_NAMES, debridErrorCopy, isExperimentalService } from '../../utils/debridCopy';
 import { activeJobCount, isFreeTorBox, planText } from '../../utils/debridAccounts';
 import { Button, Sheet, TextField } from '../ui';
+import { useCopied } from '../motion';
+import { copiedCopy } from '../../constants/copy';
 
 type View_ = 'start' | 'code' | 'key' | 'connected';
 type Problem = 'expired' | 'denied' | 'network' | 'refused' | null;
@@ -45,6 +47,7 @@ export function DebridAccountSheet({
   const s = useMemo(() => makeStyles(colors), [colors]);
   const { showNotice } = useMaglevEngine();
   const name = DEBRID_NAMES[service];
+  const [codeCopied, flashCode] = useCopied();
   const word = copy.codeWord[service];
 
   const connected = !!account?.connected && account.state === 'ok';
@@ -160,7 +163,8 @@ export function DebridAccountSheet({
     try {
       await Clipboard.setStringAsync(session.userCode);
       haptic('done');
-      showNotice({ message: copy.copied(word) }, 2500);
+      // The button turns into a check, so there is no toast.
+      flashCode(copiedCopy.code(word));
     } catch {
       showNotice({ message: copy.copyFailed }, 3000);
     }
@@ -270,7 +274,7 @@ export function DebridAccountSheet({
               ) : (
                 <>
                   <Button label={copy.openButton(name)} icon="external" onPress={openService} />
-                  <Button label={copy.copyButton(word)} icon="copy" variant="secondary" onPress={() => void copyCode()} />
+                  <Button label={copy.copyButton(word)} icon={codeCopied ? 'check' : 'copy'} variant="secondary" onPress={() => void copyCode()} />
                   <Text style={s.muted}>
                     {word === 'PIN' ? copy.footerPin : copy.footer(Math.max(1, Math.round((session.expiresInSec || 600) / 60)))}
                   </Text>
