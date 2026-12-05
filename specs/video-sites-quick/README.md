@@ -122,6 +122,7 @@ Queue (`PlaylistQueue.tla`):
 | `ListStoppedNeverAdded` | An entry its site stopped before its turn was never added. |
 | `OtherSitesUnaffected` | A rate limit or sign-in problem on one site stops only that site's entries. An entry on another site, or one that isn't a video, is never stopped by it. |
 | `UndoRemovesOnlyOwn` | Undo never removes a download this batch didn't add: not one that was in Transfers before, not one added from elsewhere while the batch waited, also after Android closed Maglev at "adding". |
+| `AddedIsInTransfers` | An entry that says "added" is in Transfers (outside an undo, which removes it before writing "removed"). The photos of one Instagram post are entries of one queue, so a photo is never counted as saved because another photo of the same post was. |
 | `QueueFinishes` (liveness) | A running queue always ends (done, stopped, full or undone) or waits for Wi-Fi. Each entry's read has a time limit, so one stuck site can't hold it. |
 | `UndoCompletes` (liveness) | An undo always finishes: the batch ends undone with nothing it added left in Transfers, even when Android closes Maglev between removes. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
@@ -154,12 +155,13 @@ The queue model checks a batch of three links: a video on site A, a video on sit
 | `JobResumeBlind.cfg` | After a restart, a job left at "adding" adds again (the first draft had no step for this). | `JobAddedOnce` breaks in 7 steps: the add reached the engine just before Android closed Maglev. |
 | `StreamToPageRead.cfg` | Today's `pickFile`: a found stream on a video-site page goes back to a read of the page. | `NoBrowserLoop` breaks in 7 steps: stream-only error, browser, play, tap the stream, the same error. |
 | `UnknownCloses.cfg` | An unknown error code closes the card. | `ErrorMapping` breaks in 3 steps. |
-| `PlaylistQueue.cfg` | The shipped queue (a video on site A, a video on site B, a torrent). | All rules hold in 250,980 states. |
-| `PlaylistQueueLive.cfg` | The shipped queue, liveness. | Both hold in 250,980 states. |
+| `PlaylistQueue.cfg` | The shipped queue (a video on site A, a video on site B, a torrent). | All rules hold in 252,696 states. |
+| `PlaylistQueueLive.cfg` | The shipped queue, liveness. | Both hold in 252,696 states. |
 | `MemoryQueue.cfg` | The loop inside a screen. | `AllPickedAccountedFor` breaks in 3 steps: you start the queue and Android closes Maglev. |
 | `QueueAfterStop.cfg` | Stop marks what's waiting but lets the current entry finish. | `StopMeansNoMoreAdds` breaks in 7 steps: an entry is added after Stop. The same entry also breaks `AllPickedAccountedFor`; the .cfg leaves that out to show the add itself. |
 | `TrustsRefusal.cfg` | The queue waits for `addDownload` to refuse on a full disk (the first draft). The engine never refuses: it adds the download paused with `storage_full`. | `StorageFullStopsQueue` breaks in 13 steps: two entries are added onto a full disk. |
 | `ResumeBlind.cfg` | After a restart, an entry left at "adding" is added again straight away. Safe for a torrent (the core refuses a hash it holds), not for a video or a file link. A lookup that compares the raw page link, while the engine saved it with a secret-looking query cut off, misses the same way. | `ProcessDeathMidAdd` breaks in 13 steps: the add reached the engine just before Android closed Maglev. |
+| `SharedPageLink.cfg` | The photos of one Instagram post are queue entries that all carry the post's own link. The shipped queue gives each one the post link with its place in it (`?img_index=N`). | `AddedIsInTransfers` breaks in 17 steps: a photo is left at "adding" when Android closes Maglev, and after the restart the look finds another photo of the post and calls it added. |
 | `NoItemLimit.cfg` | An entry's read has no time limit. | `QueueFinishes` breaks: a site that never answers holds the queue for ever. |
 | `WholeListStops.cfg` | The playlist rule kept for a batch: a rate limit or sign-in problem on one site stops every entry left and ends the queue. | `OtherSitesUnaffected` breaks in 6 steps: site A rate-limits and the site B video is stopped with it. |
 | `UndoInMemory.cfg` | Undo writes only Stop adding and keeps the list of what to remove in the screen. | `UndoCompletes` breaks: Android closes Maglev while undoing, the batch is left stopped, and the downloads it added stay. |

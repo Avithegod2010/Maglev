@@ -275,6 +275,13 @@ class MaglevEngineModule : Module() {
         AsyncFunction("shutdown") { promise: Promise ->
             engine(promise) { EngineHost.shutdownEngine() }
         }
+        // The Stop Maglev row: the same path as the notification's old Shut down, which also closes the app.
+        AsyncFunction("stopMaglev") { promise: Promise ->
+            engine(promise) {
+                EngineHost.shutdownFromNotification()
+                mapOf("ok" to true)
+            }
+        }
         // Restart the engine session. Blocks for seconds (the session stops, then starts), so it runs off the serialized thread.
         AsyncFunction("restartEngine") { promise: Promise ->
             io(promise) { EngineHost.restartEngine() }

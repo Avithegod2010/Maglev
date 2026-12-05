@@ -950,6 +950,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return ok();
   }
 
+  public async stopMaglev(): Promise<EngineResult> {
+    return this.shutdown();
+  }
+
   /** Dev only: magnet resolves that are still pending, so activity and cancel can be simulated. */
   private pendingResolves = new Map<string, { startedAt: number; cancel: () => void }>();
 

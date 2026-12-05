@@ -17,6 +17,7 @@ import {
   type Backup,
   type BackupDownload,
   type BackupTorrent,
+  type BackupVideo,
 } from './format.ts';
 
 const MESSAGES = {
@@ -76,12 +77,31 @@ function normalizeTorrent(raw: unknown): BackupTorrent | null {
   };
 }
 
+const WEB = /^https?:\/\/[^\s/]+/i;
+
+/** The video-site part of a download, or undefined for a plain link (and for any version 1 file). */
+function normalizeVideo(raw: unknown): BackupVideo | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const page = typeof raw.page === 'string' && WEB.test(raw.page.trim()) ? raw.page.trim() : null;
+  const a = isPlainObject(raw.audio) ? raw.audio : null;
+  const format = a && (a.format === 'm4a' || a.format === 'mp3' || a.format === 'opus') ? a.format : null;
+  const wantsAudio = raw.kind === 'audio' && format !== null;
+  const rate = a ? num(a.mp3Bitrate) : 0;
+  return {
+    page,
+    kind: wantsAudio ? 'audio' : 'video',
+    ...(wantsAudio ? { audio: { format, ...(format === 'mp3' ? { mp3Bitrate: rate } : {}) } } : {}),
+  };
+}
+
 function normalizeDownload(raw: unknown): BackupDownload | null {
   if (!isPlainObject(raw)) return null;
   const url = str(raw.url).trim();
-  if (!/^https?:\/\/[^\s/]+/i.test(url)) return null;
+  if (!WEB.test(url)) return null;
+  const video = normalizeVideo(raw.video);
   return {
     url,
+    ...(video ? { video } : {}),
     name: str(raw.name),
     folder: folderOf(raw.folder),
     paused: raw.paused === true,
@@ -108,7 +128,8 @@ function migrateBackup(raw: unknown): ParseResult {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return fail('not_backup');
   if (v > BACKUP_VERSION) return fail('too_new');
 
-  // v1 is current: nothing to upgrade yet. Later versions add a step here, oldest first.
+  // v1 files lack the video-site, debrid and extra pref fields; all are optional, so they read as empty. Later
+  // versions add a step here, oldest first.
   const prefsIn = isPlainObject(raw.prefs) ? raw.prefs : {};
   const prefs: Backup['prefs'] = {};
   for (const key of PREF_KEY_LIST) {
@@ -140,11 +161,17 @@ function migrateBackup(raw: unknown): ParseResult {
   const downloads: BackupDownload[] = [];
   for (const d of Array.isArray(raw.downloads) ? raw.downloads : []) {
     const n = normalizeDownload(d);
-    if (n && !seenUrls.has(n.url)) {
-      seenUrls.add(n.url);
+    // A video and its sound saved from one page share a url: the saved choice tells them apart.
+    const key = n ? `${n.url}\n${n.video?.kind ?? ''}\n${n.video?.audio?.format ?? ''}\n${n.video?.audio?.mp3Bitrate ?? ''}` : '';
+    if (n && !seenUrls.has(key)) {
+      seenUrls.add(key);
       downloads.push(n);
     }
   }
+
+  const debridServices = Array.isArray(raw.debridServices)
+    ? [...new Set(raw.debridServices.filter((x): x is string => typeof x === 'string' && /^[a-z]{3,20}$/.test(x)))]
+    : [];
 
   const stats = parseStatsSection(raw.stats);
   return {
@@ -158,6 +185,7 @@ function migrateBackup(raw: unknown): ParseResult {
       prefs,
       torrents,
       downloads,
+      ...(debridServices.length ? { debridServices } : {}),
       ...(stats ? { stats } : {}),
       ...(resetSortFolders ? { resetSortFolders } : {}),
     },

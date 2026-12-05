@@ -22,7 +22,15 @@
    go and come back. The same link can be added from elsewhere. The disk can
    fill. Android can close Maglev at any step, including between the engine
    taking an add and the result reaching disk, and between the removes of an
-   undo. TLC tries every order. *)
+   undo. TLC tries every order.
+
+   The photos of one Instagram post (a carousel) run through the same queue:
+   each photo is an entry that reads the post (the read cache answers all but
+   the first) and adds the photo at its place in the post. All of them come
+   from one post, so each entry's page link carries its place (?img_index=N);
+   the rejected "sharedPageLink" design gives them the post's link alone.
+   "All" on a post of photos and videos is the same queue: a video entry reads
+   its own place and adds that video, with the same steps as a photo entry. *)
 
 EXTENDS Naturals
 
@@ -291,6 +299,9 @@ NetworkKick ==
 \* "adding", so a match is this queue's own add. The rejected "resumeBlind"
 \* design never looks: it calls the add again, which is safe for a torrent
 \* only.
+\* In the rejected "sharedPageLink" design every entry (every photo of one
+\* post) has the same page link, so the look finds any entry this queue added.
+LookFinds(e) == IF DESIGN = "sharedPageLink" THEN \E x \in Entries : tx[x] = "ours" ELSE tx[e] = "ours"
 ResumeAdding(e) ==
   /\ alive /\ queue = "running" /\ current = "none" /\ checked /\ wifi = "on"
   /\ result[e] = "adding"
@@ -307,7 +318,7 @@ ResumeAdding(e) ==
        ELSE /\ UNCHANGED <<tx, adds, pausedFull, fullAdds>>
             /\ CASE DESIGN = "resumeBlind" ->
                       result' = result /\ current' = e /\ UNCHANGED readProc
-                 [] tx[e] = "ours" ->
+                 [] LookFinds(e) ->
                       result' = [result EXCEPT ![e] = "added"] /\ UNCHANGED <<current, readProc>>
                  [] OTHER ->
                       /\ result' = [result EXCEPT ![e] = "reading"]
@@ -626,6 +637,11 @@ OtherSitesUnaffected ==
 \* Transfers before, not one added from elsewhere, also after a kill at
 \* "adding".
 UndoRemovesOnlyOwn == ~removedOther
+
+\* An entry that says "added" is in Transfers: a photo is never counted as saved
+\* because another photo of the same post was. While an undo runs, a removed
+\* entry says "added" until "removed" is written, so the rule holds outside it.
+AddedIsInTransfers == queue # "undoing" => \A e \in Entries : result[e] = "added" => tx[e] # "none"
 
 \* When the queue ends, for whatever reason, every picked entry has a result.
 AllPickedAccountedFor ==

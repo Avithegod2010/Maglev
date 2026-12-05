@@ -88,11 +88,12 @@ object PlaylistQueue {
     )
     /** The codes that say an entry needs your account: Try these with my account runs them again. */
     private val NEEDS_ACCOUNT = setOf(VideoSites.NEEDS_LOGIN, SIGN_MISSING)
-    private val QUALITIES = setOf("best", "1080p", "720p", "480p", "360p", "audio")
+    /** `photo`: every entry is one photo of a post (its link carries its place, `img_index`), saved full size as it is. */
+    private val QUALITIES = setOf("best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "audio", "photo")
 
     /**
      * `videoQueueStart`: writes the queue to disk (synced) before it answers, then starts it. [spec] is
-     * `{title, pageUrl, quality, audio?, folder?, signIn?, usedSite?, useAccount?, entries: [{id, title, url}]}` with only the picked
+     * `{title, pageUrl, quality, audio?, folder?, signIn?, usedSite?, useAccount?, entries: [{id, title, url, kind?: photo|video}]}` with only the picked
      * entries. `signIn` is `auto` or `off` and is kept with the queue. `useAccount` (Choose videos' "Use my account for these
      * N videos") writes a grant for this queue and `usedSite` before the queue is written (`YouStart(yes)`); without a
      * `usedSite` it is refused and nothing is written.
@@ -117,13 +118,14 @@ object PlaylistQueue {
                 eid = "$eid#$i"
                 usedIds.add(eid)
             }
-            arr.put(
-                JSONObject()
-                    .put("id", eid)
-                    .put("title", (e["title"] as? String) ?: "")
-                    .put("url", url)
-                    .put("result", "waiting"),
-            )
+            val entry = JSONObject()
+                .put("id", eid)
+                .put("title", (e["title"] as? String) ?: "")
+                .put("url", url)
+                .put("result", "waiting")
+            // In a queue of a post's photos and videos ("All"): a photo is saved as the photo whatever the queue's quality, and a video under its own title.
+            (e["kind"] as? String)?.takeIf { it == "photo" || it == "video" }?.let { entry.put("kind", it) }
+            arr.put(entry)
         }
         if (arr.length() == 0) return Json.failure("INVALID_ARGUMENT", "Pick at least one video.")
         val q = JSONObject()
@@ -563,7 +565,10 @@ object PlaylistQueue {
             }
             val batch = q.optBoolean("batch")
             val list = entries(q)
-            val at = BatchRules.nextIndex(list.map { it.optString("result") }, list.map { it.optString("kind").ifEmpty { "video" } })
+            // Only a batch takes its quick kinds first. A playlist or post queue keeps its order: an All queue's photo and
+            // video entries carry a kind too, and must not be reordered by it.
+            val kinds = list.map { if (batch) it.optString("kind").ifEmpty { "video" } else "video" }
+            val at = BatchRules.nextIndex(list.map { it.optString("result") }, kinds)
             val e = list.getOrNull(at)
             if (e == null) {
                 synchronized(VideoWork.lock) {
@@ -863,7 +868,9 @@ object PlaylistQueue {
         val json: String? = try {
             // The queue's `signIn` and its id: a read that needs your account may use it only for a listed site or a site the
             // queue has a grant for, checked again where the cookies file is written.
-            VideoSites.read(c, url, holder, false, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid).json
+            // A photo reads its post without the place, so the read cache answers every photo of one post after the first.
+            val readUrl = if (isPhoto(q, e)) VideoHosts.postLink(url) else url
+            VideoSites.read(c, readUrl, holder, false, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid).json
         } catch (x: VideoSites.VideoSitesException) {
             when {
                 timedOut.get() -> update(c, qid, eid) { _, y -> y.put("result", "timeout") }
@@ -881,6 +888,7 @@ object PlaylistQueue {
         }
         if (json == null) return
         val info = try { VideoSiteInfo.build(JSONObject(json), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
+        if (isPhoto(q, e)) { addPhoto(c, q, e, info); return }
         // A song (a JioSaavn album's entries) has no picture to pick a height for: it saves as Audio whatever the chip says,
         // as the Quick card does for a sound-only read.
         val soundOnly = info != null && info.options.isNotEmpty() && info.options.none { !it.audioOnly }
@@ -912,12 +920,15 @@ object PlaylistQueue {
         var full: Boolean? = null
         try {
             val tag = batchOf(qid)
+            // A video of a post's photos and videos (All) is named by the title the screen gave it, with its place in the post,
+            // like its photos. A batch's title is only the review row's label, so a batch video keeps the name its read gives.
+            val named = if (!batch && e.optString("kind") == "video") e.optString("title").ifEmpty { null } else null
             full = commit(c, qid, eid) {
                 if (audio != null) {
                     AudioAdd.add(info, audio, url, folder, cover, tag, extra)
                 } else {
                     val row = option!!
-                    if (row.stream != null) VideoStreams.add(info, row, url, folder, extra, batch = tag) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag) + extra)
+                    if (row.stream != null) VideoStreams.add(info, row, url, folder, extra, batch = tag) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag, named = named) + extra)
                 }
             }
         } finally {
@@ -988,6 +999,46 @@ object PlaylistQueue {
         return true
     }
 
+    /** A photo entry: every entry of a Photo queue, or one marked `photo` in a queue of a post's photos and videos. */
+    private fun isPhoto(q: JSONObject, e: JSONObject): Boolean = q.optString("quality") == "photo" || e.optString("kind") == "photo"
+
+    /**
+     * A photo entry after its read: the photo at the entry's place in the post (`img_index`, 1 when the link has none),
+     * added as a plain file that keeps the entry's link as its page, so an expired link is read again by place. The same
+     * steps as a video entry: "adding" on disk first, then the add under the lock Stop takes, only while the queue runs.
+     */
+    private fun addPhoto(c: Context, q: JSONObject, e: JSONObject, info: VideoSiteInfo.Info?) {
+        val qid = q.getString("id")
+        val eid = e.getString("id")
+        val url = e.getString("url")
+        val position = VideoHosts.photoPosition(url) ?: 1
+        val photo = info?.photos?.firstOrNull { it.position == position }
+        if (info == null || photo == null) {
+            // The post no longer has a photo at that place (it was edited or removed).
+            update(c, qid, eid) { _, y -> y.put("result", "failed").put("code", VideoSites.VIDEO_UNAVAILABLE) }
+            return
+        }
+        val given = VideoSiteInfo.cleanTitle(e.optString("title"))
+        val name = if (given.isNotEmpty()) "$given.${photo.ext}" else VideoSiteInfo.photoFileName(info, photo)
+        if (!update(c, qid, eid) { _, y -> y.put("result", "adding") }) return
+        var full = false
+        synchronized(VideoWork.lock) {
+            val fresh = VideoWork.load(c, qid) ?: return
+            if (fresh.optString("state") != "running") return
+            val folder = q.optString("folder").ifEmpty { null }
+            val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder))
+            val x = entries(fresh).first { it.optString("id") == eid }
+            when {
+                res["ok"] == true -> { x.put("result", "added"); (res["id"] as? String)?.let { x.put("downloadId", it) } }
+                res["code"] == "DUPLICATE" -> x.put("result", "duplicate")
+                res["code"] == "DISK_FULL" -> { x.put("result", "no_space"); full = true }
+                else -> x.put("result", "failed").put("code", (res["code"] as? String) ?: "SITE_FAILED")
+            }
+            VideoWork.save(c, fresh)
+        }
+        if (full || diskFull()) storageFull(c, qid)
+    }
+
     /** The queue as `videoWorkList` sends it. A batch sends counts and no entries unless [withEntries] (`linkQueueGet`). */
     fun toMap(q: JSONObject, withEntries: Boolean = false): Map<String, Any?> {
         val list = entries(q)
@@ -1005,6 +1056,8 @@ object PlaylistQueue {
                     "id" to e.optString("id"),
                     "title" to e.optString("title"),
                     "url" to e.optString("url"),
+                    // What an All queue's entry is (photo or video), so a Try again sends it back the same way.
+                    "kind" to (if (e.has("kind")) e.optString("kind") else null),
                     "result" to e.optString("result"),
                     "code" to (if (e.has("code")) e.optString("code") else null),
                     "site" to (if (e.has("site")) e.optString("site") else null),

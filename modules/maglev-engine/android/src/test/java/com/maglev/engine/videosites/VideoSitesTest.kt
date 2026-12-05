@@ -128,6 +128,105 @@ class VideoSitesTest {
         }
     }
 
+    private fun thumbs(vararg w: Int) = org.json.JSONArray(w.map { JSONObject().put("url", "https://scontent.cdninstagram.com/v/p$it.jpg").put("width", it).put("height", it) })
+
+    @Test fun anInstagramCarouselKeepsItsPhotosByPlace() {
+        val video = JSONObject().put("id", "v").put("title", "Video by someone")
+            .put("formats", org.json.JSONArray(listOf(JSONObject().put("url", "https://scontent.cdninstagram.com/v/a.mp4").put("protocol", "https"))))
+        val photo = { JSONObject().put("id", "p").put("title", "Video by someone").put("formats", org.json.JSONArray()).put("thumbnails", thumbs(150, 640, 1080)) }
+        val raw = JSONObject().put("_type", "playlist").put("title", "Post by someone").put("extractor_key", "Instagram")
+            .put("entries", org.json.JSONArray(listOf(video, photo(), photo())))
+        val out = VideoSites.trim(raw)
+        val images = out.getJSONArray("images")
+        assertEquals(listOf(2, 3), (0 until images.length()).map { images.getJSONObject(it).getInt("position") })
+        assertEquals(1, out.getInt("playlist_count"))
+        assertEquals(1, out.getJSONArray("formats").length())
+        val info = VideoSiteInfo.build(out)
+        assertEquals(listOf(2, 3), info.photos.map { it.position })
+        assertEquals(1080, info.photos[0].width)
+        assertTrue(info.photos[0].url.endsWith("p1080.jpg"))
+        assertTrue(info.photos[0].preview.endsWith("p150.jpg"))
+        assertEquals("Post by someone 2.jpg", VideoSiteInfo.photoFileName(info.copy(title = "Post by someone"), info.photos[0]))
+    }
+
+    @Test fun aCarouselOfPhotosOnlyIsOnePostNotAPlaylist() {
+        val photo = { JSONObject().put("title", "Video by someone").put("formats", org.json.JSONArray()).put("thumbnails", thumbs(640, 1080)) }
+        val raw = JSONObject().put("_type", "playlist").put("title", "Post by someone").put("extractor_key", "Instagram")
+            .put("entries", org.json.JSONArray(listOf(photo(), photo())))
+        val out = VideoSites.trim(raw)
+        assertFalse(out.optString("_type") == "playlist")
+        assertEquals("Post by someone", out.getString("title"))
+        assertEquals(0, out.getInt("playlist_count"))
+        assertEquals(2, VideoSiteInfo.build(out).photos.size)
+    }
+
+    @Test fun onlyInstagramPostsHavePhotos() {
+        val raw = JSONObject().put("extractor_key", "Twitter").put("formats", org.json.JSONArray()).put("thumbnails", thumbs(640))
+        assertFalse(VideoSites.trim(raw).has("images"))
+        val one = JSONObject().put("extractor_key", "Instagram").put("formats", org.json.JSONArray()).put("thumbnails", thumbs(320, 1080))
+        assertEquals(1, VideoSites.trim(one).getJSONArray("images").getJSONObject(0).getInt("position"))
+    }
+
+    @Test fun aPhotoLinkCarriesItsPlace() {
+        val post = "https://www.instagram.com/p/C1abc/"
+        assertEquals(3, VideoHosts.photoPosition("$post?img_index=3"))
+        assertEquals(null, VideoHosts.photoPosition(post))
+        assertEquals(post, VideoHosts.postLink("$post?img_index=3"))
+        assertEquals("$post?a=1&b=2", VideoHosts.postLink("$post?a=1&img_index=3&b=2"))
+        assertEquals("$post?img_index=5", VideoHosts.photoLink("$post?img_index=2", 5))
+        assertEquals(post, com.maglev.engine.share.QuickVideoFlow.photoPage(post, 1, 1))
+        assertEquals("$post?img_index=1", com.maglev.engine.share.QuickVideoFlow.photoPage(post, 1, 3))
+        assertTrue(VideoHosts.isInstagram("https://www.instagram.com/p/x/"))
+        assertFalse(VideoHosts.isInstagram("https://instagram.com.evil.test/p/x/"))
+    }
+
+    @Test fun aReelIsNeverAPhotoEvenWithoutItsFormats() {
+        // A reel: Video and Audio, and its cover is not a photo.
+        val reel = JSONObject().put("extractor_key", "Instagram").put("duration", 12.5)
+            .put("formats", org.json.JSONArray(listOf(JSONObject().put("url", "https://scontent.cdninstagram.com/v/a.mp4").put("protocol", "https"))))
+            .put("thumbnails", thumbs(640, 1080))
+        assertFalse(VideoSites.trim(reel).has("images"))
+        // A reel whose formats didn't come still has its length: no photo from its cover, so the read ends on "no video".
+        val bare = JSONObject().put("extractor_key", "Instagram").put("duration", 12.5).put("formats", org.json.JSONArray()).put("thumbnails", thumbs(1080))
+        assertFalse(VideoSites.trim(bare).has("images"))
+    }
+
+    @Test fun aMixedCarouselSaysWhereItsVideosAreAndReadsOneByPlace() {
+        fun video(id: String, d: Double) = JSONObject().put("id", id).put("duration", d).put("thumbnail", "https://scontent.cdninstagram.com/v/$id.jpg")
+            .put("formats", org.json.JSONArray(listOf(JSONObject().put("url", "https://scontent.cdninstagram.com/v/$id.mp4").put("protocol", "https"))))
+        val photo = { JSONObject().put("id", "p").put("formats", org.json.JSONArray()).put("thumbnails", thumbs(640, 1080)) }
+        val raw = JSONObject().put("_type", "playlist").put("title", "Post by someone").put("extractor_key", "Instagram")
+            .put("entries", org.json.JSONArray(listOf(photo(), video("v2", 8.0), photo(), video("v4", 20.0))))
+        val out = VideoSites.trim(raw)
+        val items = out.getJSONArray("video_items")
+        assertEquals(listOf(2, 4), (0 until items.length()).map { items.getJSONObject(it).getInt("position") })
+        assertEquals("v2", out.getString("id"))
+        val info = VideoSiteInfo.build(out)
+        assertTrue(info.mixed)
+        assertEquals(listOf(1, 3), info.photos.map { it.position })
+        assertEquals(listOf(2, 4), info.videoItems.map { it.position })
+        assertEquals(20.0, info.videoItems[1].durationSec)
+        // The video at a place (`img_index`): what a queue entry of All reads.
+        assertEquals("v4", VideoSites.trim(raw, 4).getString("id"))
+        // A place that holds a photo falls back to the first video.
+        assertEquals("v2", VideoSites.trim(raw, 3).getString("id"))
+        // A queue entry whose video has no formats on a later read fails instead of saving the first video.
+        assertTrue(VideoSites.requestedVideoMissing(raw, 3))
+        assertFalse(VideoSites.requestedVideoMissing(raw, 4))
+        assertFalse(VideoSites.requestedVideoMissing(raw, null))
+        assertFalse(VideoSites.requestedVideoMissing(JSONObject().put("entries", org.json.JSONArray(listOf(photo(), photo()))), 2))
+        // A post of photos only, and a video alone, are not mixed.
+        val photosOnly = JSONObject().put("_type", "playlist").put("extractor_key", "Instagram").put("entries", org.json.JSONArray(listOf(photo(), photo())))
+        assertFalse(VideoSiteInfo.build(VideoSites.trim(photosOnly)).mixed)
+        assertFalse(VideoSites.trim(photosOnly).has("video_items"))
+        val videosOnly = JSONObject().put("_type", "playlist").put("extractor_key", "Instagram").put("entries", org.json.JSONArray(listOf(video("a", 3.0), video("b", 4.0))))
+        assertFalse(VideoSites.trim(videosOnly).has("images"))
+        assertFalse(VideoSiteInfo.build(VideoSites.trim(videosOnly)).mixed)
+        assertEquals("best", com.maglev.engine.share.QuickVideoFlow.allQuality("2160p"))
+        assertEquals("720p", com.maglev.engine.share.QuickVideoFlow.allQuality("720p"))
+        assertEquals("best", com.maglev.engine.share.QuickVideoFlow.allQuality("ask"))
+    }
+
     @Test fun streamOnlyLockedLiveAndUpcomingAreTheirOwnErrors() {
         fun fmts(vararg p: Pair<String, Boolean>) = JSONObject().put(
             "formats", org.json.JSONArray(p.map { JSONObject().put("protocol", it.first).put("has_drm", it.second) }),

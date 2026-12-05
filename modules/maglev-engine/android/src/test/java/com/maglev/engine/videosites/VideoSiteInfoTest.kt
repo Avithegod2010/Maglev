@@ -2,6 +2,7 @@ package com.maglev.engine.videosites
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,6 +35,48 @@ class VideoSiteInfoTest {
         assertEquals(null, tag["batch"])
         assertEquals("0123456789ab", (VideoSiteInfo.addOptions(info, p1080, "https://www.youtube.com/watch?v=x", null, "0123456789ab")["stats"] as Map<*, *>)["batch"])
         assertEquals("mp3", (VideoSiteInfo.addOptions(info, info.options.last(), "https://www.youtube.com/watch?v=x", null, null, "mp3")["stats"] as Map<*, *>)["format"])
+    }
+
+    /** The same photo pick scripts/test-video-sites.js checks for the TypeScript builder. */
+    @Test fun photosPickTheLargestSizeAndAJpgOnATie() {
+        fun c(u: String, w: Int? = null, h: Int? = null) = JSONObject().put("url", "https://scontent.cdninstagram.com/v/$u?stp=x&oe=1").apply {
+            if (w != null) put("width", w)
+            if (h != null) put("height", h)
+        }
+        val r = JSONObject().put("title", "Post by someone").put("extractor_key", "Instagram").put("formats", org.json.JSONArray())
+            .put("images", org.json.JSONArray(listOf(
+                JSONObject().put("position", 2).put("candidates", org.json.JSONArray(listOf(c("s150.jpg", 150, 150), c("p640.webp", 640, 800), c("p1080.webp", 1080, 1350), c("p1080.jpg", 1080, 1350)))),
+                JSONObject().put("position", 3).put("candidates", org.json.JSONArray(listOf(c("n1.jpg"), c("n2.heic")))),
+            )))
+        val info = VideoSiteInfo.build(r)
+        assertTrue(info.options.isEmpty())
+        assertEquals(listOf(2, 3), info.photos.map { it.position })
+        assertTrue(info.photos[0].url.contains("p1080.jpg"))
+        assertEquals("jpg", info.photos[0].ext)
+        assertTrue(info.photos[1].url.contains("n2.heic"))
+        assertEquals("heic", info.photos[1].ext)
+        assertEquals(null, info.photos[1].width)
+        assertEquals("jpg", VideoSiteInfo.photoExtOf("https://a.test/x"))
+    }
+
+    /** The choices match the post: a sound (SoundCloud) or a video (YouTube, X) never gets Photo or All, whatever its cover. */
+    @Test fun aSoundOrAVideoHasNoPhotos() {
+        for (name in listOf("soundcloud", "youtube", "x", "instagram")) {
+            val info = VideoSiteInfo.build(fixture(name))
+            assertTrue(name, info.photos.isEmpty())
+            assertTrue(name, info.videoItems.isEmpty())
+            assertFalse(name, info.mixed)
+        }
+        // Bad places are skipped, and a picture link must be https.
+        val r = JSONObject().put("video_items", org.json.JSONArray(listOf(
+            JSONObject().put("position", 0), JSONObject().put("position", 2).put("thumbnail", "http://a.test/x.jpg").put("duration", 4.0),
+            JSONObject().put("position", 2), JSONObject().put("position", 1).put("thumbnail", "https://a.test/y.jpg"),
+        )))
+        val items = VideoSiteInfo.videoItemsOf(r)
+        assertEquals(listOf(1, 2), items.map { it.position })
+        assertEquals("https://a.test/y.jpg", items[0].thumbnail)
+        assertEquals(null, items[1].thumbnail)
+        assertEquals(4.0, items[1].durationSec)
     }
 
     /** A JioSaavn song: two plain m4a files with no codec named (128 and 320 kbps). It is Audio only, the 320 one. */
