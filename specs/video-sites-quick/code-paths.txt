@@ -2,9 +2,11 @@
 # A pull request that changes one of these gets a warning naming this model: check the action table still holds.
 app/browser.tsx
 app/download-options.tsx
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSiteInfo.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt
 plugins/withShareIntents.js
 utils/browser/mediaHit.ts
