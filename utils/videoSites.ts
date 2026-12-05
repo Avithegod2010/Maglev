@@ -4,6 +4,7 @@ import { sizeLabel } from '../constants/format.ts';
 import { videoSitesCopy } from '../constants/copy.ts';
 import type { AudioCodec, AudioSource } from './audioLadder.ts';
 import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
+import { snapchatCopy } from '../constants/copy.ts';
 
 /**
  * Hosts whose links can be video pages, not files. A subdomain counts (m.youtube.com, www.instagram.com). The list is
@@ -196,7 +197,7 @@ export interface VideoSiteInfo {
 export type VideoSiteErrorCode =
   | 'SITE_NOT_SUPPORTED' | 'SITE_NEEDS_LOGIN' | 'SITE_FAILED' | 'SITE_NO_VIDEO' | 'SITE_NO_FORMAT' | 'VIDEO_SITES_UNAVAILABLE'
   | 'VIDEO_SITES_OUTDATED' | 'SITE_STREAM_ONLY' | 'SITE_PROTECTED' | 'SITE_UNAVAILABLE' | 'SITE_UPCOMING' | 'STREAM_LIVE'
-  | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS'
+  | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS' | 'SITE_SNAPCHAT_DOWN' | 'SITE_SNAPCHAT_STORY'
   | 'SITE_SIGN_IN_REFUSED' | 'SITE_BLOCKED_WITH_SIGN_IN' | 'SITE_RATE_LIMITED' | 'SIGN_IN_PRIVATE'
   | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE';
 
@@ -241,6 +242,10 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   PLAYLIST_EMPTY: "It's empty, or every video in it is private or removed.",
   READ_TIMEOUT: "The site didn't answer in time. Try again.",
   LAN_ADDRESS: "Maglev doesn't read video from addresses on your own network.",
+  /** Snapchat's reader is broken until it updates itself: nothing to retry now, and the browser can't save it either. */
+  SITE_SNAPCHAT_DOWN: snapchatCopy.down,
+  /** A Snapchat story or profile: no reader saves these. */
+  SITE_SNAPCHAT_STORY: snapchatCopy.story,
   SITE_SIGN_IN_REFUSED: "Your account can't watch this video. It may be for members only or private.",
   SITE_BLOCKED_WITH_SIGN_IN: "YouTube blocked this video even with your account. Signing in again won't help. Try again later.",
   SITE_RATE_LIMITED: 'YouTube is limiting your account or connection for up to an hour. Try again later.',
@@ -289,6 +294,8 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
       return { primary: 'browser', secondary: 'close' };
     case 'SITE_PROTECTED':
     case 'SITE_UPCOMING':
+    case 'SITE_SNAPCHAT_DOWN':
+    case 'SITE_SNAPCHAT_STORY':
     case 'LAN_ADDRESS':
     case 'VIDEO_SITES_UNAVAILABLE':
       return { primary: 'close', secondary: null };

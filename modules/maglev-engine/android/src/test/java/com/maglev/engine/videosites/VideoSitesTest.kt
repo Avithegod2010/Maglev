@@ -73,6 +73,59 @@ class VideoSitesTest {
         assertEquals("dQw4w9WgXcQ", VideoHosts.youTubeId("https://youtu.be/dQw4w9WgXcQ?t=3"))
         assertTrue(VideoHosts.isYouTubePlaylist("https://www.youtube.com/playlist?list=PL123"))
         assertFalse(VideoHosts.isYouTubePlaylist("https://www.youtube.com/playlist?list=RDabc"))
+        assertEquals("JioSaavn", page("https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk"))
+        assertEquals("JioSaavn", page("https://www.saavn.com/s/song/hindi/Saathiya/O-Humdum-Suniyo-Re/KAMiazoCblU"))
+        assertEquals(null, page("https://www.jiosaavn.com/"))
+        assertEquals("Snapchat", page("https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPw"))
+        assertEquals("Snapchat", page("https://www.snapchat.com/t/AbCd1234"))
+        assertEquals("Snapchat", page("https://story.snapchat.com/p/some-story"))
+        assertEquals(null, page("https://www.snapchat.com/"))
+    }
+
+    @Test fun jioSaavnAlbumsAndListsArePlaylists() {
+        for (u in listOf(
+            "https://www.jiosaavn.com/album/96/buIOjYZDrNA_",
+            "https://www.jiosaavn.com/s/playlist/2279fbe391defa793ad7076929a2f5c9/mood-english/LlJ8ZWT1ibN5084vKHRj2Q__",
+            "https://www.jiosaavn.com/featured/taaza-tunes/Me5RridRfDk_",
+            "https://www.jiosaavn.com/artist/krsna-songs/rYLBEve2z3U_",
+        )) {
+            assertTrue(u, VideoHosts.isJioSaavnList(u))
+            assertTrue(u, VideoHosts.isPlaylist(u))
+        }
+        assertFalse(VideoHosts.isPlaylist("https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk"))
+        assertFalse(VideoHosts.isPlaylist("https://evil.test/album/a/b"))
+        assertTrue(VideoHosts.isPlaylist("https://www.youtube.com/playlist?list=PL123"))
+    }
+
+    @Test fun aListEntryLosesYtDlpsOwnFragment() {
+        val raw = JSONObject().put("id", "L1").put("entries", org.json.JSONArray(listOf(
+            JSONObject().put("id", "OQsEfQFVUXk").put("title", "Leja Re")
+                .put("url", "https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk#__youtubedl_smuggle=%7B%22id%22%3A%22x%22%7D"),
+        )))
+        val row = VideoSites.trimPlaylist(raw).getJSONArray("entries").getJSONObject(0)
+        assertEquals("https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk", row.getString("url"))
+        assertEquals("https://a.test/x#top", VideoSites.plainEntryUrl("https://a.test/x#top"))
+    }
+
+    @Test fun snapchatLinksAreSortedBeforeAnyRead() {
+        assertEquals("https://www.snapchat.com/spotlight/W7_abc", VideoHosts.snapchatSpotlight("https://www.snapchat.com/spotlight/W7_abc"))
+        assertEquals("https://www.snapchat.com/spotlight/W7_abc", VideoHosts.snapchatSpotlight("https://www.snapchat.com/@someone/spotlight/W7_abc?share_id=1"))
+        assertTrue(VideoHosts.isSnapchatShort("https://snapchat.com/t/AbCd1234"))
+        assertFalse(VideoHosts.isSnapchatStory("https://snapchat.com/t/AbCd1234"))
+        assertTrue(VideoHosts.isSnapchatStory("https://story.snapchat.com/p/some-story"))
+        assertTrue(VideoHosts.isSnapchatStory("https://www.snapchat.com/add/someone"))
+        assertTrue(VideoHosts.isSnapchatStory("https://www.snapchat.com/@someone"))
+        assertFalse(VideoHosts.isSnapchatStory("https://www.snapchat.com/spotlight/W7_abc"))
+        assertFalse(VideoHosts.isSnapchat("https://notsnapchat.com/spotlight/x"))
+    }
+
+    @Test fun aBrokenSnapchatReaderSaysSoPlainly() {
+        for (code in listOf(VideoSites.FAILED, VideoSites.NOT_SUPPORTED, VideoSites.NO_VIDEO, VideoSites.OUTDATED)) {
+            assertEquals(code, VideoSites.SNAPCHAT_DOWN, VideoSites.snapchatError(VideoSites.VideoSitesException(code, "x")).code)
+        }
+        for (code in listOf(VideoSites.VIDEO_UNAVAILABLE, VideoSites.CANCELLED, VideoSites.READ_TIMEOUT, VideoSites.SNAPCHAT_STORY)) {
+            assertEquals(code, VideoSites.snapchatError(VideoSites.VideoSitesException(code, "x")).code)
+        }
     }
 
     @Test fun streamOnlyLockedLiveAndUpcomingAreTheirOwnErrors() {

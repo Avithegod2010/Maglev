@@ -35,6 +35,60 @@ class MuxJobsTest {
         assertEquals(File("/dl", "clip 720p.mp4"), jobs[0].output)
     }
 
+    // ---- MP4 rewrap of a single MPEG-TS stream -------------------------------------------------------------
+
+    @Test fun aRewrapIsClaimedFromItsFlagAndReadsTheOneDownloadedFile() {
+        val row = dl("r", folder = "/dl", name = "clip.mp4") + ("remux_to_mp4" to true)
+        val tracker = MuxTracker()
+        val job = tracker.claim(listOf(row)).single()
+        assertTrue(job.remux)
+        assertEquals(File("/dl", "clip.mp4.part"), job.source)
+        assertEquals(File("/dl", "clip.mp4"), job.output)
+        assertTrue(tracker.claim(listOf(row)).isEmpty())
+        // A join, and a download saved before the flag existed, are not rewraps.
+        assertFalse(MuxTracker().claim(listOf(dl("j"))).single().remux)
+        // An audio save is never a rewrap, whatever the row says.
+        assertFalse(MuxTracker().claim(listOf(dl("e", extractAudio = true) + ("remux_to_mp4" to true))).single().remux)
+    }
+
+    @Test fun aRewrapWritesTheMp4FromTheOneFileOnly() {
+        val j = MuxJob("r", tmp.newFolder().path, "clip.mp4", remux = true)
+        j.source.writeText("ts bytes")
+        val told = Told()
+        val r = MuxRunner.run(j, { _, _, _ -> throw AssertionError("no join") }, told::finish,
+            extract = { _, _ -> throw AssertionError("no sound copy") },
+            remux = { src, out ->
+                assertEquals(j.source, src)
+                out.writeText("mp4")
+            })
+        assertEquals(MuxOutcome.JOINED, r)
+        assertEquals(listOf(Triple("r", true, "")), told.calls)
+    }
+
+    @Test fun aFailedRewrapIsReportedSoRustKeepsTheTsAndNothingIsLeftUnderTheMp4Name() {
+        val j = MuxJob("r", tmp.newFolder().path, "clip.mp4", remux = true)
+        j.source.writeText("ts bytes")
+        val told = Told()
+        val r = MuxRunner.run(j, { _, _, _ -> }, told::finish, remux = { _, _ -> throw StreamMuxer.MuxException(StreamMuxer.CANT_JOIN) })
+        assertEquals(MuxOutcome.FAILED_REPORTED, r)
+        assertEquals(Triple("r", false, StreamMuxer.CANT_JOIN), told.calls.single())
+        assertTrue(j.source.isFile)
+        assertFalse(j.output.exists())
+        // Anything the platform threw goes the same way: a failure report, never an exception out of the runner.
+        val again = Told()
+        assertEquals(MuxOutcome.FAILED_REPORTED, MuxRunner.run(j, { _, _, _ -> }, again::finish, remux = { _, _ -> throw IllegalArgumentException("muxer") }))
+        assertEquals(false, again.calls.single().second)
+    }
+
+    @Test fun aRewrapFinishedBeforeTheAppDiedIsReportedWithoutRewrappingAgain() {
+        val j = MuxJob("r", tmp.newFolder().path, "clip.mp4", remux = true)
+        j.source.writeText("ts bytes")
+        j.output.writeText("mp4 from before")
+        val told = Told()
+        assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, { _, _, _ -> }, told::finish, remux = { _, _ -> throw AssertionError("rewrapped twice") }))
+        assertEquals("mp4 from before", j.output.readText())
+    }
+
     @Test fun aWaitIsHandedOutOnceNotOnEveryPoll() {
         val t = MuxTracker()
         assertEquals(1, t.claim(listOf(dl("a"))).size)

@@ -19,6 +19,11 @@
     });
   });
 
+  // The UPI link only does something on Android; elsewhere the code and the ID are enough.
+  if (/Android/i.test(navigator.userAgent)) {
+    document.querySelectorAll('[data-upi-link]').forEach(function (a) { a.hidden = false; });
+  }
+
   // A link to a closed <details> (or an element inside one, such as #note-1) opens it.
   function openTarget() {
     var t = location.hash && document.getElementById(location.hash.slice(1));

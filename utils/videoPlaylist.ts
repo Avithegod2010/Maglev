@@ -1,4 +1,4 @@
-// Pure helpers for YouTube playlists: spotting a playlist link, reading the playlist JSON, picking entries.
+// Pure helpers for playlists (YouTube, and JioSaavn albums and lists): spotting a playlist link, reading the playlist JSON, picking entries.
 // Plain Node can import this file directly (relative `.ts` imports only). The queue itself runs in Kotlin.
 import { cleanTitle, VIDEO_SITE_MESSAGES, type VideoSiteErrorCode } from './videoSites.ts';
 
@@ -10,8 +10,9 @@ export const PLAYLIST_QUALITIES: readonly PlaylistQuality[] = ['best', '720p', '
  * The Video quality setting (2160 down to 360, or `ask`) and the default type as the picker's starting chip. "Best" is
  * up to 1080p, so a higher setting starts there too; Audio as the default type starts on Audio.
  */
-export function defaultPlaylistQuality(setting: string | undefined, type?: string): PlaylistQuality {
-  if (type === 'audio') return 'audio';
+export function defaultPlaylistQuality(setting: string | undefined, type?: string, url?: string): PlaylistQuality {
+  // A music site's list is songs: there is no picture to pick a height for.
+  if (type === 'audio' || (url !== undefined && isJioSaavnListUrl(url))) return 'audio';
   if (setting === 'ask' || setting === '720') return '720p';
   if (setting === '480' || setting === '360') return '480p';
   return 'best';
@@ -73,6 +74,24 @@ export function isYouTubePlaylistUrl(url: string): boolean {
   const watchWithoutVideo = /^\/watch\/?$/i.test(parsed.path) && !parsed.params.get('v');
   if (!playlistPage && !watchWithoutVideo) return false;
   return usableListId(parsed.params.get('list')) !== null;
+}
+
+/**
+ * True for a JioSaavn album, playlist, featured list or artist page (`jiosaavn.com` or `saavn.com`). yt-dlp reads each
+ * of these as a list of songs, so they open Choose videos instead of saving only the first song.
+ * Mirrors `VideoHosts.isJioSaavnList` in Kotlin.
+ */
+export function isJioSaavnListUrl(url: string): boolean {
+  const m = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)(?::\d+)?(\/[^?#]*)?/i.exec((url ?? '').trim());
+  if (!m) return false;
+  const host = m[1].toLowerCase().replace(/\.$/, '');
+  if (!/^(?:www\.)?(?:jio)?saavn\.com$/.test(host)) return false;
+  return /^\/(?:album|artist|featured|s\/playlist\/[^/]+)\/[^/]+\/[^/]+/i.test(m[2] || '/');
+}
+
+/** A link to a whole list Choose videos opens: a YouTube playlist or a JioSaavn album or list. */
+export function isPlaylistUrl(url: string): boolean {
+  return isYouTubePlaylistUrl(url) || isJioSaavnListUrl(url);
 }
 
 /** The playlist link for `/playlist?list=...` or `/watch?v=...&list=...` (skipping auto-mix `RD*`), else null. */

@@ -303,7 +303,7 @@ object VideoJobs {
     private fun read(c: Context, j: JSONObject, fresh: Boolean): Boolean {
         val id = j.getString("id")
         val url = j.getString("url")
-        if (VideoHosts.isYouTubePlaylist(url)) { playlist(c, id); return false }
+        if (VideoHosts.isPlaylist(url)) { playlist(c, id); return false }
         val holder = holderOf(id)
         synchronized(readSlots) { readSlots.add(id) }
         VideoSites.reserve(holder)
