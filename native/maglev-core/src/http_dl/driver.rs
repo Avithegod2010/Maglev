@@ -1809,7 +1809,8 @@ impl Downloads {
         }
     }
 
-    fn save(&self) {
+    /// `false` when the list could not be written.
+    fn save(&self) -> bool {
         // One save at a time, snapshot and write together: two saves racing would let an older list land after a newer
         // one, and a removed download would come back after a restart.
         static SAVE_LOCK: Mutex<()> = Mutex::new(());
@@ -1820,12 +1821,17 @@ impl Downloads {
             downloads: self.inner.lock().records.values().map(persisted).collect(),
         };
         match serde_json::to_vec(&file) {
-            Ok(bytes) => {
-                if let Err(e) = write_atomic(&self.store_path(), &bytes) {
+            Ok(bytes) => match write_atomic(&self.store_path(), &bytes) {
+                Ok(()) => true,
+                Err(e) => {
                     warn!("could not save the downloads list: {e}");
+                    false
                 }
+            },
+            Err(e) => {
+                warn!("could not encode the downloads list: {e}");
+                false
             }
-            Err(e) => warn!("could not encode the downloads list: {e}"),
         }
     }
 
@@ -3848,8 +3854,9 @@ impl Downloads {
     }
 
     /// A finished file whose name has no extension gets one from its first bytes, before the machine renames it. The
-    /// new name is stored while the part file exists under both names (a hard link, or a move when the file system
-    /// has no links), so a stop at any point leaves a record that points at a part file that is there.
+    /// new name is stored while the part file exists under both names (hard links), so a stop at any point leaves a
+    /// record that points at a part file that is there. Without links the name stays, and the finish rename picks
+    /// the extension in the same step that already moves the file.
     fn name_from_content(&self, id: &str) {
         let Some((folder, name)) = self.update(id, |r, _| {
             (r.stream.is_none() && !r.extract_audio && !r.mux_needed && !r.name.is_empty() && !has_extension(&r.name))
@@ -3882,9 +3889,12 @@ impl Downloads {
             leftovers = l;
             rec.name = new;
         }
-        self.save();
-        for f in leftovers {
-            let _ = std::fs::remove_file(f);
+        // The old names go only once the list on disk holds the new one; if the save failed, a later save writes it and
+        // the extra links cost no space.
+        if self.save() {
+            for f in leftovers {
+                let _ = std::fs::remove_file(f);
+            }
         }
     }
 
@@ -4105,22 +4115,20 @@ fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
     Ok(())
 }
 
-/// Makes the part file and its sidecar exist under `new` as well as `old`, and returns the old paths to remove once the
-/// record holds `new`. A hard link keeps both names whole; a file system without links gets a move, and then the old
-/// names are already gone. `None` when the part file can't be reached under the new name.
+/// Makes the part file and its sidecar exist under `new` as well as `old` (hard links), and returns the old paths to
+/// remove once the saved list holds `new`. `None`, with nothing changed, when a link can't be made: a move instead
+/// would leave the saved record pointing at a name that is gone until the next save.
 fn stage_name(folder: &Path, old: &str, new: &str) -> Option<Vec<PathBuf>> {
-    let mut leftovers = Vec::new();
     let (old_part, new_part) = (part_path(folder, old), part_path(folder, new));
-    if std::fs::hard_link(&old_part, &new_part).is_ok() {
-        leftovers.push(old_part);
-    } else if std::fs::rename(&old_part, &new_part).is_err() {
-        return None;
-    }
+    std::fs::hard_link(&old_part, &new_part).ok()?;
+    let mut leftovers = vec![old_part];
     let (old_side, new_side) = (sidecar_path(folder, old), sidecar_path(folder, new));
-    if std::fs::hard_link(&old_side, &new_side).is_ok() {
+    if old_side.exists() {
+        if std::fs::hard_link(&old_side, &new_side).is_err() {
+            let _ = std::fs::remove_file(&new_part);
+            return None;
+        }
         leftovers.push(old_side);
-    } else if std::fs::rename(&old_side, &new_side).is_err() {
-        let _ = std::fs::remove_file(&old_side);
     }
     Some(leftovers)
 }
@@ -4527,6 +4535,18 @@ mod tests {
         assert!(!part_path(&d, "clip").exists());
         assert_eq!(std::fs::read(part_path(&d, "clip.mp4")).unwrap(), b"abc");
         assert!(stage_name(&d, "missing", "missing.mp4").is_none());
+        // A link that can't be made changes nothing: the old name stays whole and no half-made new name is left.
+        std::fs::write(part_path(&d, "talk"), b"xyz").unwrap();
+        std::fs::write(sidecar_path(&d, "talk"), b"{}").unwrap();
+        std::fs::write(sidecar_path(&d, "talk.mp3"), b"other").unwrap();
+        assert!(stage_name(&d, "talk", "talk.mp3").is_none());
+        assert_eq!(std::fs::read(part_path(&d, "talk")).unwrap(), b"xyz");
+        assert!(sidecar_path(&d, "talk").exists());
+        assert!(!part_path(&d, "talk.mp3").exists());
+        std::fs::write(part_path(&d, "talk.ogg"), b"other").unwrap();
+        assert!(stage_name(&d, "talk", "talk.ogg").is_none());
+        assert_eq!(std::fs::read(part_path(&d, "talk")).unwrap(), b"xyz");
+        assert_eq!(std::fs::read(part_path(&d, "talk.ogg")).unwrap(), b"other");
         let _ = std::fs::remove_dir_all(&d);
     }
 
