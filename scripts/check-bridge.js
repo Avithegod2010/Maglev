@@ -75,8 +75,10 @@ for (const [name, where] of expoFns) {
 }
 
 // (c) Methods the TypeScript side calls on the native module or the browser view
-const CALL_WRAPPERS = /\b\w*[cC]all\w*\s*(?:<[^>()]*>)?\(\s*['"](\w+)['"]/g; // callNative('x'), updateCall('x'), call('x') ...
-const MEMBER = /\b(?:Native|NativeModule|native|nativeRef\.current)\??\.(\w+)/g; // Native.x(, NativeModule?.x, nativeRef.current?.x(
+// Wrappers that forward a method name to native: callNative('x'), callNativeRecovering('x'), updateCall('x'), and the
+// engine's string dispatcher route('x'). A generic argument (possibly nested or multi-line) may sit before the paren.
+const CALL_WRAPPERS = /\b(?:\w*[cC]all\w*|route)\s*(?:<[^'"`;]*?>)?\s*\(\s*['"](\w+)['"]/g;
+const MEMBER = /\b(?:Native|NativeModule|native|nativeRef\.current|mod\(\))\??\.(\w+)/g; // Native.x(, NativeModule?.x, nativeRef.current?.x(, mod()?.x(
 const IGNORED = new Set(['addListener', 'removeListeners', 'removeAllListeners', 'emit']);
 const tsCalls = new Map();
 for (const f of tsFiles) {
