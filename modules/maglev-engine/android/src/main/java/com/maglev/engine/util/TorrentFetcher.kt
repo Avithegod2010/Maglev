@@ -6,7 +6,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Downloads `https://` .torrent files in Kotlin, because the Rust side has no TLS for them yet. */
+/** Downloads `http://` and `https://` .torrent files in Kotlin, so a link can be read once and that one copy used for both its hash and its add. */
 object TorrentFetcher {
     private const val TIMEOUT_MS = 30_000
     private const val MAX_BYTES = 10 * 1024 * 1024
@@ -14,6 +14,9 @@ object TorrentFetcher {
 
     fun isHttps(source: String): Boolean =
         source.startsWith("https://", ignoreCase = true) && !source.startsWith("magnet:", ignoreCase = true)
+
+    /** A plain web address the core would otherwise fetch itself, once per call: https, or http as the single Add screen takes it. */
+    fun isWeb(source: String): Boolean = isHttps(source) || source.startsWith("http://", ignoreCase = true)
 
     /** Returns the absolute path of the saved file, or a failure envelope. */
     fun fetch(context: Context, url: String): Pair<String?, Map<String, Any?>?> {

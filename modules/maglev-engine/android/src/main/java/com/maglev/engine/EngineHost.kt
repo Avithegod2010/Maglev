@@ -1440,8 +1440,8 @@ object EngineHost {
     /** Turns an https .torrent URL into a local file path. Returns (source, failure). */
     /**
      * The core reads a .torrent only from an absolute path. A `file://` address (the picker's cached copy, or a file
-     * another app opened in Maglev) becomes its path, a `content://` one is copied into the cache, and an https one is
-     * downloaded. Anything else goes to the core as it is.
+     * another app opened in Maglev) becomes its path, a `content://` one is copied into the cache, and an http or https
+     * one is downloaded. Anything else goes to the core as it is.
      */
     private fun localizeSource(source: String): Pair<String, Map<String, Any?>?> {
         val c = ctx ?: return source to null
@@ -1449,7 +1449,7 @@ object EngineHost {
             val path = com.maglev.engine.share.QuickShareAdd.localize(c, source)
             return if (path != null) path to null else source to Json.failure("INVALID_SOURCE", "could not read the local .torrent")
         }
-        if (!TorrentFetcher.isHttps(source)) return source to null
+        if (!TorrentFetcher.isWeb(source)) return source to null
         val (path, failure) = TorrentFetcher.fetch(c, source)
         return if (path != null) path to null else source to failure
     }
@@ -1458,19 +1458,14 @@ object EngineHost {
         source.startsWith("file://", ignoreCase = true) || source.startsWith("content://", ignoreCase = true)
 
     /** Only a copy Maglev made (downloaded or read from a content address) is removed: a `file://` path is the user's file. */
-    private fun isTempCopy(source: String): Boolean =
-        TorrentFetcher.isHttps(source) || source.startsWith("content://", ignoreCase = true)
+    fun isTempCopy(source: String): Boolean =
+        TorrentFetcher.isWeb(source) || source.startsWith("content://", ignoreCase = true)
 
     /**
-     * An https .torrent link is fetched once into a temp copy: the local path comes back (the caller deletes it) and can be
-     * read for its hash and then added, so both see the same bytes. Any other source comes back as it is.
+     * A .torrent link (http, https, content:// or file://) is read once into a local path that can then be read for its hash
+     * and added, so both see the same bytes. The caller deletes the path only when isTempCopy(source). A magnet comes back as it is.
      */
-    fun fetchTorrentOnce(source: String): Pair<String, Map<String, Any?>?> {
-        val c = ctx ?: return source to null
-        if (!TorrentFetcher.isHttps(source)) return source to null
-        val (path, failure) = TorrentFetcher.fetch(c, source)
-        return if (path != null) path to null else source to failure
-    }
+    fun fetchTorrentOnce(source: String): Pair<String, Map<String, Any?>?> = localizeSource(source)
 
     fun resolveMetadata(source: String, timeoutMs: Long): Map<String, Any?> {
         val (src, failure) = localizeSource(source)

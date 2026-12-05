@@ -745,7 +745,7 @@ object PlaylistQueue {
             if (BatchRules.magnetHash(url) == null) {
                 if (!isRunning(c, qid)) return
                 val (local, fetchFailure) = EngineHost.fetchTorrentOnce(url)
-                if (local != url) temp = java.io.File(local)
+                if (local != url && EngineHost.isTempCopy(url)) temp = java.io.File(local)
                 source = local
                 val meta = fetchFailure ?: EngineHost.resolveMetadata(local, METADATA_MS)
                 val fetched = (meta["info_hash"] as? String)?.lowercase()
