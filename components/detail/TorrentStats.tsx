@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { spacing } from '../../constants/theme';
 import { formatBytes, formatEta, formatSpeed } from '../../constants/format';
+import { networkCopy } from '../../constants/copy';
 import type { TimingInput } from '../../utils/stats/format';
 import { StatGrid } from './StatGrid';
 import { TimingRow } from './TimingRow';
@@ -14,6 +15,8 @@ export interface TorrentStatsProps {
   ratio: number;
   peersLive: number;
   peersSeen: number | null;
+  /** Of `peersLive`, peers on mobile data for Boost. */
+  peersMobile?: number;
   totalBytes: number;
   timing: TimingInput;
 }
@@ -24,6 +27,8 @@ export interface TorrentStatsProps {
  */
 export function TorrentStats(p: TorrentStatsProps) {
   const { colors } = useTheme();
+  const peers = p.peersSeen == null ? `${p.peersLive}` : `${p.peersLive}/${p.peersSeen}`;
+  const mobile = p.peersMobile ?? 0;
   return (
     <View style={styles.wrap}>
       <StatGrid
@@ -32,7 +37,7 @@ export function TorrentStats(p: TorrentStatsProps) {
           { label: 'Upload', value: formatSpeed(p.upBps), tint: colors.upload },
           { label: 'ETA', value: p.etaSecs > 0 ? formatEta(p.etaSecs) : '—' },
           { label: 'Ratio', value: p.ratio >= 0 ? p.ratio.toFixed(2) : '—' },
-          { label: 'Peers', value: p.peersSeen == null ? `${p.peersLive}` : `${p.peersLive}/${p.peersSeen}` },
+          { label: 'Peers', value: peers, note: mobile > 0 ? networkCopy.boost.connectionsOnMobile(mobile) : undefined },
           { label: 'Size', value: p.totalBytes > 0 ? formatBytes(p.totalBytes) : '—' },
         ]}
       />
