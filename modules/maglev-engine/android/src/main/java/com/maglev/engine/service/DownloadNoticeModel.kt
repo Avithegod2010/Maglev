@@ -78,6 +78,8 @@ object DownloadNoticeModel {
         val boostText: String? = null,
         /** Boost is running or waiting for mobile data, so Stop boost is offered when an action slot is free. */
         val boostStoppable: Boolean = false,
+        /** One per download with at least one child showing: this is the group's summary. */
+        val grouped: Boolean = false,
     ) {
         /** The text of the expanded view: the line under the title, then the rows. */
         val expandedText: String get() = (listOf(text).filter { it.isNotEmpty() } + rows).joinToString("\n")
@@ -167,7 +169,9 @@ object DownloadNoticeModel {
                 "paused" -> pausedPhase(d["paused_by"])
                 else -> null
             }
-            val errored = state == "error"
+            // A download that needs a new link has stopped as surely as one with an error: the batch counts it as
+            // stopped instead of letting "All saved" hide it.
+            val errored = state == "error" || state == "needs_link"
             if (phase == null && !errored) continue
             val kind = if (d["from_read"] == true || d["site"] != null) Kind.VIDEO else Kind.LINK
             out.add(
@@ -207,6 +211,9 @@ object DownloadNoticeModel {
         Phase.SEEDING -> 3
         else -> 2
     }
+
+    /** [items] in the expanded rows' order, which is also the order One per download picks its children in. */
+    fun inRowOrder(items: List<Item>): List<Item> = items.sortedWith(ROW_ORDER)
 
     private val ROW_ORDER: Comparator<Item> = Comparator { a, b ->
         val r = rank(a).compareTo(rank(b))

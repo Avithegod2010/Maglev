@@ -833,6 +833,9 @@ class MaglevEngineModule : Module() {
                 context?.let { c ->
                     com.maglev.engine.storage.GalleryHide.save(c, rules)
                     AutoRetry.save(c, rules)
+                    // Downloads in notifications and the big-download switch: read by every poll, so redraw now.
+                    com.maglev.engine.service.NoticePrefs.save(c, rules)
+                    EngineHost.pollNow()
                     EngineHost.ioScope.launch { com.maglev.engine.storage.GalleryHide.apply(c) }
                 }
                 EngineHost.setGovernance(

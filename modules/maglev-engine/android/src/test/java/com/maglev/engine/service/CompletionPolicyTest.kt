@@ -522,13 +522,15 @@ class DownloadNoticeModelTest {
             mapOf("id" to "dl_5", "name" to "N", "state" to "needs_link"),
         )
         val items = m.items(torrents, downloads, listOf(DownloadNoticeModel.Reading("j1", "youtube.com", 1)))
-        assertEquals(listOf("t:abc", "t:def", "t:ghi", "d:dl_1", "d:dl_2", "d:dl_4", "v:j1"), items.map { it.key })
+        assertEquals(listOf("t:abc", "t:def", "t:ghi", "d:dl_1", "d:dl_2", "d:dl_4", "d:dl_5", "v:j1"), items.map { it.key })
         assertEquals(DownloadNoticeModel.Phase.PAUSED_RULE, items[1].phase)
         assertEquals(DownloadNoticeModel.Phase.PAUSED, items[2].phase)
         assertEquals(DownloadNoticeModel.Kind.VIDEO, items[3].kind)
         assertEquals(DownloadNoticeModel.Kind.LINK, items[4].kind)
         assertTrue(items[5].errored)
-        assertEquals(DownloadNoticeModel.Phase.READING, items[6].phase)
+        // Needs a new link: stopped, like an error.
+        assertTrue(items[6].errored)
+        assertEquals(DownloadNoticeModel.Phase.READING, items[7].phase)
     }
 
     @Test fun aTapOpensTheTorrentRouteForBothKinds() {
@@ -613,6 +615,16 @@ class DownloadBatchTest {
         b.save("t:a")
         assertNull(b.observe(listOf(item("t:w", DownloadNoticeModel.Phase.PAUSED_RULE)), false, 0))
         assertNotNull(b.observe(listOf(item("t:w", DownloadNoticeModel.Phase.PAUSED)), false, 1))
+    }
+
+    @Test fun aDownloadThatNeedsANewLinkCountsAsStopped() {
+        val b = DownloadBatch()
+        val running = DownloadNoticeModel.items(emptyList(), listOf(mapOf<String, Any?>("id" to "x", "state" to "downloading")), emptyList())
+        b.observe(running, false, 0)
+        b.save("t:a")
+        val needsLink = DownloadNoticeModel.items(emptyList(), listOf(mapOf<String, Any?>("id" to "x", "state" to "needs_link")), emptyList())
+        assertTrue(needsLink.single().errored)
+        assertEquals(1, b.observe(needsLink, false, 1)!!.stopped)
     }
 
     @Test fun aFinishedSeedWaitingOnARuleDoesNotHoldTheBatch() {
@@ -744,6 +756,19 @@ class NoticeFollowTest {
         // A link download at 100% may still be checking its file: it keeps its notice until it is really done.
         val checking = item("d:c").copy(done = 100, total = 100)
         assertEquals(setOf("d:c"), NoticeFollow.effective(listOf(checking), setOf("d:c"), emptySet(), false))
+    }
+
+    @Test fun onePerDownloadTakesTheFirstFiveInRowOrderAndSkipsSwipedAndEnded() {
+        val items = (1..7).map { item("d:$it", added = it.toLong()) } +
+            item("d:q", p = DownloadNoticeModel.Phase.QUEUED) +
+            item("d:err", errored = true) +
+            item("t:seed", p = DownloadNoticeModel.Phase.SEEDING)
+        val picked = NoticeFollow.pickEach(items, emptySet(), false)
+        assertEquals(5, picked.size)
+        // Downloading first, newest first on equal speed; the queued one is past the five.
+        assertEquals(listOf("d:7", "d:6", "d:5", "d:4", "d:3"), picked.map { it.key })
+        assertEquals(false, NoticeFollow.pickEach(items, setOf("d:7"), false).any { it.key == "d:7" })
+        assertEquals(listOf("d:q"), NoticeFollow.pickEach(items.filter { it.key == "d:q" || it.key == "t:seed" || it.key == "d:err" }, emptySet(), false).map { it.key })
     }
 
     @Test fun bigNeedsTheSwitchAKnownSizeOverOneGibAndNoOptOut() {

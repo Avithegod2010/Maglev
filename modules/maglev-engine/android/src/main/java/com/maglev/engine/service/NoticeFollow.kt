@@ -66,6 +66,14 @@ object NoticeFollow {
             .take(MAX_SHOWN)
 
     /**
+     * One per download: the first [MAX_SHOWN] unfinished items in the rows' order, each with a notice of its own. The
+     * user's follows and the big rule don't apply in this mode (they are kept for when the user switches back); a
+     * notice swiped away stays away until the item ends, as a followed one does.
+     */
+    fun pickEach(items: List<Item>, dismissed: Set<String>, initGivenUp: Boolean): List<Item> =
+        DownloadNoticeModel.inRowOrder(items.filter { hasChildPhase(it, initGivenUp) && it.key !in dismissed }).take(MAX_SHOWN)
+
+    /**
      * The keys that may stay stored: still in the list and not finished, failed or seeding. [hold] are keys the list
      * shows in a state the model has no phase for (a torrent being moved), which is not an end.
      */
@@ -125,6 +133,9 @@ object NoticeFollow {
 
     /** The notice was swiped away: a "not now". The stored follow stays. */
     fun dismiss(key: String) = synchronized(lock) { dismissed.add(key) }
+
+    /** One per download's children this poll. Call after [onPoll], which forgets the swipes of items that ended. */
+    fun eachNow(items: List<Item>, initGivenUp: Boolean): List<Item> = synchronized(lock) { pickEach(items, dismissed, initGivenUp) }
 
     /** What the menu's switch shows: every unfinished item that is followed, the big rule included. */
     fun effectiveNow(c: Context, items: List<Item>): Set<String> = synchronized(lock) {

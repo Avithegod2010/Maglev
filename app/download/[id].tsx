@@ -124,7 +124,9 @@ export default function DownloadScreen() {
   // An id that is not in the list (removed, or a stale link) shows the missing state below.
   const d = useMemo(() => downloads.find((x) => x.id === id) ?? null, [downloads, id]);
   // Show in notifications only makes sense until the download is done or has stopped for good.
-  const canFollow = d != null && d.state !== 'finished' && d.state !== 'error' && d.state !== 'needs_link';
+  // One per download gives every download its own notification, so the switch has nothing to do there.
+  const canFollow =
+    settings.notifications.downloads !== 'each' && d != null && d.state !== 'finished' && d.state !== 'error' && d.state !== 'needs_link';
   const [followed, setFollowed] = useFollowToggle(d ? `d:${d.id}` : null, moreOpen && canFollow);
 
   // A new page for another download starts with a clean field.
