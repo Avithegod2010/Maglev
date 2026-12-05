@@ -4796,6 +4796,15 @@ mod tests {
         let snap = d.snapshots();
         let by = |n: &str| snap.iter().find(|s| s["name"] == n).unwrap().clone();
         assert_eq!(by("b.bin")["stats"], json!({ "format": "mp3" }));
+        // A fractional length is rounded, and a negative or non-numeric one is dropped; none of them fails the add.
+        d.add("http://127.0.0.1:9/d.bin", r#"{"paused":true,"stats":{"via":"video","duration_sec":212.7}}"#).unwrap();
+        d.add("http://127.0.0.1:9/e.bin", r#"{"paused":true,"stats":{"via":"video","duration_sec":-5}}"#).unwrap();
+        d.add("http://127.0.0.1:9/f.bin", r#"{"paused":true,"stats":{"via":"video","duration_sec":"long"}}"#).unwrap();
+        let snap = d.snapshots();
+        let by = |n: &str| snap.iter().find(|s| s["name"] == n).unwrap().clone();
+        assert_eq!(by("d.bin")["stats"], json!({ "via": "video", "duration_sec": 213 }));
+        assert_eq!(by("e.bin")["stats"], json!({ "via": "video" }));
+        assert_eq!(by("f.bin")["stats"], json!({ "via": "video" }));
         assert!(by("c.bin")["stats"].is_null());
         // The saved list never holds the secret query.
         let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap_or_default();

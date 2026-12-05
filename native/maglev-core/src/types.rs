@@ -112,7 +112,7 @@ pub struct StatsTag {
     pub via: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_seconds")]
     pub duration_sec: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch: Option<String>,
@@ -120,6 +120,13 @@ pub struct StatsTag {
     pub site: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_site: bool,
+}
+
+/// Reads a length in seconds from any JSON value. A whole or fractional positive number is rounded; anything else
+/// (negative, not a number, too big for the type) reads as absent. A stray stats value must never fail an add.
+fn lenient_seconds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_f64().filter(|f| f.is_finite() && *f >= 0.0 && *f < u64::MAX as f64).map(|f| f.round() as u64))
 }
 
 impl StatsTag {
