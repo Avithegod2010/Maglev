@@ -30,6 +30,27 @@ object NavRules {
      */
     fun trustedJump(gesture: Boolean, nthInGesture: Int, inputAgeMs: Long?): Boolean =
         gesture && nthInGesture == 0 && inputAgeMs != null && inputAgeMs in 0..JUMP_MS
+
+    /** A switch applies to the normalized sending site. A tap can vouch for a link, but never for its server hops. */
+    fun blocksRedirect(
+        sourceHost: String?,
+        destinationHost: String?,
+        blockedHosts: Set<String>,
+        serverRedirect: Boolean,
+        trustedTap: () -> Boolean,
+    ): Boolean =
+        RegistrableHost.siteOf(sourceHost) in blockedHosts &&
+            !RegistrableHost.sameSite(sourceHost, destinationHost) &&
+            (serverRedirect || !trustedTap())
+
+    /** An automatic app handoff leaves the site even when the app link has no host. */
+    fun blocksAppRedirect(
+        sourceHost: String?,
+        blockedHosts: Set<String>,
+        serverRedirect: Boolean,
+        trustedTap: () -> Boolean,
+    ): Boolean =
+        RegistrableHost.siteOf(sourceHost) in blockedHosts && (serverRedirect || !trustedTap())
 }
 
 /** User activation since the previous history entry. Main thread only. */

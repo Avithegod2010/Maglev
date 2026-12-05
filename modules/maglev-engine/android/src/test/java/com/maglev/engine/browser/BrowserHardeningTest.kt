@@ -22,6 +22,54 @@ class BrowserHardeningTest {
         assertTrue(DownloadRules.tapped(100L, 1, true))
     }
 
+    @Test fun redirectSwitchBlocksServerHopsAndUntappedCrossSiteJumps() {
+        val blocked = setOf("example.com")
+        assertTrue(NavRules.blocksRedirect("m.example.com", "elsewhere.test", blocked, true) {
+            error("A server hop must not spend the tap")
+        })
+        assertTrue(NavRules.blocksRedirect("www.example.com", "elsewhere.test", blocked, false) { false })
+        assertTrue(NavRules.blocksRedirect("www.m.example.com", "elsewhere.test", blocked, false) { false })
+        assertFalse(NavRules.blocksRedirect("example.com", "elsewhere.test", blocked, false) { true })
+    }
+
+    @Test fun redirectSwitchAppliesOnlyToTheSendingHostAndAnotherSite() {
+        val blocked = setOf("example.com")
+        val unexpectedTapCheck: () -> Boolean = { error("No redirect check for this navigation") }
+        assertFalse(NavRules.blocksRedirect("example.com", "m.example.com", blocked, false, unexpectedTapCheck))
+        assertTrue(NavRules.blocksRedirect("go.example.com", "elsewhere.test", blocked, true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("example.com", "go.example.com", blocked, true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("elsewhere.test", "example.com", blocked, true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("example.com", "elsewhere.test", emptySet(), true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect(null, "elsewhere.test", blocked, true, unexpectedTapCheck))
+        assertTrue(NavRules.blocksRedirect(HttpsFirst.hostOf("http://[::1]/"), "elsewhere.test", setOf("::1"), true, unexpectedTapCheck))
+    }
+
+    @Test fun redirectSwitchKeepsHostingServiceTenantsSeparate() {
+        val blocked = setOf("alice.github.io")
+        val noTap: () -> Boolean = { error("No tap check for a server hop") }
+        assertTrue(NavRules.blocksRedirect("go.alice.github.io", "bob.github.io", blocked, true, noTap))
+        assertFalse(NavRules.blocksRedirect("alice.github.io", "go.alice.github.io", blocked, true, noTap))
+        assertFalse(NavRules.blocksRedirect("bob.github.io", "elsewhere.test", blocked, true, noTap))
+    }
+
+    @Test fun automaticAppHandoffUsesTheSameSiteRule() {
+        val optedIn = setOf("example.com")
+        val unasked = { false }
+        val directTap = { true }
+        assertTrue(NavRules.blocksAppRedirect("go.example.com", optedIn, true) { error("Server hop used a tap") })
+        assertTrue(NavRules.blocksAppRedirect("example.com", optedIn, false, unasked))
+        assertFalse(NavRules.blocksAppRedirect("example.com", optedIn, false, directTap))
+        assertFalse(NavRules.blocksAppRedirect("example.com", emptySet(), true) { error("Unlisted site used a tap") })
+    }
+
+    @Test fun webFallbackReceivesAnIndependentSiteDecision() {
+        val optedIn = setOf("example.com")
+        val noTap = { error("An app fallback must not reuse the app tap") }
+        assertTrue(NavRules.blocksRedirect("example.com", "another.test", optedIn, true, noTap))
+        assertFalse(NavRules.blocksRedirect("example.com", "go.example.com", optedIn, true, noTap))
+        assertFalse(NavRules.blocksRedirect("example.com", "another.test", emptySet(), true, noTap))
+    }
+
     // ---- back ----
     @Test fun backLandsOnTheNearestUserEntry() {
         assertEquals(2, BackRules.steps(listOf(true, true, false, false), 3))

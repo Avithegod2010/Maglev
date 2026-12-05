@@ -23,6 +23,66 @@ require('node:module').registerHooks({
   },
 });
 const h = require('../utils/browser/hardening.ts');
+const { appendBlockedRedirect, redirectRows } = require('../utils/browser/blockedRedirects.ts');
+const { configuredSiteHosts, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock } = require('../utils/browser/siteRules.ts');
+
+{
+  const rules = { popupAllowHosts: ['video.test'], popupBlockHosts: ['news.test'], redirectBlockHosts: ['news.test', 'shop.test'] };
+  check('one settings list shows each configured address once', eq(configuredSiteHosts(rules), ['news.test', 'shop.test', 'video.test']));
+  check('resetting a pop-up override leaves other sites and redirect settings intact',
+    eq(popupOverridePatch(rules, 'news.test', 'default'), { popupAllowHosts: ['video.test'], popupBlockHosts: [] }));
+  check('a recorded block wins over an older pop-up allow entry',
+    popupOverride({ ...rules, popupAllowHosts: ['news.test'] }, 'news.test') === 'block');
+  const covered = { popupAllowHosts: [], popupBlockHosts: ['example.com'] };
+  check('a parent pop-up block shows on its subdomain, and Allow there replaces it',
+    popupOverride(covered, 'login.example.com') === 'block' &&
+    eq(popupOverridePatch(covered, 'login.example.com', 'allow'), { popupAllowHosts: ['login.example.com'], popupBlockHosts: [] }) &&
+    popupOverride(popupOverridePatch(covered, 'login.example.com', 'allow'), 'login.example.com') === 'allow');
+  const { hostFromAddress } = require('../utils/browser/siteRules.ts');
+  check('an IPv6 site survives the trip through the settings route',
+    hostFromAddress('[::1]') === '::1' && hostFromAddress(hostFromAddress('[::1]')) === '::1' && hostFromAddress('host:8080') === 'host');
+}
+
+check('redirect settings group subdomains without grouping unrelated hosting tenants',
+  eq(['go.example.com', 'm.alice.github.io', 'bob.github.io', 'www.github.io', 'https://[::1]/'].map(redirectSiteKey),
+    ['example.com', 'alice.github.io', 'bob.github.io', 'www.github.io', '::1']));
+check('one site rule covers the site and every subdomain, with or without www and m',
+  eq(['example.com', 'other.example.com', 'm.example.com', 'www.m.example.com'].map(redirectSiteKey), Array(4).fill('example.com')) &&
+  eq(['www.m.example.com', 'm.example.com', 'WWW.Example.com.'].map(require('../utils/browser/popups.ts').normalizeSiteHost), Array(3).fill('example.com')));
+check('clearing a redirect rule only clears the selected site',
+  eq(setRedirectBlock(['alice.github.io', 'bob.github.io'], 'alice.github.io', false), ['bob.github.io']));
+
+{
+  const from = 'https://watch.example.com/video';
+  const first = { sourceUrl: from, url: 'https://accounts.example.net/sign-in', canOpenOnce: true };
+  const second = { sourceUrl: from, url: 'https://accounts.example.net/recover', canOpenOnce: true };
+  const app = { sourceUrl: from, url: 'example-app:open', canOpenOnce: false };
+  const original = appendBlockedRedirect([], first);
+  check('redirect chooser: repeated attempts from the same host keep the same choice object',
+    appendBlockedRedirect(original, { ...first, sourceUrl: from + '?step=2' }) === original);
+  const later = appendBlockedRedirect(appendBlockedRedirect(original, second), app);
+  const rows = redirectRows(later, 'Another app');
+  check('redirect chooser: new attempts append and distinguish two paths on one host',
+    later[0] === first && rows[1].attempt === second &&
+    eq(rows.map(({ title, detail }) => [title, detail]), [
+      ['accounts.example.net', '/sign-in'],
+      ['accounts.example.net', '/recover'],
+      ['Another app', undefined],
+    ]));
+  const fromSubdomain = { ...first, sourceUrl: 'https://go.example.com/' };
+  const twoSenders = redirectRows(appendBlockedRedirect(original, fromSubdomain), 'Another app');
+  check('redirect chooser: the same URL from two hosts keeps both exact sending hosts',
+    eq(twoSenders.map((row) => row.source), ['watch.example.com', 'go.example.com']) &&
+    twoSenders[0].key !== twoSenders[1].key);
+  let flood = [];
+  for (let i = 0; i < 100; i++) flood = appendBlockedRedirect(flood, { ...first, url: first.url + '?n=' + i });
+  check('redirect chooser: a page that keeps redirecting keeps only the latest attempts',
+    flood.length === 20 && flood[19].url.endsWith('?n=99') && appendBlockedRedirect(flood, flood[5]) === flood);
+  const alternative = { ...first, url: first.url + '?provider=mail#continue' };
+  check('redirect chooser: the same host and path keeps its differing address details',
+    eq(redirectRows([first, alternative], 'Another app').map((row) => row.detail),
+      ['/sign-in', '/sign-in?provider=mail#continue']));
+}
 
 // ---- 1. downloads ----
 check('no tap, no user load: not asked for', h.downloadTapped(null, 0, false) === false);
@@ -109,7 +169,7 @@ const view = strip(read('modules/maglev-engine/android/src/main/java/com/maglev/
 const store = strip(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MinerList.kt'));
 const screen = read('app/browser.tsx');
 check('kotlin: download event carries tapped, from the rule', /"tapped" to tapped/.test(view) && /DownloadRules\.tapped\(tapAge\(\), dlTapUses, pendingUserNav, /.test(view));
-check('kotlin: Back uses BackRules over a history list and goBackOrForward', /BackRules\.steps\(history\.flags\(\), webView\.copyBackForwardList\(\)\.currentIndex\)/.test(view) && /goBackOrForward\(-steps\)/.test(view));
+check('kotlin: Back uses BackRules over a history list and goBackOrForward', /BackRules\.steps\(history\.flags\(\), backForward\.currentIndex\)/.test(view) && /goBackOrForward\(-steps\)/.test(view));
 check('kotlin: history is recorded from doUpdateVisitedHistory, not for reloads', /if \(url != null && !isReload\) recordHistory\(url\)/.test(view));
 check('kotlin: canGoBack still comes from the WebView', /"canGoBack" to \(customView != null \|\| w\.canGoBack\(\)\)/.test(view));
 check('kotlin: https-first on typed loads and link or redirect navigations', /httpsTryFor\(url\)/.test(view) && /httpsTryFor\(url, request\.method/.test(view) && /if \(httpsFirst\) HttpsFirst\.upgrade\(url, fallbackHostsInUse\(\), method\)/.test(view));
@@ -146,6 +206,29 @@ check('kotlin: the crash rebuild resets history and the upgrade', /history\.clea
 check('screen: an untapped download does not open the save sheet', /if \(!opensSaveSheet\(e\.tapped\)\) \{[\s\S]{0,400}DOWNLOAD_HELD_NOTICE[\s\S]{0,200}return;/.test(screen));
 check('screen: the hint shows once per page and ends with the tray or a timer', /foundHintDue\(found\.length, data\.hint, trayOpen\)/.test(screen) && /FOUND_HINT_MS/.test(screen) && /d\.hint = 'idle'/.test(screen));
 check('event type has tapped', /tapped: boolean;/.test(read('modules/maglev-engine/src/MaglevBrowser.tsx')));
+const browserPrefs = read('utils/prefs/browser.ts');
+const browserProps = read('modules/maglev-engine/src/MaglevBrowser.tsx');
+const tab = read('components/browser/TabWebView.tsx');
+const browserModule = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
+check('redirect switch: saved preferences tolerate older data and reach the native view',
+  /strings\(o.redirectBlockHosts\)\.map\(redirectSiteKey\)/.test(browserPrefs) &&
+  /redirectBlockHosts=\{prefs.redirectBlockHosts\}/.test(screen) && /redirectBlockHosts=\{redirectBlockHosts\}/.test(tab) &&
+  /redirectBlockHosts\?: string\[\]/.test(browserProps) && browserModule.includes('Prop("redirectBlockHosts")'));
+const overrideStart = view.indexOf('override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest)');
+const overrideEnd = view.indexOf('override fun onReceivedError', overrideStart);
+const mainOverride = view.slice(overrideStart, overrideEnd);
+check('redirect switch: the main-frame callback stops the navigation and emits the site event',
+  /NavRules\.blocksRedirect[\s\S]+?stopSiteRedirect\([^\n]+"redirect"/.test(mainOverride) &&
+  /fun stopSiteRedirect[\s\S]+?emitBlocked\([^\n]+canOpenSiteRedirectOnce = canOpenOnce/.test(view));
+check('app links pass the redirect rule before app navigation can start',
+  /isAppScheme\(scheme\)[\s\S]+?NavRules\.blocksAppRedirect[\s\S]+?stopSiteRedirect\([^\n]+"app"[\s\S]+?handleAppNavigation/.test(mainOverride));
+check('both app-link entry points check a web fallback before loading it',
+  /fun openApp\([\s\S]+?blockAppFallback\(fallback, source\)[\s\S]+?"fallbackBlocked"/.test(view) &&
+  /fun handleAppNavigation\([\s\S]+?!blockAppFallback\(fb, source\)[\s\S]+?loadMain\(fb\)/.test(view) &&
+  /fun blockAppFallback\([\s\S]+?NavRules\.blocksRedirect[\s\S]+?stopSiteRedirect\(url, "redirect", source, canOpenOnce = true/.test(view));
+check('the main-frame filter receives the navigation state and the redirect rules share one tap decision',
+  /pendingUserNav = request\.hasGesture\(\)[\s\S]+?mainFrameRefusal\(uri, asked = pendingUserNav && !request\.isRedirect\)/.test(mainOverride) &&
+  (mainOverride.match(/trustTap\(/g) ?? []).length === 1);
 check('no mock browser engine emits download requests', !/onDownloadRequest|BrowserDownloadRequest/.test(read('modules/maglev-engine/src/MaglevMockEngine.ts')));
 
 // ---- 4. mining list ----
