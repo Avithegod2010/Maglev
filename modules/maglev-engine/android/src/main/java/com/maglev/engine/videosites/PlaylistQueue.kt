@@ -73,7 +73,7 @@ object PlaylistQueue {
 
     /**
      * `videoQueueStart`: writes the queue to disk (synced) before it answers, then starts it. [spec] is
-     * `{title, pageUrl, quality, audio?, folder?, signIn?, usedSite?, useAccount?, entries: [{id, title, url, kind?}]}` with only the picked
+     * `{title, pageUrl, quality, audio?, folder?, signIn?, usedSite?, useAccount?, entries: [{id, title, url, kind?: photo|video}]}` with only the picked
      * entries. `signIn` is `auto` or `off` and is kept with the queue. `useAccount` (Choose videos' "Use my account for these
      * N videos") writes a grant for this queue and `usedSite` before the queue is written (`YouStart(yes)`); without a
      * `usedSite` it is refused and nothing is written.
@@ -103,8 +103,8 @@ object PlaylistQueue {
                 .put("title", (e["title"] as? String) ?: "")
                 .put("url", url)
                 .put("result", "waiting")
-            // A photo in a queue of a post's photos and videos ("All"): saved as the photo, whatever the queue's quality.
-            if (e["kind"] == "photo") entry.put("kind", "photo")
+            // In a queue of a post's photos and videos ("All"): a photo is saved as the photo whatever the queue's quality, and a video under its own title.
+            (e["kind"] as? String)?.takeIf { it == "photo" || it == "video" }?.let { entry.put("kind", it) }
             arr.put(entry)
         }
         if (arr.length() == 0) return Json.failure("INVALID_ARGUMENT", "Pick at least one video.")
@@ -469,11 +469,13 @@ object PlaylistQueue {
                 val fresh = VideoWork.load(c, qid) ?: return
                 if (fresh.optString("state") != "running") return
                 val folder = q.optString("folder").ifEmpty { null }
+                // A video of a post's photos and videos (All) is named by the title the screen gave it, with its place in the post, like its photos.
+                val named = if (e.optString("kind") == "video") e.optString("title").ifEmpty { null } else null
                 val res = if (audio != null) {
                     AudioAdd.add(info, audio, url, folder, cover)
                 } else {
                     val row = option!!
-                    if (row.stream != null) VideoStreams.add(info, row, url, folder) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder))
+                    if (row.stream != null) VideoStreams.add(info, row, url, folder) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, named))
                 }
                 val x = entries(fresh).first { it.optString("id") == eid }
                 when {

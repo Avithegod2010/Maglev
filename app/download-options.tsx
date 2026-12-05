@@ -456,11 +456,13 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       quality: all ? allQueueQuality(videoPrefs.streamQuality) : 'photo',
       ...folder,
       signIn: accountModeRef.current === 'off' ? 'off' : 'auto',
+      // The queue reads the post again for each item, so the account this read used travels as the queue's grant.
+      ...(accountSite && accountOn ? { usedSite: accountSite, useAccount: true } : {}),
       entries: items.map((it) => ({
         id: `${it.photo ? 'photo' : 'video'}-${it.position}`,
         title: `${base} ${it.position}`,
         url: photoPage(url, it.position, total),
-        ...(all && it.photo ? { kind: 'photo' as const } : {}),
+        ...(all ? { kind: it.photo ? ('photo' as const) : ('video' as const) } : {}),
       })),
     });
     if (res.ok) {
@@ -635,7 +637,6 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     );
   }
 
-  // ---------- Shared by Photo and the video form ----------
   const switchKinds = modeOptions(choices);
   // One kind is not a choice: a read with only one leaves the switch out.
   const switchControl =
@@ -691,7 +692,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     )
   ) : null;
 
-  // ---------- Photo ----------
+  // A post with photos (and maybe videos) has its own screen: it lists items to tick, not qualities to pick.
   if (itemMode) {
     const all = activeMode === 'all';
     const single = !all && photos.length === 1;

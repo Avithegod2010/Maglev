@@ -1571,8 +1571,12 @@ export interface VideoQueueRequest {
   usedSite?: string | null;
   /** "Use my account for these videos": Kotlin writes the queue's grant for `usedSite` before the queue. */
   useAccount?: boolean;
-  /** `kind: 'photo'` marks a photo in a queue of a post's photos and videos (All); it is saved as the photo whatever `quality` says. */
-  entries: { id: string; title: string; url: string; kind?: 'photo' }[];
+  /**
+   * In a queue of a post's photos and videos (All), `kind` says what an entry is: `'photo'` is saved as the photo
+   * whatever `quality` says, and `'video'` is saved under its `title` (the name you typed and its place in the post).
+   * Without `kind` an entry follows `quality` and the site's own title.
+   */
+  entries: { id: string; title: string; url: string; kind?: 'photo' | 'video' }[];
 }
 
 export type VideoQueueEntryResult =
