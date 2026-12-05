@@ -54,6 +54,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 |---|---|---|
 | `init(config)` | `nativeInit` | Idempotent. Result carries `streamPort`, `torrents` (how many torrents were loaded, a count) and, when the config was bad or the port was busy, `configWarning`. |
 | `shutdown()` | `nativeShutdown` | Flushes persistence, stops the session. |
+| `stopMaglev()` | `nativeShutdown` | The Stop Maglev row: the same path as the notification's Shut down (`shutdownFromNotification()`): stops the engine, remembers the stop, tells JS, closes the app's tasks. |
 | `restartEngine()` | `nativeShutdown` + `nativeInit` | `INVALID_STATE` while a restart is already running. |
 | `resolveMetadata(source, timeoutMs)` | `nativeResolveMetadata` | Magnet, `.torrent` URL, path, or a `file://` / `content://` address (Kotlin turns it into a path first; `addTorrent` takes the same). Doesn't add. `INVALID_SOURCE`, `METADATA_TIMEOUT`, `NETWORK`, `CANCELLED`. |
 | `getResolveActivity(infoHash)` | `nativeResolveActivity` | `{peersFound, dht, elapsedMs}` while a magnet resolves; `NOT_FOUND` otherwise. |

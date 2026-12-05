@@ -2900,6 +2900,15 @@ const ALL_SETTINGS: SettingEntry[] = [
     "App", { lead: ["stats","statistics"], route: "/stats" },
   ),
   e(
+    "settings-stop-maglev",
+    "Stop Maglev",
+    "settings",
+    "Settings",
+    ["stop", "shut down", "shutdown", "quit", "exit", "close", "kill", "turn off"],
+    undefined,
+    { route: "/settings" },
+  ),
+  e(
     "video-sites-page",
     "Video sites",
     "video-sites",

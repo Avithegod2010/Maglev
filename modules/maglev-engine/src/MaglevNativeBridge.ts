@@ -196,7 +196,7 @@ const USER_ACTION_METHODS: readonly string[] = [
   'runFeedCheckNow',
 ];
 export const READ_METHODS: readonly string[] = [
-  'shutdown', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
+  'shutdown', 'stopMaglev', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
   'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
@@ -524,6 +524,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
 
   public shutdown(): Promise<EngineResult> {
     return this.route('shutdown');
+  }
+  public stopMaglev(): Promise<EngineResult> {
+    return this.route('stopMaglev');
   }
   public resolveMetadata(source: string, timeoutMs: number): Promise<EngineResult<Metadata>> {
     return this.route('resolveMetadata', source, timeoutMs);

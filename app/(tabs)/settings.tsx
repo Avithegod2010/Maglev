@@ -26,6 +26,7 @@ import { tipsCopy } from '../../constants/tipsCopy';
 import { debridSettingsCopy } from '../../constants/debridSettingsCopy';
 import { hubValue, useDebridAccounts } from '../../utils/debridAccounts';
 import { debridOn } from '../../utils/debridAdd';
+import { StopMaglevDialog, StopMaglevRow } from '../../components/settings/StopMaglev';
 import { SettingsSearchField, SettingsSearchResults } from '../../components/settings/SettingsSearch';
 
 const ACCENT_LABEL = {
@@ -176,6 +177,7 @@ export default function SettingsIndex() {
   const [linkPrefs] = useLinkDownloadPrefs();
   const [subtitles] = useSubtitleSettings();
   const [query, setQuery] = useState('');
+  const [stopOpen, setStopOpen] = useState(false);
   // Coming back from a result: empty field, no keyboard, so one Back press leaves as expected.
   useFocusEffect(
     useCallback(() => {
@@ -342,9 +344,15 @@ export default function SettingsIndex() {
                 ))}
               </Card>
             </View>
+            <View style={styles.section}>
+              <Card>
+                <StopMaglevRow onPress={() => setStopOpen(true)} />
+              </Card>
+            </View>
           </>
         )}
       </ScrollView>
+      <StopMaglevDialog visible={stopOpen} onClose={() => setStopOpen(false)} />
       <BottomFade hidden={atEnd} />
       {!hintSeen && !atEnd ? <MoreBelowPill onPress={scrollDown} /> : null}
     </Screen>
