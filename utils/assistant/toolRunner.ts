@@ -20,7 +20,7 @@ import type {
 } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { ADMISSION_RESERVE_BYTES, admissionFree, admit, pendingNeedOf } from '../admission.ts';
 import type { AdmissionOutcome } from '../admission.ts';
-import { buildMagnet, infoHashFromMagnet, normalizeInfoHash } from '../search/magnet.ts';
+import { buildMagnet, infoHashFromMagnet, normalizeInfoHash, withTorrentSource } from '../search/magnet.ts';
 import { browseArgsFromQuery, collapseWorks, filterForBrowse, orderBrowse, workKey } from '../search/browse.ts';
 import type { BrowseKind, BrowseOrder, BrowsePeriod } from '../search/browse.ts';
 import { riskySources } from '../search/safety.ts';
@@ -1057,7 +1057,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     ctx.progress(lookText, 'running');
 
     if (stored.merged.directUrl && !stored.merged.magnet) return fail('source_error', 'This result is a plain file, not a torrent, so it can\'t be opened here. Add it from Search.');
-    if (!stored.magnet && stored.merged.magnet) stored.magnet = stored.merged.magnet;
+    if (!stored.magnet && stored.merged.magnet) stored.magnet = withTorrentSource(stored.merged.magnet, stored.merged.torrentUrl);
     if (stored.magnet && !stored.realHash) {
       // A magnet from the result list must name the hash the result is keyed by.
       const claimed = infoHashFromMagnet(stored.magnet);

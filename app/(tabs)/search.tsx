@@ -13,6 +13,8 @@ import { SKELETON_FIRST_COUNT, SKELETON_MORE_COUNT, SkeletonRows } from '../../c
 import { seenRowCount, stableOrder } from '../../components/search/stableOrder';
 import { prefetchAllowed } from '../../components/search/prefetch';
 import { magnetHash, metadataPrefetch } from '../../components/search/metadataCache';
+import { withTorrentSource } from '../../utils/search/magnet';
+import { noteAddedFrom } from '../../utils/search/addedFrom';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { debridOn, effectiveDefault, peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 import { useTabPrefs } from '../../components/tabs/tabPrefsStore';
@@ -371,6 +373,7 @@ export default function SearchScreen() {
         const ready = cached ? { ...r, magnet: cached } : await resolveResult(r, wait.signal);
         if (!r.magnet && !cached && ready.magnet) resolvedMagnets.current.set(r.infoHash, ready.magnet);
         // Stats: remember which source this came from for when it finishes.
+        noteAddedFrom(r.infoHash, { pageUrl: r.detailUrl, torrentUrl: r.torrentUrl });
         noteOrigin(ready.magnet, { source: r.sources?.[0] ?? r.providerId, category: (r.category ?? category) === 'all' ? null : (r.category ?? category) });
         // With a debrid default (or one that can't be used now, or accounts not known yet) the one-tap add would reach
         // peers before the user chose: Add torrent makes that choice.
@@ -554,7 +557,7 @@ export default function SearchScreen() {
     [peersFirst, settings.network.wifiOnly, telemetry.torrents, downloads],
   );
   const top = shown[0];
-  const topMagnet = top && top.magnet && !isAdded(top.infoHash) ? top.magnet : null;
+  const topMagnet = top && top.magnet && !isAdded(top.infoHash) ? withTorrentSource(top.magnet, top.torrentUrl) : null;
   const topKey = topMagnet ? magnetHash(topMagnet) : null;
   useEffect(() => {
     if (!topKey || !topMagnet || !netOk) return;
