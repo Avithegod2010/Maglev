@@ -579,7 +579,13 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
-            val err = if (c == null) "Module is not attached" else Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
+            val err = if (c == null) "Module is not attached" else if (channel == "problems") {
+                // The channel is made on first use; the settings page for one that doesn't exist yet would be empty.
+                com.maglev.engine.videosites.VideoNotices.ensureChannel(c)
+                Notifications.openChannelSettings(c, com.maglev.engine.videosites.VideoNotices.CH_PROBLEMS)
+            } else {
+                Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
+            }
             promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
         }
         AsyncFunction("requestLegacyStorage") { promise: Promise ->
@@ -1011,6 +1017,12 @@ class MaglevEngineModule : Module() {
                 if (r["ok"] == true) com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(it, id)
                 r
             }
+        }
+
+        // Undo on the share's bar and Cancel on a live job's banner: the job goes at any state, and a video it added
+        // moments ago goes with it.
+        AsyncFunction("videoWorkCancel") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.VideoJobs.cancel(it, id) }
         }
 
         // "Try these with my account" on a queue that is done: one grant per site the entries need, then the queue runs again.

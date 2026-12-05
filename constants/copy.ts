@@ -880,6 +880,17 @@ export const quickShareCopy = {
     `Not enough space. Free up ${shortfall} to download this.${othersPending ? ' Your other downloads are using the rest.' : ''}`,
   /** Mirrored in share/QuickShareText.kt someKept. */
   someKept: (kept: number, total: number) => `Added ${kept} of ${total} files. The rest couldn't be read.`,
+  /**
+   * The bar a share shows with Download right away on (share/QuickShareBar.kt): "Adding to Maglev" with Undo and Open,
+   * its muted line is the site and what will be saved (`video.upTo`, the audio format), never a claim about the video.
+   */
+  bar: {
+    startsLater: 'It starts when you open the app.',
+    already: 'Already adding this video',
+    cancelled: 'Cancelled',
+    undo: 'Undo',
+    open: 'Open',
+  },
   /** The Quick card for a video link (share/QuickVideoFlow.kt) and its background job's notices (VideoJobs.kt). */
   video: {
     experimental: 'Experimental',
@@ -905,6 +916,16 @@ export const quickShareCopy = {
     tooLongBody: "Try again, or open it in Maglev's browser.",
     noSpaceTitle: 'Not enough space for this video',
     alreadyBody: "It's in Transfers.",
+    /** A background job whose add the engine refused because the download folder can't be written. */
+    storageTitle: "Maglev can't save to your download folder",
+    storageBody: 'Pick the folder again in Storage settings.',
+    openStorage: 'Open storage settings',
+    show: 'Show',
+    /** Under the quality chips when Download right away is on and Video quality is Ask each time; Change opens the setting. */
+    askHint: 'You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites.',
+    change: 'Change',
+    /** Under the title when Download right away is on but notifications are off, so the card opened. */
+    needsNotifications: 'Download right away needs notifications. Turn them on in Settings.',
     upTo: (quality: string) => `Up to ${quality === '720p' ? '720p' : '1080p'}`,
     postVideos: (n: number) => `This post has ${n} videos. Maglev saves the first.`,
     tooLong: (host: string) => `${host} took too long to answer`,
@@ -1517,6 +1538,8 @@ export const PLAYLIST_COPY = {
   jobReading: 'Reading the video…',
   jobAdding: 'Adding to Maglev',
   jobFailedTitle: "Couldn't add the video",
+  /** On a job's banner while it waits, reads or adds: stops it. */
+  cancelJob: 'Cancel',
 } as const;
 
 // region sign-in
@@ -1719,6 +1742,20 @@ export const RELINK = {
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
+} as const;
+
+/** Settings › Video sites: "When you share a link", the first card on the page. */
+export const videoSitesCopy = {
+  shareAction: {
+    label: 'When you share a link',
+    card: 'Show the card',
+    download: 'Download right away',
+    captionCard: 'The card shows what you shared. Pick a quality or tap Download.',
+    captionDownload: 'Video links start downloading with the settings below. A playlist still opens the card.',
+    captionAsk: 'Video quality is set to Ask each time, so video links still open the card. Pick a quality below to skip it.',
+    captionNoNotifications: "Maglev needs notifications to tell you when a download can't start, so the card still opens.",
+    turnOnNotifications: 'Turn on notifications',
+  },
 } as const;
 
 /** Needs your choice when a bigger file with the same name is already in the torrent's folder. Adding it there would cut that file short. */
