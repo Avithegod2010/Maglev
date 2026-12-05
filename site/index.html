@@ -119,11 +119,19 @@
       "screenshot": [
         {
           "@type": "ImageObject",
-          "url": "https://harshdayal.dev/maglev/assets/screens/browser-1080.webp",
+          "url": "https://harshdayal.dev/maglev/assets/screens/ad-blocker-1080.webp",
           "width": 1080,
           "height": 2400,
-          "caption": "Save videos from any page",
-          "description": "Maglev's browser with the Files tray open: 9 files found on the page, including a video stream (sintel.m3u8, HLS), a WebM trailer, images, a PDF and an audio file, with filters for All, Video and Audio."
+          "caption": "Browse without the ads",
+          "description": "Maglev's browser with Site settings open for news.example.org: Blocking on this site is switched on with 27 blocked on this page, and pop-ups set to Ask."
+        },
+        {
+          "@type": "ImageObject",
+          "url": "https://harshdayal.dev/maglev/assets/screens/quality-1080.webp",
+          "width": 1080,
+          "height": 2400,
+          "caption": "Pick quality, then save",
+          "description": "Add a link for Big Buck Bunny: quality choices 1080p (about 255 MB, selected), 720p, 480p and 360p, Audio only, and a Start button."
         },
         {
           "@type": "ImageObject",
@@ -139,7 +147,7 @@
           "width": 1080,
           "height": 2400,
           "caption": "Search many sites at once",
-          "description": "Search results for open movie: 5 of 5 sources answered with 23 results, sorted by most seeders, each with size, seeders, peers, age and the sources it came from."
+          "description": "Search results for blender open movie: 38 results sorted by Best match, each with size, seeders, peers, age and the sources it came from."
         },
         {
           "@type": "ImageObject",
@@ -147,7 +155,7 @@
           "width": 1080,
           "height": 2400,
           "caption": "See every download",
-          "description": "The Transfers tab: total download and upload speed, a Pause all button, filters for Downloading and Seeding, and downloads with progress, time left and speed, one of them done."
+          "description": "The Transfers tab: filters for All, Downloading and Seeding, three downloads with progress, time left and speed, a torrent seeding and a finished video."
         },
         {
           "@type": "ImageObject",
@@ -155,7 +163,7 @@
           "width": 1080,
           "height": 2400,
           "caption": "Get new releases automatically",
-          "description": "The Feeds tab: 3 feeds with 6 new items, auto-download rules for Blender Studio and Debian releases, and new items with size, age and a download or done mark."
+          "description": "The Feeds tab: 5 feeds with 4 new items, Mark all seen and Auto-download rules, and new releases with size, age and a download or done mark."
         },
         {
           "@type": "ImageObject",
@@ -164,6 +172,14 @@
           "height": 2400,
           "caption": "An assistant that asks first",
           "description": "The assistant: a request to find Sintel in 4K and check it fits, its answer, and an Add torrent card with size and space left, waiting on Add or Not now."
+        },
+        {
+          "@type": "ImageObject",
+          "url": "https://harshdayal.dev/maglev/assets/screens/subtitles-1080.webp",
+          "width": 1080,
+          "height": 2400,
+          "caption": "Subtitles in one tap",
+          "description": "The Subtitles sheet for Sintel.2010.1080p.mkv: Spanish picked, the first result marked Fits this file, three more releases, and a Download Spanish subtitle button."
         }
       ],
       "author": {
@@ -592,24 +608,31 @@
     <h2 id="features-title" class="h2">What Maglev does</h2>
     <p class="section-lede">One Android app for video sites, multi-part web files, an ad-blocking browser, streams, torrents, debrid services, subtitles and feeds.</p>
     <div class="ft-list">
-    <article class="ft plain" id="video-sites">
+    <article class="ft" id="video-sites">
       <div class="ft-text">
         <h3>Video links from YouTube, Instagram, X and more</h3>
         <p>Share a video page from YouTube, Instagram, X, TikTok, SoundCloud and many more sites, and a card opens right away, over the app you were in. Tap Download for your usual quality, or More options for up to 8 qualities, Audio only, the sound language and subtitles. A playlist link lets you tick the videos you want.</p>
+        <ul class="specs">
+          <li>Pick a video quality up to 4K, or save Audio only as Best quality, Original, Opus, M4A or MP3, choosing the bitrate from a list that shows each size</li>
+          <li>Paste a playlist link and tick the videos you want, each shown with its picture, and Maglev queues the ticked ones</li>
+          <li>An MP3 or Opus file gets title, uploader and cover art, and the site's subtitles can save next to the video</li>
+          <li>Save the photos of an Instagram post at full size with the Photo choice. A post with photos and videos opens on All, and you can tick just the items you want</li>
+          <li>A link from any site yt-dlp can read is tried, not only the big ones</li>
+          <li>Pick the sound language when a video has dubs, in its original language or your phone's</li>
+          <li>A slow or stuck download can take another link: Change link keeps the file and carries on from where it stopped</li>
+          <li>Joins separate video and sound files automatically on your phone</li>
+          <li>Long-press a video in Maglev's browser and tap Download this video</li>
+          <li>Updates yt-dlp on its own once a day on Wi-Fi, with checksum checks and automatic rollback if a new build fails</li>
+          <li>Videos that need your account: sign in to the site in Maglev's browser, or import a cookies.txt file. Your account is used only for the sites you list</li>
+        </ul>
       </div>
-      <ul class="specs cols">
-        <li>Pick a video quality up to 4K, or save Audio only as Best quality, Original, Opus, M4A or MP3, choosing the bitrate from a list that shows each size</li>
-        <li>Paste a playlist link and tick the videos you want, each shown with its picture, and Maglev queues the ticked ones</li>
-        <li>An MP3 or Opus file gets title, uploader and cover art, and the site's subtitles can save next to the video</li>
-        <li>Save the photos of an Instagram post at full size with the Photo choice. A post with photos and videos opens on All, and you can tick just the items you want</li>
-        <li>A link from any site yt-dlp can read is tried, not only the big ones</li>
-        <li>Pick the sound language when a video has dubs, in its original language or your phone's</li>
-        <li>A slow or stuck download can take another link: Change link keeps the file and carries on from where it stopped</li>
-        <li>Joins separate video and sound files automatically on your phone</li>
-        <li>Long-press a video in Maglev's browser and tap Download this video</li>
-        <li>Updates yt-dlp on its own once a day on Wi-Fi, with checksum checks and automatic rollback if a new build fails</li>
-        <li>Videos that need your account: sign in to the site in Maglev's browser, or import a cookies.txt file. Your account is used only for the sites you list</li>
-      </ul>
+      <figure class="phone">
+        <picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/quality-540.avif 540w, /maglev/assets/screens/quality-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/quality-540.webp 540w, /maglev/assets/screens/quality-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/quality-540.webp" srcset="/maglev/assets/screens/quality-540.webp 540w, /maglev/assets/screens/quality-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Add a link for Big Buck Bunny: quality choices 1080p (about 255 MB, selected), 720p, 480p and 360p, Audio only, and a Start button." loading="lazy" decoding="async">
+        </picture>
+      </figure>
     </article>
     <article class="ft flip" id="transfers">
       <div class="ft-text">
@@ -635,7 +658,7 @@
         <picture>
           <source type="image/avif" srcset="/maglev/assets/screens/transfers-540.avif 540w, /maglev/assets/screens/transfers-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
           <source type="image/webp" srcset="/maglev/assets/screens/transfers-540.webp 540w, /maglev/assets/screens/transfers-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
-          <img src="/maglev/assets/screens/transfers-540.webp" srcset="/maglev/assets/screens/transfers-540.webp 540w, /maglev/assets/screens/transfers-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="The Transfers tab: total download and upload speed, a Pause all button, filters for Downloading and Seeding, and downloads with progress, time left and speed, one of them done." loading="lazy" decoding="async">
+          <img src="/maglev/assets/screens/transfers-540.webp" srcset="/maglev/assets/screens/transfers-540.webp 540w, /maglev/assets/screens/transfers-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="The Transfers tab: filters for All, Downloading and Seeding, three downloads with progress, time left and speed, a torrent seeding and a finished video." loading="lazy" decoding="async">
         </picture>
       </figure>
     </article>
@@ -658,9 +681,9 @@
       </div>
       <figure class="phone">
         <picture>
-          <source type="image/avif" srcset="/maglev/assets/screens/browser-540.avif 540w, /maglev/assets/screens/browser-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
-          <source type="image/webp" srcset="/maglev/assets/screens/browser-540.webp 540w, /maglev/assets/screens/browser-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
-          <img src="/maglev/assets/screens/browser-540.webp" srcset="/maglev/assets/screens/browser-540.webp 540w, /maglev/assets/screens/browser-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Maglev's browser with the Files tray open: 9 files found on the page, including a video stream (sintel.m3u8, HLS), a WebM trailer, images, a PDF and an audio file, with filters for All, Video and Audio." loading="lazy" decoding="async">
+          <source type="image/avif" srcset="/maglev/assets/screens/ad-blocker-540.avif 540w, /maglev/assets/screens/ad-blocker-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/ad-blocker-540.webp 540w, /maglev/assets/screens/ad-blocker-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/ad-blocker-540.webp" srcset="/maglev/assets/screens/ad-blocker-540.webp 540w, /maglev/assets/screens/ad-blocker-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Maglev's browser with Site settings open for news.example.org: Blocking on this site is switched on with 27 blocked on this page, and pop-ups set to Ask." loading="lazy" decoding="async">
         </picture>
       </figure>
     </article>
@@ -683,20 +706,27 @@
         </picture>
       </figure>
     </article>
-    <article class="ft plain" id="subtitles">
+    <article class="ft" id="subtitles">
       <div class="ft-text">
         <h3>Subtitles for single videos or whole seasons</h3>
         <p>Tap Find subtitles on a finished download or any video inside a torrent, or turn on Get subtitles for new videos in Settings. Maglev checks 21 free sources with no account, and OpenSubtitles.com too if you add your own free key, then saves the subtitle next to the video so your player picks it up.</p>
+        <ul class="specs">
+          <li>Two broad sources (Gestdown and Subf2m) are on by default; 19 regional sources are switches in Settings</li>
+          <li>OpenSubtitles.com needs your own free API key (Settings → Subtitles → Add OpenSubtitles); signing in with a free account raises the limit from 5 to 20 downloads a day</li>
+          <li>Results appear live as sources answer, grouped as Fits this file, Probably fits and May be out of sync, with Pick now while still searching</li>
+          <li>Edit the search name right in the sheet (keeping the year), and merge matching releases across sources with automatic fallback</li>
+          <li>For multi-episode torrents, See all shows every episode and Use the best match saves clear matches in one tap</li>
+          <li>Three sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish, and OpenSubtitles); the rest match by name</li>
+          <li>Saved as &lt;video name&gt;.&lt;lang&gt;.srt (or .ass or .vtt), with Replace or Keep both if a file already exists</li>
+        </ul>
       </div>
-      <ul class="specs cols">
-        <li>Two broad sources (Gestdown and Subf2m) are on by default; 19 regional sources are switches in Settings</li>
-        <li>OpenSubtitles.com needs your own free API key (Settings → Subtitles → Add OpenSubtitles); signing in with a free account raises the limit from 5 to 20 downloads a day</li>
-        <li>Results appear live as sources answer, grouped as Fits this file, Probably fits and May be out of sync, with Pick now while still searching</li>
-        <li>Edit the search name right in the sheet (keeping the year), and merge matching releases across sources with automatic fallback</li>
-        <li>For multi-episode torrents, See all shows every episode and Use the best match saves clear matches in one tap</li>
-        <li>Three sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish, and OpenSubtitles); the rest match by name</li>
-        <li>Saved as &lt;video name&gt;.&lt;lang&gt;.srt (or .ass or .vtt), with Replace or Keep both if a file already exists</li>
-      </ul>
+      <figure class="phone">
+        <picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/subtitles-540.avif 540w, /maglev/assets/screens/subtitles-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/subtitles-540.webp 540w, /maglev/assets/screens/subtitles-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/subtitles-540.webp" srcset="/maglev/assets/screens/subtitles-540.webp 540w, /maglev/assets/screens/subtitles-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="The Subtitles sheet for Sintel.2010.1080p.mkv: Spanish picked, the first result marked Fits this file, three more releases, and a Download Spanish subtitle button." loading="lazy" decoding="async">
+        </picture>
+      </figure>
     </article>
     <article class="ft flip" id="search">
       <div class="ft-text">
@@ -713,7 +743,7 @@
         <picture>
           <source type="image/avif" srcset="/maglev/assets/screens/search-540.avif 540w, /maglev/assets/screens/search-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
           <source type="image/webp" srcset="/maglev/assets/screens/search-540.webp 540w, /maglev/assets/screens/search-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
-          <img src="/maglev/assets/screens/search-540.webp" srcset="/maglev/assets/screens/search-540.webp 540w, /maglev/assets/screens/search-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Search results for open movie: 5 of 5 sources answered with 23 results, sorted by most seeders, each with size, seeders, peers, age and the sources it came from." loading="lazy" decoding="async">
+          <img src="/maglev/assets/screens/search-540.webp" srcset="/maglev/assets/screens/search-540.webp 540w, /maglev/assets/screens/search-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Search results for blender open movie: 38 results sorted by Best match, each with size, seeders, peers, age and the sources it came from." loading="lazy" decoding="async">
         </picture>
       </figure>
     </article>
@@ -730,7 +760,7 @@
         <picture>
           <source type="image/avif" srcset="/maglev/assets/screens/feeds-540.avif 540w, /maglev/assets/screens/feeds-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
           <source type="image/webp" srcset="/maglev/assets/screens/feeds-540.webp 540w, /maglev/assets/screens/feeds-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
-          <img src="/maglev/assets/screens/feeds-540.webp" srcset="/maglev/assets/screens/feeds-540.webp 540w, /maglev/assets/screens/feeds-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="The Feeds tab: 3 feeds with 6 new items, auto-download rules for Blender Studio and Debian releases, and new items with size, age and a download or done mark." loading="lazy" decoding="async">
+          <img src="/maglev/assets/screens/feeds-540.webp" srcset="/maglev/assets/screens/feeds-540.webp 540w, /maglev/assets/screens/feeds-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="The Feeds tab: 5 feeds with 4 new items, Mark all seen and Auto-download rules, and new releases with size, age and a download or done mark." loading="lazy" decoding="async">
         </picture>
       </figure>
     </article>
@@ -762,7 +792,7 @@
         <li>Verified app updates: daily background check with signed release info, exact file hash check, resumable downloads and github.com fallback</li>
         <li>Search sources, subtitle sources, trackers and the filter lists update once a day on Wi-Fi without an app update</li>
         <li>OLED, Dim, Light and System themes, 8 accent colours, Clean, Retro and Mono font styles, 20 launcher icons, and customizable tabs</li>
-        <li>Local-only Stats with a Pixel City view by week, month or year, plus 73 built-in Tips in Settings</li>
+        <li>Local-only Stats with a Pixel City view by week, month or year, plus 76 built-in Tips in Settings</li>
         <li>Backup and restore in one file (settings, sources, feeds, bookmarks, transfers and optional stats; API keys are never exported)</li>
         <li>Save to Download/Maglev or any SAF folder, Quick Settings tile, Settings search, SOCKS5 proxy, IP blocklist, and a privacy-scrubbed debug log in About</li>
         <li>No analytics or ads SDKs</li>
