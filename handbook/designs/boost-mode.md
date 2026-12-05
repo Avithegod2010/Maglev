@@ -203,7 +203,7 @@ A patch to the vendored librqbit (`src/maglev_mobile.rs`, the peer adder and pee
 - **Private torrents are skipped** (the `private` flag). A private tracker may treat a second address it was never told about as account sharing.
 - **Seeding only** does not count as "something is downloading". A torrent that has finished never uses mobile data.
 - `set_network(0)` cancels mobile peers through the same registry as link parts (the relay closes the socket). Pieces in flight on them are re-requested from other peers; a piece is only kept after its hash checks out, so nothing half-written is kept. A finished torrent lets its mobile peers go within 5 seconds.
-- **Counts.** The torrent page shows **Peers** as `48/120 (6 on mobile data)`. Piece bytes from mobile peers go to the mobile side of the timing row whatever the default network is.
+- **Counts.** The torrent page shows **Peers** as `48/120`, with `6 on mobile data` on a small line under it. Piece bytes from mobile peers go to the mobile side of the timing row whatever the default network is, counted when their piece passes its check (a piece can arrive over several engine passes).
 
 Gains vary more than for links. A torrent limited by the swarm (few seeds, slow peers) gains nothing from a second line; a well-seeded torrent on slow Wi-Fi gains the most.
 

@@ -37,7 +37,7 @@ export function TorrentStats(p: TorrentStatsProps) {
           { label: 'Upload', value: formatSpeed(p.upBps), tint: colors.upload },
           { label: 'ETA', value: p.etaSecs > 0 ? formatEta(p.etaSecs) : '—' },
           { label: 'Ratio', value: p.ratio >= 0 ? p.ratio.toFixed(2) : '—' },
-          { label: 'Peers', value: mobile > 0 ? `${peers} ${networkCopy.boost.connectionsOnMobile(mobile)}` : peers },
+          { label: 'Peers', value: peers, note: mobile > 0 ? networkCopy.boost.connectionsOnMobile(mobile) : undefined },
           { label: 'Size', value: p.totalBytes > 0 ? formatBytes(p.totalBytes) : '—' },
         ]}
       />
