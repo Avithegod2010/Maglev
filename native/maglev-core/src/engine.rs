@@ -506,6 +506,9 @@ pub struct MaglevEngine {
     /// Last progress reading per torrent, to count downloaded bytes between passes. Not persisted: bytes already on
     /// disk at a restart are never counted.
     progress_seen: Mutex<HashMap<String, Option<u64>>>,
+    /// Last reading of each torrent's piece bytes from peers on mobile data (Boost), and those not yet verified, to
+    /// move them to the mobile side.
+    boost_seen: Mutex<HashMap<String, (u64, u64)>>,
     /// When each torrent that cannot get data last wrote its reachability line to logcat.
     peer_diag: Mutex<crate::peer_diag::PeerDiagLog>,
 }
@@ -878,6 +881,8 @@ impl MaglevEngine {
 
         // Half-written temp files of Maglev's own atomic writes that a kill left behind, once they are a day old.
         crate::meta::sweep_stale_tmp(&session_dir, std::time::Duration::from_secs(24 * 60 * 60));
+        // Boost's mobile data count lives next to the session; read before any download may spend from it.
+        crate::boost::init(&session_dir);
         let mut meta = MetaStore::load(&session_dir);
         let priorities = PriorityStore::load(&session_dir);
         let limits = LimitsStore::load(&session_dir);
@@ -942,6 +947,8 @@ impl MaglevEngine {
                 )
             })?;
         let handle = runtime.handle().clone();
+        // librqbit may add extra peers over mobile data through Boost's relay while Boost holds it.
+        crate::boost_torrent::install(handle.clone());
 
         let _ = librqbit::try_increase_nofile_limit();
 
@@ -1062,6 +1069,7 @@ impl MaglevEngine {
             debrid_task: Mutex::new(None),
             network_metered: AtomicBool::new(false),
             progress_seen: Mutex::new(HashMap::new()),
+            boost_seen: Mutex::new(HashMap::new()),
             peer_diag: Mutex::new(Default::default()),
         });
 
@@ -1144,15 +1152,16 @@ impl MaglevEngine {
             has_error: error.is_some(),
             resolving: false,
         });
-        let (down_bps, up_bps, peers_live, peers_seen, seeds_live) = match &stats.live {
+        let (down_bps, up_bps, peers_live, peers_seen, seeds_live, peers_mobile) = match &stats.live {
             Some(l) => (
                 l.download_speed.as_bytes(),
                 l.upload_speed.as_bytes(),
                 l.snapshot.peer_stats.live,
                 l.snapshot.peer_stats.seen,
                 Some(l.snapshot.peer_stats.live_seeders),
+                l.snapshot.peer_stats.live_mobile,
             ),
-            None => (0, 0, 0, 0, None),
+            None => (0, 0, 0, 0, None, 0),
         };
         // Byte totals from the per-file counts (exact), not librqbit's piece-sized totals, which read
         // "128 KB of 1.6 KB" for a small file kept out of a torrent with big pieces. While librqbit has
@@ -1215,6 +1224,7 @@ impl MaglevEngine {
             peers_live,
             peers_seen: Some(peers_seen),
             seeds_live,
+            peers_mobile,
             web_seeds: u32::try_from(h.web_seeds().len()).unwrap_or(u32::MAX),
             eta_secs,
             ratio,
@@ -1270,6 +1280,7 @@ impl MaglevEngine {
             peers_live: 0,
             peers_seen: Some(0),
             seeds_live: None,
+            peers_mobile: 0,
             web_seeds: 0,
             eta_secs: -1,
             ratio: if e.progress_bytes == 0 {
@@ -1333,6 +1344,7 @@ impl MaglevEngine {
             // Counted by the lookup `run_pending` registers for a magnet. No lookup, no number.
             peers_seen: self.resolves.snapshot(id).map(|a| a.peers_found),
             seeds_live: None,
+            peers_mobile: 0,
             web_seeds: 0,
             eta_secs: -1,
             ratio: 0.0,
@@ -3887,6 +3899,8 @@ impl MaglevEngine {
         let mut gave_up: Vec<String> = Vec::new();
         // Downloading torrents with no peer or no byte yet: candidates for the reachability log line.
         let mut stuck: Vec<String> = Vec::new();
+        // A torrent downloading that Boost may help (not private): Kotlin keeps mobile data up for it.
+        let mut boost_wanted = false;
 
         {
             let mut meta = self.meta.lock();
@@ -3967,8 +3981,20 @@ impl MaglevEngine {
                         let base = seen.entry(id.clone()).or_insert(None);
                         gained(base, downloading, stats.progress_bytes)
                     };
-                    m.timing.add_down(got, metered);
+                    // Bytes from Boost's mobile peers count as mobile data whatever the default network is.
+                    let boosted = {
+                        let now_mobile = h.live().map(|l| l.maglev_mobile_stats().0).unwrap_or(0);
+                        let mut seen = self.boost_seen.lock();
+                        crate::timing::mobile_share(seen.entry(id.clone()).or_default(), now_mobile, got)
+                    };
+                    m.timing.add_down(got - boosted, metered);
+                    m.timing.add_down(boosted, true);
                     m.timing.add_up(uploaded.saturating_sub(prev_uploaded), metered);
+                    if downloading
+                        && !h.with_metadata(|md| md.info.info().private).unwrap_or(true)
+                    {
+                        boost_wanted = true;
+                    }
                     m.timing.observe_finished(stats.finished, now);
                 }
                 let ratio = if stats.progress_bytes == 0 {
@@ -4054,6 +4080,7 @@ impl MaglevEngine {
                 meta.remove(&id);
             }
             self.progress_seen.lock().retain(|k, _| by_id.contains_key(k));
+            self.boost_seen.lock().retain(|k, _| by_id.contains_key(k));
 
             // A magnet that found no one for ten minutes stops looking and shows `no_peers`, so it
             // holds no work and the service can stop. A user pause is left alone.
@@ -4081,6 +4108,7 @@ impl MaglevEngine {
         }
         // After the meta lock: the diag log takes its own lock only to pick ids, then reads librqbit without it.
         self.log_peer_reach(&stuck, &by_id);
+        crate::boost_torrent::torrents_downloading(boost_wanted);
         for id in &gave_up {
             if let Some(t) = self.pending_tasks.lock().remove(id) {
                 t.abort();

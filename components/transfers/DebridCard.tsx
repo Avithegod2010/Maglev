@@ -46,7 +46,10 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
   const actions = debridActions(row);
   const action = debridRowButton(row);
   const statusOpts = useStatusOpts(`b:${job.id}`, totals.downBps, { hasRail: selectionMode || showFileIcon, hasPlay: false, hasAction: !!action && !selectionMode }, job.phase === 'downloading');
-  const status = debridStatus(row, etaLabel, blockCtx, { ...statusOpts, nowMs: Date.now() });
+  const baseStatus = debridStatus(row, etaLabel, blockCtx, { ...statusOpts, nowMs: Date.now() });
+  // Bytes are arriving from the debrid service right now.
+  const serving = job.phase === 'downloading' && totals.downBps > 0;
+  const status = serving && baseStatus.slot === 'speed' ? { ...baseStatus, bolt: true } : baseStatus;
   const bar = debridBar(row);
   const pct = Math.round(debridProgress(row) * 100);
   const run = (kind: DebridRowActionKind) => (kind === 'remove' ? onRemove?.(job.id) : onAction(row, kind));
@@ -88,7 +91,7 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
           <Text style={[styles.name, { minHeight: heights.name }]} numberOfLines={nameLines === 0 ? undefined : nameLines} ellipsizeMode="tail">
             {job.name || 'Torrent'}
           </Text>
-          <ProgressBar progress={bar.progress} tone={bar.tone} indeterminate={bar.indeterminate} decorative resetKey={job.id} />
+          <ProgressBar progress={bar.progress} tone={bar.tone} indeterminate={bar.indeterminate} decorative resetKey={job.id} flow={serving ? 'debrid' : null} />
           <StatusLine status={status} />
         </View>
       </PressableScale>

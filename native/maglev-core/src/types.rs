@@ -48,6 +48,8 @@ pub struct Snapshot {
     pub peers_seen: Option<u32>,
     /// Connected peers that have the whole torrent. `None` while there are no live stats.
     pub seeds_live: Option<u32>,
+    /// Of `peers_live`, the extra peers reached over mobile data for Boost (download only).
+    pub peers_mobile: u32,
     /// Web seeds (BEP 19) configured for the torrent, from `url-list`, `ws=` or added later. 0 when none.
     pub web_seeds: u32,
     pub eta_secs: i64,

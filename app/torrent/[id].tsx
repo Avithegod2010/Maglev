@@ -1044,6 +1044,7 @@ export default function TorrentDetailScreen() {
             ratio={snap.ratio}
             peersLive={snap.peersLive}
             peersSeen={snap.peersSeen}
+            peersMobile={snap.peersMobile}
             totalBytes={snap.totalBytes}
             timing={{
               activeSecs: snap.activeSecs,
