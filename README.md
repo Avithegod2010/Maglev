@@ -114,6 +114,8 @@ Share or paste a YouTube, Instagram Reels, or X (Twitter) link and Maglev resolv
 
 **Photos.** An Instagram post with photos has a **Photo** choice that saves each picture at full size. A post with photos and videos opens on **All**, which saves every photo and every video, and you can tick just the ones you want. A Reel is only ever Video or Audio.
 
+The same Photo choice works for photo posts on X, Bluesky, Pinterest, Flickr and Tumblr, with no sign-in or key. Videos are read first, so a video post still gives Video and Audio. Limits: Pinterest idea and carousel pins give only their cover; Flickr gives the largest public size, not the original; Tumblr gives its largest size and not every post can be read.
+
 Guides: [YouTube downloader for Android](https://harshdayal.dev/maglev/youtube-downloader-android) · [Instagram Reels downloader](https://harshdayal.dev/maglev/instagram-reels-downloader) · [X (Twitter) video downloader](https://harshdayal.dev/maglev/twitter-video-downloader)
 
 ---
@@ -177,7 +179,7 @@ Yes. Paste or share a link (including YouTube Shorts and public Reels/posts) and
 <details>
 <summary><strong>Can Maglev save photos?</strong></summary>
 
-Yes, from Instagram posts. Share or paste the post link and pick **Photo** to save the pictures at full size, one file each. A carousel lets you tick the photos you want. A post with photos and videos opens on **All**; you can switch to Video, Audio or Photo. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again.
+Yes, from Instagram, X, Bluesky, Pinterest, Flickr and Tumblr posts. Share or paste the post link and pick **Photo** to save the pictures at full size, one file each. A carousel lets you tick the photos you want. A post with photos and videos opens on **All**; you can switch to Video, Audio or Photo. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again. Other sites that are not on this list are tried but may not give photos.
 
 </details>
 
