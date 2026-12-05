@@ -1580,6 +1580,12 @@ mod tests {
             if cur["state"] == "finished" {
                 break cur;
             }
+            // The test stream is MPEG-TS, so it waits for Kotlin's MP4 rewrap; with no Kotlin here, report it
+            // failed and the download finishes as the `.ts` it downloaded.
+            if cur["state"] == "verifying" && cur["mux_needed"] == true {
+                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
+                continue;
+            }
             assert!(cur["state"] != "error", "stream failed: {cur}");
             assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
             tokio::time::sleep(Duration::from_millis(15)).await;
