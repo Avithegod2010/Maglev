@@ -425,7 +425,9 @@ object VideoJobs {
 
     private fun remember(jobId: String, downloadId: String) {
         val now = System.currentTimeMillis()
-        recentAdds.entries.removeIf { now - it.value.at !in 0 until RECENT_ADD_MS }
+        // Kept well past the Undo window: a tap that waited for the lock behind this add is still measured to the tap, so a
+        // record must not be dropped here the moment its window passes.
+        recentAdds.entries.removeIf { now - it.value.at > RECENT_ADD_MS * 4 }
         recentAdds[jobId] = RecentAdd(downloadId, now)
     }
 
