@@ -50,6 +50,23 @@ export interface ProxyConfig {
   remoteDns: boolean; // RFC 1928 address type 0x03 domain name resolution
 }
 
+/** Mobile data limits Boost offers, in MB (decimal: 1000 MB = 1 GB). */
+export const BOOST_LIMITS_MB: readonly number[] = [250, 500, 1000, 2000, 5000];
+export type BoostPeriod = 'day' | 'month';
+
+/** Boost: use Wi-Fi and mobile data together for link downloads. Off by default; the limit is always on. */
+export interface BoostSettings {
+  enabled: boolean;
+  limitMb: number;
+  period: BoostPeriod;
+  /** Day of the month the count restarts, 1-31. A day past the month's end means its last day. */
+  monthStartDay: number;
+  /** Boost pauses while the phone is not charging. */
+  chargingOnly: boolean;
+}
+
+export const DEFAULT_BOOST: BoostSettings = { enabled: false, limitMb: 1000, period: 'day', monthStartDay: 1, chargingOnly: false };
+
 export interface NetworkSettings {
   wifiOnly: boolean;
   /** Pause while the active network is not a VPN. */
@@ -72,6 +89,7 @@ export interface NetworkSettings {
   ipFilterEnabled: boolean;
   ipFilterRulesCount: number;
   ipFilterPath?: string;
+  boost: BoostSettings;
 }
 
 export interface BandwidthSettings {
@@ -275,6 +293,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     ipFilterEnabled: false,
     ipFilterRulesCount: 0,
     ipFilterPath: '',
+    boost: { ...DEFAULT_BOOST },
   },
   power: {
     downloadOnlyWhileCharging: false,

@@ -104,6 +104,9 @@ const MAP = {
   'file-doc': 'file-text',
   'file-app': 'android',
   'file-disc': 'target',
+  // Boost
+  boost: 'zap',
+  boostOff: 'zap-off',
   // browser
   lock: 'lock',
   forward: 'arrow-right',

@@ -7,6 +7,8 @@ export interface Stat {
   label: string;
   value: string;
   tint?: string;
+  /** A short line under the value, in small muted text that wraps, for a detail too long to fit beside it. */
+  note?: string;
 }
 
 // Rough character widths as a share of the font size, with a margin for wider fonts (Space Mono).
@@ -35,7 +37,7 @@ export function StatGrid({ stats, columns = 3 }: { stats: Stat[]; columns?: 2 | 
   return (
     <View style={styles.grid} onLayout={large ? (e) => setGridWidth(e.nativeEvent.layout.width) : undefined}>
       {stats.map((s) => (
-        <View key={s.label} style={[styles.cell, cols === 2 && styles.cellHalf]} accessible accessibilityLabel={`${s.label} ${s.value}`}>
+        <View key={s.label} style={[styles.cell, cols === 2 && styles.cellHalf]} accessible accessibilityLabel={`${s.label} ${s.value}${s.note ? ` ${s.note}` : ''}`}>
           {/* A label never breaks inside a word: at a large scale it shrinks a little instead (never below 70%). */}
           <Text style={styles.label} numberOfLines={large ? 1 : undefined} adjustsFontSizeToFit={large} minimumFontScale={0.7}>
             {s.label}
@@ -43,6 +45,7 @@ export function StatGrid({ stats, columns = 3 }: { stats: Stat[]; columns?: 2 | 
           <Text style={[styles.value, s.tint ? { color: s.tint } : null]} numberOfLines={large ? 2 : 1}>
             {s.value}
           </Text>
+          {s.note ? <Text style={styles.note}>{s.note}</Text> : null}
         </View>
       ))}
     </View>
@@ -65,4 +68,5 @@ const makeStyles = (c: ThemeColors) =>
     cellHalf: { flexBasis: '47%' },
     label: { ...type.body, fontSize: type.size.xs, color: c.textMuted, marginBottom: 2 },
     value: { ...type.monoBold, fontSize: type.size.md, color: c.text },
+    note: { ...type.body, fontSize: type.size.xs, color: c.textMuted, marginTop: 2 },
   });
