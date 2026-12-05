@@ -71,7 +71,8 @@ const TIMING_SAMPLES: usize = 20;
 pub(crate) enum Remembered {
     /// Prefer only: the encrypted try failed and the plain redial's handshake was accepted.
     PlainWorked,
-    /// Require only: the encrypted try failed after the socket opened.
+    /// Require only: the peer answered plain or hung up before sending its key, so the
+    /// address can't encrypt. Never for a timeout or a failure after the key.
     Refused,
 }
 
@@ -212,7 +213,7 @@ impl MseContext {
         }
     }
 
-    /// Require: the encrypted try failed after the socket opened.
+    /// Require: the peer answered plain or hung up before sending its key.
     pub(crate) fn refused(&self, addr: SocketAddr, now: Instant) {
         if self.policy == Policy::Require {
             self.memory.lock().put(addr, Remembered::Refused, now);
@@ -406,7 +407,7 @@ pub(crate) async fn connect_outgoing<D: Dial>(
         super::outgoing(read, write, &info_hash, &ia).map_err(Error::Anyhow),
     )
     .await;
-    let why = match result {
+    let (why, cannot_encrypt) = match result {
         Ok(OutgoingOutcome::Encrypted {
             read,
             write,
@@ -422,13 +423,20 @@ pub(crate) async fn connect_outgoing<D: Dial>(
                 plain_from_memory: false,
             });
         }
-        Ok(OutgoingOutcome::PlaintextPeer) => "peer answered plain".to_owned(),
-        Err(e) => format!("{e:#}"),
+        Ok(OutgoingOutcome::PlaintextPeer) => ("peer answered plain".to_owned(), true),
+        Ok(OutgoingOutcome::ClosedBeforeKey) => ("peer hung up before its key".to_owned(), true),
+        // A timeout, or a failure after the peer sent its key: an encrypting peer that no
+        // longer has this torrent, or a slow one. Not proof that the address can't encrypt,
+        // so it is left to the torrent's normal retry and never blocks the address for the
+        // other torrents.
+        Err(e) => (format!("{e:#}"), false),
     };
 
     if ctx.policy() == Policy::Require {
         debug!(?addr, "encrypted handshake failed, encryption required: {why}");
-        ctx.refused(addr, Instant::now());
+        if cannot_encrypt {
+            ctx.refused(addr, Instant::now());
+        }
         return Err(Error::EncryptionRefused);
     }
     debug!(?addr, "encrypted handshake failed, redialling plain: {why}");
