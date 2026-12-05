@@ -4,7 +4,7 @@ import Reanimated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, 
 import Svg, { Path } from 'react-native-svg';
 import { ICON_PATHS, ICON_VIEWBOX } from '../icons.generated';
 import { useTheme } from '../../context/ThemeContext';
-import { alpha, flowColors } from '../../constants/theme';
+import { alpha, flowColors, motion } from '../../constants/theme';
 import { useReduceMotion } from '../motion';
 
 /** Which look a moving bar wears: boost races Wi-Fi and mobile chevrons, debrid races white ones. */
@@ -19,8 +19,8 @@ const ZAP_PATH = (ICON_PATHS as Record<string, string>).boost ?? ZAP_FALLBACK;
 
 /** Chevron tiles: one chevron is 4 x 6 px in 2 px cells. Boost tiles are 16 px (Wi-Fi then mobile), debrid 12 px. */
 const SPEC = {
-  boost: { tile: 16, ms: 800, steps: 8 },
-  debrid: { tile: 12, ms: 600, steps: 6 },
+  boost: { tile: 16, ms: motion.loop.boostFlow, steps: 8 },
+  debrid: { tile: 12, ms: motion.loop.debridFlow, steps: 6 },
 } as const;
 
 function chevronPath(x: number): string {

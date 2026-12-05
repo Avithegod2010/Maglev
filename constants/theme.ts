@@ -323,6 +323,10 @@ export const motion = {
     dotStep: 160,
     /** One step of the Assistant's "working" squares. */
     step: 320,
+    /** One tile of Boost's Wi-Fi and mobile chevrons sliding along a bar. */
+    boostFlow: 800,
+    /** One tile of debrid's chevrons sliding along a bar. */
+    debridFlow: 600,
   },
   /** Ease-out cubic as a CSS-style bezier; the same curve as Easing.out(Easing.cubic). */
   easeOutBezier: [0.33, 1, 0.68, 1] as const,
