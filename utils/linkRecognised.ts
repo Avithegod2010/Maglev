@@ -21,10 +21,11 @@ export function recognisedLink(text: string): string | null {
   if (!/^https?:\/\//i.test(u)) return null;
   const host = hostOf(u);
   if (!/\.[a-z]{2,}$/i.test(host)) return null;
+  // Checked first: JioSaavn is also a video-site host now, but its pages are songs.
+  if (host === 'jiosaavn.com' || host.endsWith('.jiosaavn.com')) return recognisedCopy.song('JioSaavn');
   if (isVideoLink(u)) {
     const site = videoSiteName(u);
     if (site) return POST_SITES.has(site) ? recognisedCopy.post(site) : recognisedCopy.video(site);
   }
-  if (host === 'jiosaavn.com' || host.endsWith('.jiosaavn.com')) return recognisedCopy.song('JioSaavn');
   return recognisedCopy.other(host);
 }
