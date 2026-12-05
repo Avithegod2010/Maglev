@@ -60,6 +60,9 @@ pub struct DlRecord {
     /// listed one. Downloads the browser found, plain links and records from before this field are false.
     #[serde(default)]
     pub from_read: bool,
+    /// The caller's mark from the add (`origin` option). Records from before this field load as None.
+    #[serde(default)]
+    pub origin: Option<String>,
     /// Saves sound only. `None` for records from before this field and for adds that did not say: the app then tells
     /// sound by the extension. `Some(false)` would claim the record is not sound, which an old record can't know.
     #[serde(default)]
@@ -150,6 +153,7 @@ impl Default for DlRecord {
             lan_pinned: Vec::new(),
             page_url: None,
             from_read: false,
+            origin: None,
             sound: None,
             stats: None,
             stream: None,
