@@ -221,6 +221,11 @@ pub enum OutgoingOutcome<R, W> {
     /// The peer answered with a plaintext BitTorrent handshake within the
     /// sniff window. Abort MSE and redial plaintext on a fresh connection.
     PlaintextPeer,
+    /// The peer hung up before sending its public key. A plain-only peer does this when our
+    /// key arrives where it expected a handshake. An encrypting peer always answers the key
+    /// before it knows the torrent, so a failure after that point says nothing about whether
+    /// the address can encrypt, and is returned as an error instead.
+    ClosedBeforeKey,
 }
 
 /// The incoming gate said no: too many key exchanges at once or too fast.
@@ -327,7 +332,9 @@ where
     let mut first = Vec::with_capacity(96 + params.first_pad.len());
     first.extend_from_slice(&dh.public_key_bytes());
     first.extend_from_slice(&params.first_pad);
-    write.write_all(&first).await?;
+    if write.write_all(&first).await.is_err() {
+        return Ok(OutgoingOutcome::ClosedBeforeKey);
+    }
     trace!("sent MSE Ya + PadA, probing responder");
 
     // A plaintext peer that speaks first sends `\x13BitTorrent protocol`; an MSE responder
@@ -341,14 +348,14 @@ where
                 return Ok(OutgoingOutcome::PlaintextPeer);
             }
         }
-        Ok(Err(e)) => return Err(e).context("disconnected waiting for MSE responder public key"),
+        Ok(Err(_)) => return Ok(OutgoingOutcome::ClosedBeforeKey),
         Err(_elapsed) => {}
     }
 
     let mut server_public = [0u8; 96];
-    read.take_exact(&mut server_public)
-        .await
-        .context("disconnected waiting for MSE responder public key")?;
+    if read.take_exact(&mut server_public).await.is_err() {
+        return Ok(OutgoingOutcome::ClosedBeforeKey);
+    }
     let started = Instant::now();
     let secret = dh
         .shared_secret(&server_public)

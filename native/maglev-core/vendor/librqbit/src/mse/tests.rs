@@ -245,7 +245,7 @@ async fn duplex_handshake_preserves_payload() -> Result<()> {
     let (initiator_result, responder_result) = tokio::join!(initiator, responder);
     let (mut client_read, mut client_write) = match initiator_result? {
         OutgoingOutcome::Encrypted { read, write, .. } => (read, write),
-        OutgoingOutcome::PlaintextPeer => bail!("unexpected plaintext peer"),
+        _ => bail!("expected an encrypted stream"),
     };
     let mut server = responder_result?;
     assert_eq!(server.handshake_bytes, initial);
@@ -292,7 +292,7 @@ async fn plaintext_first_response_triggers_immediate_fallback() -> Result<()> {
                 );
                 Ok::<_, anyhow::Error>(())
             }
-            OutgoingOutcome::Encrypted { .. } => bail!("expected plaintext peer fallback"),
+            _ => bail!("expected plaintext peer fallback"),
         }
     };
 
@@ -620,7 +620,7 @@ async fn run_pair(
     let (i, r) = tokio::join!(initiator, responder);
     let (mut cr, mut cw) = match i? {
         OutgoingOutcome::Encrypted { read, write, .. } => (read, write),
-        OutgoingOutcome::PlaintextPeer => bail!("unexpected plaintext peer"),
+        _ => bail!("expected an encrypted stream"),
     };
     let mut r = r?;
     assert_eq!(r.handshake_bytes, ia);
@@ -833,6 +833,9 @@ enum PeerKind {
     PlainOnly,
     /// Accepts and never reads or writes.
     Silent,
+    /// Encrypts, but has no torrent with our hash: sends its key, then hangs up on our
+    /// step 3 (a peer that removed the torrent).
+    EncryptingOtherTorrent,
 }
 
 async fn run_peer(
@@ -857,11 +860,12 @@ async fn run_peer(
     if first == *BT_PROTOCOL_PREFIX {
         let mut rest = [0u8; 48];
         let _ = read.read_exact(&mut rest).await;
-    } else if kind == PeerKind::Encrypting {
+    } else if matches!(kind, PeerKind::Encrypting | PeerKind::EncryptingOtherTorrent) {
+        let served = if kind == PeerKind::Encrypting { info_hash } else { [0x99; 20] };
         let result = incoming_encrypted(
             PrefixReader::new(first.to_vec(), read),
             write,
-            move || vec![info_hash],
+            move || vec![served],
             HandshakeParams::random(),
             || Some(()),
         )
@@ -983,6 +987,10 @@ async fn policy_table() {
         // "Always" never reads PlainWorked.
         (Policy::Require, Some(PlainWorked), Encrypting, Expect::Encrypted, 1, Some(PlainWorked)),
         (Policy::Require, Some(PlainWorked), PlainOnly, Expect::Refused, 1, Some(Refused)),
+        // A peer that encrypts but lacks this torrent: refused for this try, never remembered,
+        // so the address stays open for the torrents it does serve.
+        (Policy::Require, None, EncryptingOtherTorrent, Expect::Refused, 1, None),
+        (Policy::Prefer, None, EncryptingOtherTorrent, Expect::Plain { fell_back: true, from_memory: false }, 2, None),
     ];
     for (policy, before, peer, expect, sockets, after) in table {
         let ctx = MseContext::new(*policy);
@@ -1095,7 +1103,7 @@ async fn silent_peer_ends_at_the_deadline_then_redials_plain() {
 }
 
 #[tokio::test]
-async fn silent_peer_under_require_is_refused_and_remembered() {
+async fn silent_peer_under_require_is_refused_and_not_remembered() {
     let ctx = MseContext::new(Policy::Require);
     let dial = ScriptedDial::new(&[PeerKind::Silent]);
     let timeouts = Timeouts {
@@ -1105,7 +1113,8 @@ async fn silent_peer_under_require_is_refused_and_remembered() {
     let (result, sockets) = attempt(&ctx, &dial, timeouts).await;
     assert!(matches!(result, Err(Error::EncryptionRefused)));
     assert_eq!(sockets, 1);
-    assert_eq!(ctx.remembered(ADDR.parse().unwrap()), Some(Remembered::Refused));
+    // A timeout may be a slow encrypting peer: left to the normal retry, not remembered.
+    assert_eq!(ctx.remembered(ADDR.parse().unwrap()), None);
 }
 
 #[tokio::test]
