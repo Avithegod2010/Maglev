@@ -261,14 +261,16 @@ jobs:
           path: ~/.npm
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Typecheck, unit, contract and assistant tests
+        # One runner, four checks at a time, and it reads the output as well as the exit code. The models have their own
+        # job above.
+        run: node scripts/run-checks.js --no-models --quiet
 
-      - name: Unit and contract tests
-        run: npm test
+      - name: Native bridge names agree (Kotlin, Rust, TypeScript)
+        run: npm run check:bridge
 
-      - name: Assistant tests
-        run: npm run test:assistant
+      - name: No dead exports
+        run: npm run check:exports
 
       - name: Assistant eval (scripted model, no key)
         # run.js exits 1 when any check fails or a scenario errors.
