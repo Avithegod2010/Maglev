@@ -75,7 +75,7 @@ import type {
   VideoQueue,
   VideoJob,
 } from './MaglevEngine.types.ts';
-import { HEALTH_TAGS, subtitleError } from './MaglevEngine.types.ts';
+import { HEALTH_TAGS, LINK_QUEUE_MAX_ENTRIES, subtitleError } from './MaglevEngine.types.ts';
 import { blocksChanged } from './blocksDiff.ts';
 import {
   AUTO_RETRY_DELAYS,
@@ -1104,7 +1104,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
 
   /** Dev and web only. A batch is worked through at once; video pages can't be read here, so they fail. */
   public async linkQueueStart(req: LinkQueueRequest): Promise<EngineResult<{ id: string }>> {
-    if (req.entries.length === 0 || req.entries.length > 500) return { ok: false, code: 'INVALID_ARGUMENT', debugMessage: 'A batch holds 1 to 500 links.' };
+    if (req.entries.length === 0 || req.entries.length > LINK_QUEUE_MAX_ENTRIES) return { ok: false, code: 'INVALID_ARGUMENT', debugMessage: `A batch holds 1 to ${LINK_QUEUE_MAX_ENTRIES} links.` };
     const id = `lq_${(++this.batchSeq).toString(16).padStart(6, '0')}`;
     const entries: VideoQueueEntry[] = req.entries.map((e, i) => ({ id: `e${i}`, title: e.title ?? e.url, url: e.url, kind: e.kind, result: 'waiting' }));
     const added: { kind: 'torrent' | 'download'; id: string }[] = [];
