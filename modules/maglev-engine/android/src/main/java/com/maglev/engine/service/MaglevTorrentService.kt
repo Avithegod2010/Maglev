@@ -54,7 +54,6 @@ class MaglevTorrentService : Service() {
         const val USE_SPECIAL_USE_FGS = true
 
         private const val TAG = "MaglevService"
-        private const val NOTIFY_MIN_INTERVAL_MS = 2000L
         private const val LOCK_TIMEOUT_MS = 15 * 60 * 1000L
         private const val LOCK_REFRESH_MS = 10 * 60 * 1000L
 
@@ -82,9 +81,6 @@ class MaglevTorrentService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var lockAcquiredAt = 0L
     private var lastFastUpAt = 0L
-    private var lastKey: String? = null
-    private var lastNotifyAt = 0L
-    private var summary = TransferSummary()
 
     /** True once startForeground succeeded. [EngineHost] only stops a service that reached this state. */
     @Volatile
@@ -145,8 +141,11 @@ class MaglevTorrentService : Service() {
 
     private fun enterForeground(): Boolean {
         return try {
-            val n = Notifications.ongoing(this, summary)
+            // The last content the engine worked out, else a plain "Maglev": it has to be on screen at once.
+            val n = Notifications.ongoing(this, EngineHost.foregroundNotice())
             ServiceCompat.startForeground(this, Notifications.ID_ONGOING, n, foregroundType())
+            // That post isn't the poster's: it counts towards its budget and the first poll's content must still go out.
+            NoticePoster.onForegroundStart()
             isForeground = true
             true
         } catch (e: Exception) {
@@ -157,25 +156,13 @@ class MaglevTorrentService : Service() {
         }
     }
 
-    /** Called from the engine poller. Thread-safe. */
-    fun onSummary(s: TransferSummary) {
+    /** Called from the engine poller. Thread-safe. The notification itself goes through [NoticePoster]. */
+    fun onSummary(s: TransferSummary, notice: DownloadNoticeModel.Notice) {
         handler.post {
-            summary = s
             val at = SystemClock.elapsedRealtime()
             if (s.upBps > UPLOAD_LOCK_BPS) lastFastUpAt = at
             updateLocks(wantsLocks(s, lastFastUpAt, at))
-            val key = listOf(
-                Notifications.title(s), Notifications.text(s), s.downloadingPct, s.progressPct,
-                s.downloading > 0, s.busy > 0, s.pausedByUser > 0, s.singleTorrentId,
-            ).joinToString("|")
-            val now = SystemClock.elapsedRealtime()
-            // At most one update every 2 s, and only when the content changed. A skipped change is
-            // picked up by the next 1 s poll because lastKey is not advanced.
-            if (isForeground && key != lastKey && now - lastNotifyAt >= NOTIFY_MIN_INTERVAL_MS) {
-                lastKey = key
-                lastNotifyAt = now
-                Notifications.update(this, Notifications.ongoing(this, s))
-            }
+            if (isForeground) NoticePoster.postSummary(notice)
         }
     }
 
@@ -239,8 +226,12 @@ class MaglevTorrentService : Service() {
         releaseLocks()
         isForeground = false
         instance = null
+        // The notices of single downloads aren't the service's, so Android keeps them: the poster removes them (on its
+        // own thread, which this destroy can't take down). The batch-done notice is a finished notice and stays.
+        NoticePoster.cancelBand()
         EngineHost.markCleanStop()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        NoticePoster.onServiceStopped()
         super.onDestroy()
     }
 }
