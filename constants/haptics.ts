@@ -50,3 +50,15 @@ export function haptic(verb: HapticVerb): void {
     // Non-fatal: haptics are unavailable here.
   }
 }
+
+/**
+ * The single switch for the finish tick: one light tick when a download's card flips to its check.
+ * Off, because a finish comes from the engine and not from the user's own action (see rule 2 above).
+ * Turning it on is a decision for the owner; nothing else needs to change.
+ */
+export const FINISH_TICK_ENABLED = false;
+
+/** The finish moment's tick. A no-op while FINISH_TICK_ENABLED is false. */
+export function finishTick(): void {
+  if (FINISH_TICK_ENABLED) haptic('tap');
+}

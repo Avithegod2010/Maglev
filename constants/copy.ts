@@ -1621,3 +1621,28 @@ export const audioCopy = {
   /** The MP3 is set above what the site's sound has, so it only gets bigger. */
   mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
 } as const;
+
+// ---------------------------------------------------------------------------------------------
+// small touches (#531): refresh, copied, link recognised
+// ---------------------------------------------------------------------------------------------
+/** The still version of the refresh train: nothing moves, so one word says it is working. */
+export const refreshCopy = {
+  checking: 'Checking',
+};
+
+/** Said to screen readers when a copy button turns into a check (nothing is shown as a toast). */
+export const copiedCopy = {
+  link: 'Link copied',
+  code: (word: string) => `${word} copied`,
+};
+
+/** The line under the Add a link field: what Maglev recognised, before the person taps anything. */
+export const recognisedCopy = {
+  line: (what: string) => `Recognised: ${what}`,
+  /** A video page: "YouTube video". Posts and songs are named by the site's own word. */
+  video: (site: string) => `${site} video`,
+  post: (site: string) => `${site} post`,
+  song: (site: string) => `${site} song`,
+  /** Any other address. */
+  other: (host: string) => `Link to ${host}`,
+};

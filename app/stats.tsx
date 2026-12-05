@@ -21,6 +21,7 @@ import {
   bucketsFor, busiestBucket, canStepRange, firstBucketIndex, firstStatsDay, mostInOneRange, rangeHolds, rangeOf, rangeStats, stepRange, switchRangeKind,
   type RangeKind, type StatsRange,
 } from '../utils/stats/insights';
+import { CountUpProvider, useCountUp } from '../components/stats/CountUp';
 import { bucketReadout, fmtSize, rangeCaption, rangeTitle, shortDate } from '../utils/stats/format';
 import { dayKey, dayNumber } from '../utils/stats/time';
 import type { DailyRow, StatsRecord } from '../utils/stats/types';
@@ -87,7 +88,7 @@ function useStatsRows(): { rows: Rows | null; failed: boolean; live: LiveCounts 
 
 const EMPTY: Rows = { records: [], daily: [], now: Date.now() };
 
-export default function StatsScreen() {
+function StatsBody() {
   const router = useRouter();
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
@@ -216,6 +217,7 @@ export default function StatsScreen() {
     setSel(Math.max(minIndex, Math.min(buckets.length - 1, cur + d)));
   };
 
+  const heroTotal = useCountUp(fmtSize(stats.downloaded));
   return (
     <Screen title="Stats" onBack={() => router.back()} edges={['top', 'left', 'right', 'bottom']}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -256,7 +258,7 @@ export default function StatsScreen() {
                 {sentence.rest}
               </Text>
             ) : (
-              <Text style={s.big}>{off ? '—' : fmtSize(stats.downloaded)}</Text>
+              <Text style={s.big}>{off ? '—' : heroTotal}</Text>
             )}
             {vs ? <Text style={s.vs}>{vs.text}</Text> : null}
             {sinceDay != null ? <Text style={s.since}>{`Since ${shortDate(sinceDay)}`}</Text> : null}
@@ -368,3 +370,12 @@ const makeStyles = (c: ThemeColors) =>
   });
 
 export { ErrorBoundary } from '../components/ErrorScreen';
+
+/** Stats, with its totals counting up once when it opens. */
+export default function StatsScreen() {
+  return (
+    <CountUpProvider>
+      <StatsBody />
+    </CountUpProvider>
+  );
+}

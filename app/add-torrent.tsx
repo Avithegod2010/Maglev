@@ -758,6 +758,11 @@ export default function AddTorrentScreen() {
     [meta, deferredFileQuery],
   );
   const hasFileQuery = deferredFileQuery.trim().length > 0;
+  // The file list has just arrived: its first rows slide in one after another. Rows that mount later (scrolling) do not.
+  const arrivedAt = useRef<number | null>(null);
+  if (meta && (phase === 'preview' || phase === 'adding')) arrivedAt.current ??= Date.now();
+  else arrivedAt.current = null;
+  const fresh = arrivedAt.current !== null && Date.now() - arrivedAt.current < 1000;
   const handleFileLongPress = useCallback((i: number) => {
     haptic('tap');
     setPrioIndex(i);
@@ -931,9 +936,10 @@ export default function AddTorrentScreen() {
         <FlatList
           data={visibleFiles}
           keyExtractor={(f) => String(f.index)}
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <AddFileRow
               file={item}
+              arrivalIndex={fresh ? index : undefined}
               checked={selected.has(item.index)}
               first={firsts.has(item.index)}
               fitsIfUnticked={doesntFit && selected.has(item.index) && fitsWithoutFile(selectedBytes, item.length, room, selected.size)}

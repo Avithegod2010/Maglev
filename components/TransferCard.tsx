@@ -1,11 +1,10 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withDelay, withSequence, withTiming } from "react-native-reanimated";
-import { scheduleOnRN } from "react-native-worklets";
 import { useTheme } from "../context/ThemeContext";
 import type { TransferTelemetry } from "../context/EngineContext";
 import { ThemeColors, alpha, isFinishTransition, motion, radius, spacing, touch, type } from "../constants/theme";
 import { StatusLine } from "./transfers/StatusLine";
+import { FinishFlip } from "./transfers/FinishFlip";
 import { useStatusOpts } from "./transfers/useStatusOpts";
 import { formatEta } from "../utils/rates";
 import { PixelIcon } from "./PixelIcon";
@@ -75,44 +74,6 @@ export interface TransferCardProps {
   /** The "Transfer name lines" setting: lines before the name ends in "…", 0 for the whole name. */
   nameLines?: NameLines;
 }
-
-/**
- * The finish moment: a lime check fades in over the value slot (150 ms) once the bar has filled,
- * holds, then fades out (220 ms) and hands the slot back to the size or upload speed.
- * Mounted only while it plays, so idle rows carry no extra animated views.
- */
-function FinishMark({ color, cover, onDone }: { color: string; cover: string; onDone: () => void }) {
-  const m = useMotion();
-  const o = useSharedValue(0);
-  useEffect(() => {
-    o.value = withSequence(
-      // Let the bar finish its 220 ms fill first.
-      withDelay(m.base - m.fast / 2, withTiming(1, { duration: m.fast, easing: m.easing })),
-      withDelay(
-        motion.finishHold,
-        withTiming(0, { duration: m.base, easing: m.easing }, (finished) => {
-          if (finished) scheduleOnRN(onDone);
-        }),
-      ),
-    );
-    // Plays once per mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const style = useAnimatedStyle(() => ({ opacity: o.value }));
-  return (
-    <Animated.View
-      pointerEvents="none"
-      importantForAccessibility="no-hide-descendants"
-      style={[finishStyles.mark, { backgroundColor: cover }, style]}
-    >
-      <PixelIcon name="check" size={16} color={color} />
-    </Animated.View>
-  );
-}
-
-const finishStyles = StyleSheet.create({
-  mark: { ...StyleSheet.absoluteFill, alignItems: "flex-end", justifyContent: "center" },
-});
 
 function toneFor(t: TransferTelemetry): ProgressTone {
   switch (t.state) {
@@ -189,8 +150,8 @@ function TransferCardImpl({
       setFinishing(false);
       return;
     }
-    if (isFinishTransition(prev, next) && !m.disabled && !selectionMode) setFinishing(true);
-  }, [t.id, t.state, t.pausedBy, m.disabled, selectionMode]);
+    if (isFinishTransition(prev, next) && !selectionMode) setFinishing(true);
+  }, [t.id, t.state, t.pausedBy, selectionMode]);
   const endFinish = useCallback(() => setFinishing(false), []);
 
   // Optimistic action in flight (or the saved list before the engine answers): the button dims
@@ -282,10 +243,7 @@ function TransferCardImpl({
           decorative
           resetKey={t.id}
         />
-        <StatusLine
-          status={status}
-          overlay={finishing ? <FinishMark key={t.id} color={colors.accentText} cover={colors.surface} onDone={endFinish} /> : null}
-        />
+        <StatusLine status={status} />
         </View>
       </PressableScale>
       {subtitle && onSubtitles && !selectionMode ? (
@@ -325,6 +283,7 @@ function TransferCardImpl({
               }
             }}
           />
+          {finishing ? <FinishFlip key={t.id} color={colors.accentText} cover={colors.surface} onDone={endFinish} /> : null}
         </View>
       ) : null}
     </View>

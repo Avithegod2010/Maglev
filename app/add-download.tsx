@@ -13,11 +13,12 @@ import { haptic } from '../constants/haptics';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
 import type { FoundItem } from 'maglev-engine';
-import { Banner, Button, EmptyBlock, ExperimentalTag, ProgressBar, RadioCard, Screen, TextField } from '../components/ui';
+import { Banner, Button, EmptyBlock, ExperimentalTag, MorphButton, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { actionRoute, probeErrorView } from '../utils/downloadCopy';
-import { banners, empty, mobileDataLine, notices } from '../constants/copy';
+import { banners, empty, mobileDataLine, notices, recognisedCopy } from '../constants/copy';
+import { recognisedLink } from '../utils/linkRecognised';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { buildSavePreview, categoryIdForFolder } from '../utils/sortDestination';
 import { useSettings } from '../context/SettingsContext';
@@ -110,6 +111,7 @@ export default function AddDownloadScreen() {
   const subs = useSubtitlesAuto(!!probe && fileKind(fullName || probe.name) === 'video');
   const allowLanRef = useRef(false);
   const startingRef = useRef(false);
+  const settleMorph = useMorphSettle();
   // The id of the video-site read in flight, so Cancel, a new link or leaving kills its read process.
   const readIdRef = useRef<string | null>(null);
 
@@ -479,6 +481,7 @@ export default function AddDownloadScreen() {
           // Settings auto is on and this screen's switch is off: "not this one".
           else if (!joined && !subs.on && subs.settingsOn) markNotThisOne([ask]);
         }
+        await settleMorph();
         router.dismissTo('/');
         return;
       }
@@ -529,6 +532,7 @@ export default function AddDownloadScreen() {
           });
       if (res.ok) {
         haptic('commit');
+        await settleMorph();
         router.dismissTo('/');
         return;
       }
@@ -782,7 +786,7 @@ export default function AddDownloadScreen() {
           )
         ) : null}
         <View style={styles.gap}>
-          <Button label="Start" size="lg" fullWidth loading={adding} disabled={adding || doesntFit || nameInvalid} onPress={() => void startSite()} />
+          <MorphButton label="Start" morphed={adding} disabled={doesntFit || nameInvalid} onPress={() => void startSite()} />
           <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
         </View>
       </Screen>
@@ -843,7 +847,7 @@ export default function AddDownloadScreen() {
           )
         ) : null}
         <View style={styles.gap}>
-          <Button label="Start" size="lg" fullWidth loading={adding} disabled={adding || doesntFit || nameInvalid} onPress={() => void start()} />
+          <MorphButton label="Start" morphed={adding} disabled={doesntFit || nameInvalid} onPress={() => void start()} />
           <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
         </View>
       </Screen>
@@ -852,6 +856,7 @@ export default function AddDownloadScreen() {
 
   // ---------- Input ----------
   const canSubmit = text.trim().length > 0;
+  const recognised = useMemo(() => recognisedLink(text), [text]);
   return (
     <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
       <TextField
@@ -865,6 +870,7 @@ export default function AddDownloadScreen() {
         returnKeyType="go"
         onSubmitEditing={() => canSubmit && void submit(text)}
         error={message ?? undefined}
+        help={recognised ? recognisedCopy.line(recognised) : undefined}
         accessibilityLabel="Link to a file"
       />
       <View style={styles.actions}>

@@ -5,7 +5,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
-import { banners, mobileDataLine, notices, streamSheet } from '../../constants/copy';
+import { banners, copiedCopy, mobileDataLine, notices, streamSheet } from '../../constants/copy';
+import { useCopied } from '../motion';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { hostOf } from '../../utils/browserUrl';
@@ -54,6 +55,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const it = item ?? last.current;
 
   // null = the default folder. Else the subfolder name typed for this download only.
+  const [copiedNow, flashCopied] = useCopied();
   const [sub, setSub] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('probing');
   const [probe, setProbe] = useState<StreamProbe | null>(null);
@@ -262,7 +264,16 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
         {message ? <Banner tone="danger" title={message} /> : null}
 
         <View style={styles.actions}>
-          <Button label="Copy link" icon="copy" variant="ghost" onPress={() => onCopyLink(it.url)} disabled={adding} />
+          <Button
+            label="Copy link"
+            icon={copiedNow ? 'check' : 'copy'}
+            variant="ghost"
+            onPress={() => {
+              onCopyLink(it.url);
+              flashCopied(copiedCopy.link);
+            }}
+            disabled={adding}
+          />
           {phase === 'error' ? (
             canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={onClose} />
           ) : (
