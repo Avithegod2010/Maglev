@@ -126,10 +126,15 @@ internal object BoostPolicy {
 
     /** Thermal hysteresis: hot from SEVERE up, back to normal only below MODERATE. */
     fun hot(previous: Boolean, thermalStatus: Int): Boolean = when {
-        thermalStatus >= 4 -> true // PowerManager.THERMAL_STATUS_SEVERE
-        thermalStatus < 2 -> false // PowerManager.THERMAL_STATUS_MODERATE
+        thermalStatus >= THERMAL_SEVERE -> true
+        thermalStatus < THERMAL_MODERATE -> false
         else -> previous
     }
+
+    // PowerManager.THERMAL_STATUS_MODERATE and THERMAL_STATUS_SEVERE (CRITICAL is 4), as plain
+    // numbers so the policy stays testable off the device.
+    const val THERMAL_MODERATE = 2
+    const val THERMAL_SEVERE = 3
 
     /** Decimal units, as the limit chips read: 312 MB, 1 GB, 1.5 GB. */
     fun size(bytes: Long): String {

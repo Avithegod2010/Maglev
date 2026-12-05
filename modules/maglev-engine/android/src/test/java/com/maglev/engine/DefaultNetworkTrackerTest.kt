@@ -75,9 +75,12 @@ class DefaultNetworkTrackerTest {
     }
 
     @Test fun thermalHasHysteresis() {
-        assertTrue(BoostPolicy.hot(false, 4))
-        assertTrue(BoostPolicy.hot(true, 3))
-        assertFalse(BoostPolicy.hot(true, 1))
+        assertEquals(android.os.PowerManager.THERMAL_STATUS_SEVERE, BoostPolicy.THERMAL_SEVERE)
+        assertEquals(android.os.PowerManager.THERMAL_STATUS_MODERATE, BoostPolicy.THERMAL_MODERATE)
+        assertTrue(BoostPolicy.hot(false, android.os.PowerManager.THERMAL_STATUS_SEVERE))
+        assertFalse(BoostPolicy.hot(false, android.os.PowerManager.THERMAL_STATUS_MODERATE))
+        assertTrue(BoostPolicy.hot(true, android.os.PowerManager.THERMAL_STATUS_MODERATE))
+        assertFalse(BoostPolicy.hot(true, android.os.PowerManager.THERMAL_STATUS_LIGHT))
     }
 
     @Test fun notificationTextUsesDecimalSizes() {
