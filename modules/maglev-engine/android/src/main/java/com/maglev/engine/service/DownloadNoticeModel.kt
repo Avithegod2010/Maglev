@@ -33,6 +33,8 @@ object DownloadNoticeModel {
         val pausedBy: String? = null,
         /** The engine says every byte is in: a torrent can say so while paused, before it starts seeding. */
         val complete: Boolean = false,
+        /** A link download checking or converting its file: the engine ignores Pause then, so no Pause button is offered. */
+        val verifying: Boolean = false,
     ) {
         /** Every byte is in: a torrent paused by a rule in this state is a seed waiting, not a download. */
         val finished: Boolean get() = complete || (total > 0 && done >= total)
@@ -175,6 +177,7 @@ object DownloadNoticeModel {
                     downBps = long(d["down_bps"]), upBps = 0,
                     etaSecs = (d["eta"] as? Number)?.toLong() ?: -1L,
                     addedAt = long(d["added_at"]), errored = errored, pausedBy = d["paused_by"] as? String,
+                    verifying = state == "verifying",
                 ),
             )
         }
@@ -286,8 +289,8 @@ object DownloadNoticeModel {
         else -> DownloadNoticeText.rowQueued(i.name)
     }
 
-    /** The first button of a followed item's own notice: Pause while it runs or waits, Resume once the user paused it. */
-    enum class ChildAction { PAUSE, RESUME }
+    /** The first button of a followed item's own notice: Pause while it runs or waits, Resume once the user paused it, none while it cannot pause. */
+    enum class ChildAction { PAUSE, RESUME, NONE }
 
     /** One followed download's own notice. [slot] is its bar; [pct] -1 means the size is unknown (a moving bar). */
     data class Child(
@@ -320,7 +323,11 @@ object DownloadNoticeModel {
             text = text,
             slot = slotOf(i),
             pct = pct,
-            action = if (i.phase == Phase.PAUSED) ChildAction.RESUME else ChildAction.PAUSE,
+            action = when {
+                i.phase == Phase.PAUSED -> ChildAction.RESUME
+                i.verifying -> ChildAction.NONE
+                else -> ChildAction.PAUSE
+            },
             publicText = DownloadNoticeText.publicChild(pct),
         )
     }
