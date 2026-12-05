@@ -59,6 +59,7 @@ export function parse(body: string, ctx: ParseContext): SearchResult[] {
       publishedAt: date ? date * 1000 : undefined,
       category: 'tv',
       detailUrl: typeof t.episode_url === 'string' ? t.episode_url : undefined,
+      torrentUrl: typeof t.torrent_url === 'string' && /^https:\/\//i.test(t.torrent_url) ? t.torrent_url : undefined,
     });
     if (out.length >= ctx.limit) break;
   }

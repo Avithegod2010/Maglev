@@ -3,7 +3,7 @@
 // Pure: no React, no IO. The detail screen runs the effects.
 // Anything not in the transition table is a no-op.
 
-import { longerFileCopy } from '../../constants/copy.ts';
+import { banners, longerFileCopy } from '../../constants/copy.ts';
 
 export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck';
 
@@ -174,7 +174,9 @@ export type BannerButtonId =
   | 'freeSpace'
   | 'move'
   | 'keepTrying'
-  | 'remove';
+  | 'remove'
+  | 'openPage'
+  | 'tryTorrent';
 
 export interface BannerButton {
   id: BannerButtonId;
@@ -185,6 +187,8 @@ export interface BannerButton {
 export interface HealthBanner {
   tone: 'warning' | 'danger' | 'info';
   title: string;
+  /** A line under the title, when the banner has no error text of its own to show there. */
+  body?: string;
   buttons: BannerButton[];
 }
 
@@ -332,5 +336,23 @@ export function formatElapsed(secs: number): string {
 export function resolvingLine(peersSeen: number | null, secs: number): string {
   // No count when none was measured: "0 found" would claim a search that came up empty.
   const found = peersSeen == null ? '' : ` · ${peersSeen} found`;
+  // After this long the usual wait is over: say so plainly instead of promising peers.
+  if (secs >= STUCK_MAGNET_SECS) return `No one has sent the file list${found} · ${formatElapsed(secs)}`;
   return `Looking for peers${found} · ${formatElapsed(secs)}`;
+}
+
+/** A magnet with no file list after this many seconds is called stuck. */
+export const STUCK_MAGNET_SECS = 120;
+
+/**
+ * The banner for a magnet that is stuck without a file list, with a way out when the add's page or `.torrent` link
+ * is known. Null before the wait is long enough. The banner shows even with no link, so the wait is explained.
+ */
+export function stuckMagnetBanner(i: { secs: number | null; pageUrl?: string; torrentUrl?: string }): HealthBanner | null {
+  if (i.secs == null || i.secs < STUCK_MAGNET_SECS) return null;
+  const c = banners.detail.noMetadata;
+  const buttons: BannerButton[] = [];
+  if (i.torrentUrl) buttons.push({ id: 'tryTorrent', label: c.tryTorrent, variant: 'primary' });
+  if (i.pageUrl) buttons.push({ id: 'openPage', label: c.openPage, variant: i.torrentUrl ? 'secondary' : 'primary' });
+  return { tone: 'info', title: c.title, body: c.body, buttons };
 }

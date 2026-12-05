@@ -42,6 +42,22 @@ fn session_start_error_keeps_the_busy_port_message_when_retry_fails() {
     assert!(session_start_error("boom").message.contains("couldn't start"));
 }
 
+// A magnet's `xs` link is untrusted: it is never fetched over http or from the local network.
+#[test]
+fn a_magnet_exact_source_is_never_fetched_from_http_or_the_local_network() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    for url in [
+        "http://example.com/a.torrent",
+        "https://127.0.0.1/a.torrent",
+        "https://192.168.1.1/a.torrent",
+        "https://localhost/a.torrent",
+        "https://[::1]/a.torrent",
+        "ftp://example.com/a.torrent",
+    ] {
+        assert!(rt.block_on(super::add::fetch_exact_source(url, None)).is_err(), "{url} was fetched");
+    }
+}
+
 #[test]
 fn file_urls_escape_url_syntax_characters() {
     assert_eq!(file_url("/a/b.txt"), "file:///a/b.txt");

@@ -1,4 +1,5 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -351,6 +352,8 @@ export default function AddTorrentScreen() {
   const submit = useCallback(
     (raw: string, fromFile = false, as: DownloadChoice = choice) => {
       const input = raw.trim();
+      // A pasted magnet may name its .torrent (xs): remembered so a stuck add can offer it.
+      if (/^magnet:/i.test(input)) noteMagnetSource(input);
       // Only a service that can take it now. One that can't is not turned into Direct: the magnet asks first (below).
       const service = as && as !== 'maglev' && usable.includes(as) ? as : null;
       // Until the accounts are known the screen can't tell whether this magnet may go to peers: hold it.
