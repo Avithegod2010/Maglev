@@ -175,7 +175,7 @@ export function useSubtitleRequests(): void {
     const providers = enabledProviders(sub, listSubtitleEntries()).filter((p) => {
       if (p.id !== OPENSUBTITLES_ID) return true;
       // Auto runs never burn OpenSubtitles's 5-20/day download allowance unless opted in and quota remains.
-      return osState.useForAuto && !isQuotaExhausted(osState, Date.now());
+      return osState.hasKey && osState.useForAuto && !isQuotaExhausted(osState, Date.now());
     });
     const languages = effectiveLanguages(sub);
     const gate = { enabled: sub.enabled, providers: providers.length, autoOn: sub.autoNewVideos };

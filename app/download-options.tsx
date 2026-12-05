@@ -9,7 +9,7 @@ import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { audioCopy, banners, empty, mobileDataLine, notices, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
-import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
+import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, MorphButton, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle, useMorphSettle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
@@ -137,6 +137,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const readIdRef = useRef<string | null>(null);
   const limitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const addingRef = useRef(false);
+  const settleMorph = useMorphSettle();
   const refreshingRef = useRef(false);
   // Download was tapped while the answer was being checked again: it starts by itself when the new answer is in, so a
   // tap is never lost and never runs on links the check is about to replace.
@@ -341,7 +342,17 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     return () => clearTimeout(t);
   }, [phase, readAt, adding, langOpen, subsOpen, startRead]);
 
+  // Set once the person leaves, so a finished button settle does not send them to Transfers afterwards.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => {
+      leftRef.current = true;
+    };
+  }, []);
+
   const close = useCallback(() => {
+    leftRef.current = true;
     cancelRead();
     if (router.canGoBack()) router.back();
     else router.dismissTo('/');
@@ -461,6 +472,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         haptic('commit');
         // The subtitles are fetched in the background and saved next to the video when it finishes.
         if (activeMode === 'video' && subsOn && subLangs.length > 0) void maglevEngine.videoSitesSubtitles(url, subLangs, res.id, accountModeRef.current === 'off' ? 'off' : 'auto');
+        await settleMorph();
+        if (leftRef.current) return;
         router.dismissTo('/');
         return;
       }
@@ -761,7 +774,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
 
       <View style={styles.footer}>
         <Text style={styles.footerSize} accessibilityLiveRegion="polite">{`${C.youllGet} ${summary}`}</Text>
-        <Button label={C.download} size="lg" fullWidth loading={adding || startAfterRead} disabled={blocked} onPress={() => void download()} />
+        <MorphButton label={C.download} morphed={adding || startAfterRead} disabled={blocked} onPress={() => void download()} />
       </View>
 
       <Sheet visible={langOpen} onClose={() => setLangOpen(false)} title={C.soundLanguage}>

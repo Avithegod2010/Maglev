@@ -302,19 +302,23 @@ export default function DownloadScreen() {
   }, []);
 
   // Copy link: the address goes to the clipboard and the app's one notice toast says so, as the browser does.
-  const copyLink = useCallback(async () => {
-    if (!d) return;
+  // `quiet` is the Change link sheet's Copy button, which shows a check instead of the success toast.
+  // The private-link and failure notices carry news the check cannot, so they always show. Resolves true when copied.
+  const copyLink = useCallback(async (quiet = false): Promise<boolean> => {
+    if (!d) return false;
     if (d.secretLink || d.debridJobId) {
       showNotice({ message: LINK_PRIVATE_TEXT }, 2500);
-      return;
+      return false;
     }
     try {
       dismissClip(d.urlDisplay);
       await Clipboard.setStringAsync(d.urlDisplay);
       haptic('done');
-      showNotice({ message: LINK_COPIED_TEXT }, 2500);
+      if (!quiet) showNotice({ message: LINK_COPIED_TEXT }, 2500);
+      return true;
     } catch {
       showNotice({ message: notices.browser.linkCopyFailed });
+      return false;
     }
   }, [d, showNotice]);
 
@@ -608,7 +612,7 @@ export default function DownloadScreen() {
         onPaste={() => void pasteLink()}
         onUse={() => void applyLink(link)}
         onFromPage={linkFromPage}
-        onCopy={() => void copyLink()}
+        onCopy={() => copyLink(true)}
         onStartOver={() => void startOver()}
       />
 
