@@ -126,8 +126,8 @@ The liveness rules are checked with `FairSpec`: Maglev's own steps (a process st
 | `QuickCardLive.cfg` | The shipped card, liveness. | Holds in 69,694 states (one share). |
 | `ShareDirect.cfg` | The shipped design with Download right away on: a share with no card writes its job under the lock that checks for a live job of the same link; Undo keeps an in-memory record of an add already done. One card read, so TLC stays quick (three reads already fill its time budget for the card alone). | All rules hold in 619,118 states (two shares). |
 | `ShareDirectLive.cfg` | The same, liveness. | Holds in 7,393 states (one share). |
-| `DedupeOutsideLock.cfg` | The share checks "is a job for this link live?" in one step and writes its job in another. | `OneJobPerLink` breaks in 4 steps: two shares of one link both check, then both write. |
-| `UndoOnlyDeletesFile.cfg` | Undo deletes the job file but keeps no record of an add already done. | `UndoLeavesNothing` breaks in 7 steps: the job adds just before you tap Undo, and the download stays. |
+| `DedupeOutsideLock.cfg` | The share checks "is a job for this link live?" in one step and writes its job in another. | `OneJobPerLink` breaks: two shares of one link both check, then both write. |
+| `UndoOnlyDeletesFile.cfg` | Undo deletes the job file but keeps no record of an add already done. | `UndoLeavesNothing` breaks: the job adds just before you tap Undo, and the download stays. |
 | `DropWithoutKill.cfg` | Closing the card stops listening but leaves yt-dlp running (1.2's `resolve` has no process id). | `ReadsDieOrBelong` breaks in 2 steps: you share a link and close the card. |
 | `KillOnce.cfg` | `destroyProcessById` is called once. | `ReadsDieOrBelong` breaks in 3 steps: you close the card before the process started, the call misses, the process starts. |
 | `CardPerShare.cfg` | No `singleTop` and no `CurrentCard`: each share opens its own card. | `OneLiveReadPerCard` breaks in 2 steps: two shares, two reads. |

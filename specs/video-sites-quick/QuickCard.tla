@@ -198,6 +198,10 @@ Init ==
 
 \* ---- Helpers: dropping reads and starting one --------------------------------
 
+\* Download right away is checked in its own designs with fewer reads: the card
+\* alone already fills TLC's time budget at three.
+DirectOn == DESIGN \in {"shareDirect", "dedupeOutsideLock", "undoOnlyDeletesFile"}
+
 \* The rejected design "dropWithoutKill" stops listening to a read but leaves its process running.
 Kills == DESIGN # "dropWithoutKill"
 
@@ -742,7 +746,7 @@ JobAdds(ok) ==
                  answer, speed, late, quality, picked, armed, jobRead, jobAnswer, jobSpeed, jobPicked, deaths,
                  bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser,
                  fromBrowser, silent>>
-  /\ recent' = (ok \/ recent)
+  /\ recent' = ((DirectOn /\ ok) \/ recent)  \* only Undo reads it; card-only designs keep it off
   /\ UNCHANGED <<bar, leftBehind, extraJob, pending>>
 
 \* After a restart, a job left at "adding" looks in Transfers for its page link
@@ -767,10 +771,6 @@ JobLooksUp ==
 \* the write are one step under the job lock; the rejected "dedupeOutsideLock"
 \* design checks first and writes later, so two shares of one link from two
 \* apps can both see "no job". A card on screen is replaced, and its read killed.
-\* Download right away is checked in its own designs with fewer reads: the card
-\* alone already fills TLC's time budget at three.
-DirectOn == DESIGN \in {"shareDirect", "dedupeOutsideLock", "undoOnlyDeletesFile"}
-
 DirectJob(a, s) ==
   /\ job' = "waiting"
   /\ jobRead' = 0
@@ -847,7 +847,10 @@ YouUndo ==
 
 \* Cancel on a live job's banner in Transfers: the same function as Undo, on a
 \* job still on disk (also after Android closed Maglev, when the bar is gone).
+\* It works on a card's job too; that is checked in the Download right away
+\* designs, which have card shares as well, to keep QuickCard.cfg within budget.
 YouCancel ==
+  /\ DirectOn
   /\ job \in JobBusy
   /\ job' = "cancelled"
   /\ IF job = "reading"
