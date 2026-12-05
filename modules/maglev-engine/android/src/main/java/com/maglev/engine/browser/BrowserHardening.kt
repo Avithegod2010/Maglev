@@ -51,6 +51,21 @@ object NavRules {
         trustedTap: () -> Boolean,
     ): Boolean =
         RegistrableHost.siteOf(sourceHost) in blockedHosts && (serverRedirect || !trustedTap())
+
+    fun allowsRedirect(
+        sourceHost: String?,
+        destinationHost: String?,
+        blockedSites: Set<String>,
+        pairs: Set<Pair<String, String>>,
+    ): Boolean {
+        val source = sourceHost?.trim()?.lowercase()?.trimEnd('.') ?: return false
+        val destination = destinationHost?.trim()?.lowercase()?.trimEnd('.') ?: return false
+        if (RegistrableHost.siteOf(source) !in blockedSites) return false
+        // A leading "www." is the same place to a person, so a saved pair matches with or without it. Any other subdomain stays exact.
+        val from = source.removePrefix("www.")
+        val to = destination.removePrefix("www.")
+        return pairs.any { (s, d) -> s.trim().lowercase().trimEnd('.').removePrefix("www.") == from && d.trim().lowercase().trimEnd('.').removePrefix("www.") == to }
+    }
 }
 
 /** User activation since the previous history entry. Main thread only. */

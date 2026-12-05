@@ -1023,6 +1023,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     ["block redirects", "automatic jumps", "site settings"],
   ),
   e(
+    "browser-site-redirect-destination",
+    "Add destination",
+    "browser-site-list",
+    "Browser · Sites with their own setting",
+    ["allow redirect", "redirect exceptions", "allowed redirect destinations"],
+  ),
+  e(
     "browser-site-popup-control",
     "Pop-ups",
     "browser-site-list",
