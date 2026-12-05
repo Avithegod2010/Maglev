@@ -2,7 +2,8 @@
 // Upstream: "feat(mse): Message Stream Encryption (MSE) support" by lingdianshiren,
 // commit 9b7877cbd884f77c8923e81287b6ed4bf2b2c67f, crates/librqbit/src/mse/dh768.rs.
 // Licensed under the Apache License, Version 2.0 (see LICENSE in this crate).
-// Maglev changes: this header only.
+// Maglev changes: `crypto_bigint::U768` instead of `Uint<12>` with 64-bit words, which is only
+// 384 bits on 32-bit ARM, where limbs are 32 bits.
 
 //! 768-bit Diffie-Hellman key exchange for BitTorrent MSE.
 //!
@@ -20,13 +21,10 @@
 //! same reason.
 
 use crypto_bigint::{
-    Odd, Uint,
+    Odd, U768,
     modular::{FixedMontyForm, FixedMontyParams},
 };
 use rand::Rng;
-
-/// 768-bit modulus: 12 limbs of 64 bits.
-type U768 = Uint<12>;
 
 /// MSE-specified prime (RFC 2409-style 768-bit group, same hex as libtorrent
 /// `pe_crypto.cpp` / transmission `peer-mse.cc` / aria2 `MSEHandshake.cc`).
@@ -37,11 +35,7 @@ const DH_PRIME_HEX: &str = concat!(
     "E485B576625E7EC6F44C42E9A63A36210000000000090563"
 );
 
-const TWO: U768 = {
-    let mut value = [0u64; 12];
-    value[0] = 2;
-    U768::from_words(value)
-};
+const TWO: U768 = U768::from_u64(2);
 
 fn prime() -> U768 {
     U768::from_be_hex(DH_PRIME_HEX)

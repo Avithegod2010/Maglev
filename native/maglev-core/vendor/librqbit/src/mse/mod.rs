@@ -429,6 +429,7 @@ pub(crate) async fn incoming_encrypted<R, W, F, G>(
     gate: impl FnOnce() -> Option<G>,
 ) -> Result<IncomingEncrypted<R, W>>
 where
+    G: Send + 'static,
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
     F: FnOnce() -> Vec<[u8; 20]>,
@@ -446,11 +447,13 @@ where
         let started = Instant::now();
         let dh = Dh768::from_secret(secret_key);
         let secret = dh.shared_secret(&client_public);
+        // Released here, not in the async caller: if the caller's deadline drops it, this
+        // job still runs, and its slot must stay taken until it is done.
+        drop(permit);
         (dh.public_key_bytes(), secret, started.elapsed())
     })
     .await
     .context("MSE key exchange task failed")?;
-    drop(permit);
     let secret = secret.ok_or_else(|| anyhow::anyhow!("MSE degenerate remote DH key"))?;
 
     // The responder sends YB + PadB immediately, before waiting for req1.
