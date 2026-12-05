@@ -15,7 +15,10 @@
 
 use std::collections::VecDeque;
 
+use tokio::task::JoinError;
+
 use super::*;
+use crate::boost;
 use crate::http_dl::redirect::SendError;
 use crate::http_dl::sidecar::{StreamSide, TrackSide};
 use crate::http_dl::stream::fetch::{self, FetchFail, ReqCtx};
@@ -103,16 +106,74 @@ fn end_of_fail(f: FetchFail) -> TrackEnd {
     }
 }
 
+type Fetched = Result<Vec<u8>, FetchFail>;
+
+/// One segment being fetched. The window holds them in file order, the first being the next to write.
+struct Flight {
+    /// The segment's number in its track.
+    seq: usize,
+    /// `None` while the segment waits for a Wi-Fi slot after a mobile fetch of it ended, or once its mobile fetch was
+    /// collected into `result`.
+    handle: Option<JoinHandle<Fetched>>,
+    /// What the request is expected to weigh (decides how many open at once).
+    weight: u64,
+    /// Fetched (or being fetched) over mobile data.
+    mobile: bool,
+    /// A mobile fetch that ended before its turn to be written.
+    result: Option<Result<Fetched, JoinError>>,
+}
+
 /// The segments being fetched. Dropping it cancels them.
-struct Window(VecDeque<JoinHandle<Result<Vec<u8>, FetchFail>>>, VecDeque<u64>);
+struct Window(VecDeque<Flight>);
 
 impl Drop for Window {
     fn drop(&mut self) {
-        for h in self.0.iter() {
-            h.abort();
+        for f in self.0.iter() {
+            if let Some(h) = &f.handle {
+                h.abort();
+            }
         }
     }
 }
+
+/// What a failed mobile fetch means.
+enum MobileMiss {
+    /// An answer Wi-Fi would call a fallback (401, 403, 410, a range the server ignored, any status that is not a
+    /// retry): mobile data is off for this download.
+    Refused,
+    /// 429 or 503: mobile data takes fewer at once.
+    Busy(Option<Duration>),
+    /// A broken connection, or 408/5xx: the segment goes back to Wi-Fi.
+    Lost,
+}
+
+fn mobile_miss(r: &Result<Fetched, JoinError>) -> Option<MobileMiss> {
+    match r {
+        Ok(Ok(_)) => None,
+        Ok(Err(FetchFail::Status(429 | 503, ra))) => Some(MobileMiss::Busy(*ra)),
+        Ok(Err(FetchFail::Status(408 | 500 | 502 | 504, _))) => Some(MobileMiss::Lost),
+        Ok(Err(FetchFail::Status(..) | FetchFail::RangeIgnored)) => Some(MobileMiss::Refused),
+        Ok(Err(_)) | Err(_) => Some(MobileMiss::Lost),
+    }
+}
+
+/// Boost's side of one stream download: its own fetch slots on mobile data beside the Wi-Fi ones.
+struct StreamBoost {
+    /// The request context whose connections leave over mobile data.
+    ctx: ReqCtx,
+    /// Segments that may be fetched over mobile data at once: half the Wi-Fi count, 1 to 4, lowered by a 429 or 503.
+    cap: usize,
+    pause_until: Option<Instant>,
+    /// Mobile data refused this download.
+    off: bool,
+    /// Kotlin keeps mobile data requested while this is held.
+    want: Option<boost::Want>,
+}
+
+/// Nothing starts on mobile data this long after a mobile fetch broke.
+const MOBILE_LOST_PAUSE: Duration = Duration::from_secs(5);
+/// After a 429 or 503 on mobile data with no mobile fetch left running.
+const MOBILE_BUSY_PAUSE: Duration = Duration::from_secs(30);
 
 /// What every call of the track loop needs.
 struct StreamCtx<'a> {
@@ -556,6 +617,24 @@ impl Downloads {
         });
 
         let c = StreamCtx { id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks };
+        // Boost, decided once for the whole download: its fetches may also go over mobile data.
+        let mut boost = self.boost_client(&id).map(|client| {
+            let chunks = self.update(&id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32);
+            // The same headers as the Wi-Fi fetches; only the client (the one that reaches mobile data) differs.
+            let mut mobile_ctx = ctx.clone();
+            mobile_ctx.client = client;
+            StreamBoost {
+                ctx: mobile_ctx,
+                cap: ((chunks as usize) / 2).clamp(1, 4),
+                pause_until: None,
+                off: false,
+                want: Some(boost::Want::new()),
+            }
+        });
+        self.update(&id, |_, live| {
+            live.mobile_bytes.store(0, Ordering::Relaxed);
+            live.stream_mobile = 0;
+        });
         let mut keys: HashMap<String, [u8; 16]> = HashMap::new();
         let mut clock = StallClock::new(Instant::now());
         for ti in 0..tracks.len() {
@@ -563,7 +642,7 @@ impl Downloads {
                 if runs[ti].done >= tracks[ti].items.len() {
                     break;
                 }
-                match self.run_track(&c, ti, &mut runs, &mut keys, &mut clock).await {
+                match self.run_track(&c, ti, &mut runs, &mut keys, &mut clock, &mut boost).await {
                     TrackEnd::Done => break,
                     TrackEnd::Stopped => return,
                     TrackEnd::Broken => {
@@ -634,6 +713,82 @@ impl Downloads {
         }
     }
 
+    /// Starts the request for one segment of a track on the network `ctx` belongs to.
+    fn spawn_piece(
+        &self,
+        ctx: &ReqCtx,
+        url: &str,
+        range: Option<(u64, u64)>,
+        seq: usize,
+        budget: &Arc<stream::ByteBudget>,
+    ) -> JoinHandle<Fetched> {
+        let (cx, b, url) = (ctx.clone(), budget.clone(), url.to_string());
+        b.open(seq, range.map(|(_, len)| len));
+        self.handle.spawn(async move { fetch::fetch_segment(&cx, &url, range, MAX_SEGMENT_BYTES, &b, seq).await })
+    }
+
+    /// Looks at the segments fetched over mobile data. One that ended in a miss goes back to Wi-Fi without counting as
+    /// a retry of the download. After mobile data was refused (or Boost was switched off) every mobile fetch is
+    /// stopped, and each such segment goes back to Wi-Fi only after its mobile request has ended: a segment never has
+    /// two requests writing into memory for the same place.
+    async fn mobile_housekeeping(
+        &self,
+        id: &str,
+        m: &mut StreamBoost,
+        window: &mut Window,
+        budget: &stream::ByteBudget,
+    ) {
+        for f in window.0.iter_mut() {
+            if f.mobile && f.result.is_none() && f.handle.as_ref().is_some_and(|h| h.is_finished()) {
+                if let Some(h) = f.handle.take() {
+                    f.result = Some(h.await);
+                }
+            }
+        }
+        let (mut refused, mut lost, mut busy) = (false, false, None);
+        for f in window.0.iter_mut().filter(|f| f.mobile) {
+            let Some(miss) = f.result.as_ref().and_then(mobile_miss) else { continue };
+            f.result = None;
+            f.mobile = false;
+            budget.release(f.seq);
+            match miss {
+                MobileMiss::Refused => refused = true,
+                MobileMiss::Busy(ra) => busy = Some(ra),
+                MobileMiss::Lost => lost = true,
+            }
+        }
+        let running = |w: &Window| w.0.iter().filter(|f| f.mobile && f.handle.is_some()).count();
+        let now = Instant::now();
+        if refused {
+            m.off = true;
+            m.want = None;
+            self.update(id, |rec, _| rec.boost_off = true);
+            self.save();
+        }
+        if let Some(retry_after) = busy {
+            m.cap = m.cap.min(running(window)).max(1);
+            let wait = if running(window) == 0 {
+                MOBILE_BUSY_PAUSE.max(retry_after.unwrap_or_default().min(Duration::from_secs(120)))
+            } else {
+                MOBILE_LOST_PAUSE
+            };
+            m.pause_until = Some(m.pause_until.unwrap_or(now).max(now + wait));
+        }
+        if lost {
+            m.pause_until = Some(m.pause_until.unwrap_or(now).max(now + MOBILE_LOST_PAUSE));
+        }
+        if refused || !boost::enabled() {
+            for f in window.0.iter_mut().filter(|f| f.mobile) {
+                if let Some(h) = f.handle.take() {
+                    h.abort();
+                    let _ = h.await;
+                    f.mobile = false;
+                    budget.release(f.seq);
+                }
+            }
+        }
+    }
+
     /// Fetches the rest of one track: up to the stream's chunk count of segments (and `in_flight_bytes_cap` of them) at once, written strictly in order.
     async fn run_track(
         self: &Arc<Self>,
@@ -642,6 +797,7 @@ impl Downloads {
         runs: &mut Vec<TrackRun>,
         keys: &mut HashMap<String, [u8; 16]>,
         clock: &mut StallClock,
+        boost: &mut Option<StreamBoost>,
     ) -> TrackEnd {
         let items = &c.tracks[ti].items;
         let total = items.len();
@@ -699,7 +855,7 @@ impl Downloads {
 
         let chunks = self.update(c.id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32);
         let mut next = runs[ti].done;
-        let mut window = Window(VecDeque::new(), VecDeque::new());
+        let mut window = Window(VecDeque::new());
         let mut biggest_seen: u64 = 0;
         // The estimates above only decide how many requests to open; this counts the real bytes of every body.
         let budget = std::sync::Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
@@ -712,44 +868,96 @@ impl Downloads {
         let mut report_held: u64 = runs.iter().map(|r| r.bytes).sum();
         let mut bps_smooth = 0.0_f64;
 
+        let mut quiet_for = Duration::ZERO;
+
         loop {
             if self.state_of(c.id) != Some(State::Downloading) {
                 return TrackEnd::Stopped;
             }
+            if let Some(m) = boost.as_mut() {
+                self.mobile_housekeeping(c.id, m, &mut window, &budget).await;
+            }
+            // Wi-Fi first: a segment that mobile data gave back, then the next new ones, as many as the setting allows
+            // (the next to write is always started, or the track could never go on).
+            for i in 0..window.0.len() {
+                let f = &window.0[i];
+                if f.mobile || f.handle.is_some() || f.result.is_some() {
+                    continue;
+                }
+                let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
+                if i != 0 && !stream::may_start(&flying, f.weight, chunks) {
+                    break;
+                }
+                let seq = f.seq;
+                let handle = self.spawn_piece(&c.ctx, &items[seq].url, items[seq].range, seq, &budget);
+                window.0[i].handle = Some(handle);
+            }
             while next < total {
                 let weight = stream::segment_weight(items[next].range, biggest_seen);
-                let flying: Vec<u64> = window.1.iter().copied().collect();
+                let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
                 if !stream::may_start(&flying, weight, chunks) {
                     break;
                 }
-                let seg = items[next].clone();
-                let cx = c.ctx.clone();
-                let b = budget.clone();
-                let seq = next;
-                b.open(seq, seg.range.map(|(_, len)| len));
-                window.1.push_back(weight);
-                window.0.push_back(self.handle.spawn(async move {
-                    fetch::fetch_segment(&cx, &seg.url, seg.range, MAX_SEGMENT_BYTES, &b, seq).await
-                }));
+                let handle = self.spawn_piece(&c.ctx, &items[next].url, items[next].range, next, &budget);
+                window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: false, result: None });
                 next += 1;
             }
+            // Mobile data takes the next new segments on top of the Wi-Fi slots.
+            if let Some(m) = boost.as_ref() {
+                let open = !m.off
+                    && boost::enabled()
+                    && m.pause_until.is_none_or(|t| Instant::now() >= t)
+                    && boost::network_on()
+                    && !boost::cap_hit();
+                while open
+                    && next < total
+                    && window.0.iter().filter(|f| f.mobile).count() < m.cap
+                    && !boost::skip_host(&host_lower(&items[next].url))
+                {
+                    let weight = stream::segment_weight(items[next].range, biggest_seen);
+                    let handle = self.spawn_piece(&m.ctx, &items[next].url, items[next].range, next, &budget);
+                    window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: true, result: None });
+                    next += 1;
+                }
+            }
+            let running_mobile = window.0.iter().filter(|f| f.mobile && f.handle.is_some()).count() as u32;
+            self.update(c.id, |_, live| live.stream_mobile = running_mobile);
+            // With mobile fetches running, a mobile one behind the front is looked at every half second; the stall rule
+            // still runs every `STALL_TICK`.
+            let slice = if window.0.iter().any(|f| f.mobile && f.handle.is_some()) { Duration::from_millis(500) } else { STALL_TICK };
             let Some(front) = window.0.front_mut() else { break };
-            let waited = tokio::time::timeout(STALL_TICK, &mut *front).await;
-            let joined = match waited {
-                Ok(j) => {
-                    window.0.pop_front();
-                    window.1.pop_front();
-                    j
-                }
-                Err(_) => {
-                    // Nothing finished for a few seconds.
-                    if self.stall_step(c.id, limit, clock) {
-                        self.flush_stream_side(c, runs);
-                        return TrackEnd::Stalled;
+            let joined = if let Some(r) = front.result.take() {
+                r
+            } else if let Some(h) = front.handle.as_mut() {
+                match tokio::time::timeout(slice, h).await {
+                    Ok(j) => {
+                        if front.mobile {
+                            // A mobile fetch is judged with the others (a miss goes back to Wi-Fi), at the top.
+                            front.handle = None;
+                            front.result = Some(j);
+                            continue;
+                        }
+                        j
                     }
-                    continue;
+                    Err(_) => {
+                        // Nothing finished for a short while.
+                        quiet_for += slice;
+                        if quiet_for >= STALL_TICK {
+                            quiet_for = Duration::ZERO;
+                            if self.stall_step(c.id, limit, clock) {
+                                self.flush_stream_side(c, runs);
+                                return TrackEnd::Stalled;
+                            }
+                        }
+                        continue;
+                    }
                 }
+            } else {
+                // Not reachable: the segment at the front was just started above.
+                continue;
             };
+            quiet_for = Duration::ZERO;
+            let was_mobile = window.0.pop_front().is_some_and(|f| f.mobile);
             let bytes = match joined {
                 Err(_) => return TrackEnd::Broken,
                 Ok(Err(f)) => return end_of_fail(f),
@@ -816,6 +1024,9 @@ impl Downloads {
             let held: u64 = runs.iter().map(|r| r.bytes).sum();
             let done_sum: usize = runs.iter().map(|r| r.done).sum();
             let alive = self.update(c.id, |rec, live| {
+                if was_mobile {
+                    live.mobile_bytes.fetch_add(len, Ordering::Relaxed);
+                }
                 rec.held = held;
                 // The size is an estimate; never show less than what is written.
                 if rec.size.map(|s| s < held).unwrap_or(false) {
@@ -1046,5 +1257,203 @@ mod tests {
         misaligned[70 + TS_PACKET_LEN] = TS_SYNC_BYTE;
         misaligned[70 + TS_PACKET_LEN * 2] = TS_SYNC_BYTE;
         assert_eq!(strip_ts_prefix(&misaligned), misaligned.as_slice());
+    }
+
+    // ---- Boost: segments over mobile data ----
+
+    use std::sync::atomic::AtomicUsize;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const PIECES: usize = 24;
+    const PIECE_LEN: usize = 192 * 1024;
+
+    #[derive(Default)]
+    struct HlsStats {
+        /// Path of every segment request and whether it came through the Boost relay.
+        nets: Mutex<Vec<(String, bool)>>,
+        refused: AtomicUsize,
+        wifi_now: AtomicUsize,
+        wifi_max: AtomicUsize,
+    }
+
+    struct WifiOne(Arc<HlsStats>);
+    impl Drop for WifiOne {
+        fn drop(&mut self) {
+            self.0.wifi_now.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    fn piece(n: usize) -> Vec<u8> {
+        // Starts with the TS sync byte so the segment is taken as it is.
+        let mut v: Vec<u8> = (0..PIECE_LEN).map(|i| ((i * 7 + n * 13) & 0xff) as u8).collect();
+        v[0] = TS_SYNC_BYTE;
+        v
+    }
+
+    async fn hls_answer(mut sock: TcpStream, st: Arc<HlsStats>, refuse_mobile: bool) -> std::io::Result<()> {
+        let mobile = crate::boost::test_is_relay_port(sock.peer_addr()?.port());
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 2048];
+        while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = sock.read(&mut tmp).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+        if path == "/index.m3u8" {
+            let mut m = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n");
+            for i in 0..PIECES {
+                m.push_str(&format!("#EXTINF:2,\nseg{i}.ts\n"));
+            }
+            m.push_str("#EXT-X-ENDLIST\n");
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/vnd.apple.mpegurl\r\nConnection: close\r\n\r\n", m.len());
+            sock.write_all(head.as_bytes()).await?;
+            sock.write_all(m.as_bytes()).await?;
+            return sock.shutdown().await;
+        }
+        let n: usize = path.trim_start_matches("/seg").trim_end_matches(".ts").parse().unwrap_or(0);
+        st.nets.lock().push((path.clone(), mobile));
+        if refuse_mobile && mobile {
+            st.refused.fetch_add(1, Ordering::SeqCst);
+            sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            return sock.shutdown().await;
+        }
+        let _wifi = (!mobile).then(|| {
+            let now = st.wifi_now.fetch_add(1, Ordering::SeqCst) + 1;
+            st.wifi_max.fetch_max(now, Ordering::SeqCst);
+            WifiOne(st.clone())
+        });
+        // A little time per segment, so several are in flight at once.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let body = piece(n);
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", body.len());
+        sock.write_all(head.as_bytes()).await?;
+        drop(_wifi);
+        sock.write_all(&body).await?;
+        sock.shutdown().await
+    }
+
+    async fn serve_hls(refuse_mobile: bool) -> (u16, Arc<HlsStats>) {
+        let st = Arc::new(HlsStats::default());
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let st2 = st.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((sock, _)) = listener.accept().await else { return };
+                let st3 = st2.clone();
+                tokio::spawn(async move {
+                    let _ = hls_answer(sock, st3, refuse_mobile).await;
+                });
+            }
+        });
+        (port, st)
+    }
+
+    fn boost_on(tag: &str) {
+        let count = dir(&format!("{tag}-count"));
+        crate::boost::set_network(0);
+        crate::boost::test_reset_relay();
+        crate::boost::init(&count);
+        crate::boost::set_limit(1_000_000_000, crate::boost::Period::Day, 1);
+        crate::boost::reset_count();
+        crate::boost::set_enabled(true);
+        crate::boost::set_network(7);
+    }
+
+    fn boost_reset() {
+        crate::boost::set_enabled(false);
+        crate::boost::set_network(0);
+    }
+
+    async fn run_hls(tag: &str, refuse_mobile: bool, boost_enabled: bool) -> (Arc<Downloads>, PathBuf, Arc<HlsStats>, Value, u64) {
+        boost_on(tag);
+        crate::boost::set_enabled(boost_enabled);
+        let d = dir(tag);
+        let (port, stats) = serve_hls(refuse_mobile).await;
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        m.boost_test.store(true, Ordering::Relaxed);
+        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":2}"#;
+        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let t0 = Instant::now();
+        let mut most_mobile = 0u64;
+        let snap = loop {
+            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
+            most_mobile = most_mobile.max(cur["segments_mobile"].as_u64().unwrap_or(0));
+            if cur["state"] == "finished" {
+                break cur;
+            }
+            assert!(cur["state"] != "error", "stream failed: {cur}");
+            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        };
+        (m, d, stats, snap, most_mobile)
+    }
+
+    fn whole_stream() -> Vec<u8> {
+        (0..PIECES).flat_map(piece).collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stream_segments_also_come_over_mobile_data_and_are_written_in_order() {
+        let _g = crate::boost::test_lock();
+        let (_m, d, stats, snap, most_mobile) = run_hls("hls-on", false, true).await;
+        let name = snap["name"].as_str().unwrap().to_string();
+        assert_eq!(std::fs::read(d.join(&name)).unwrap(), whole_stream());
+        let nets = stats.nets.lock();
+        assert!(nets.iter().any(|(_, mobile)| *mobile), "no segment came through the relay");
+        // Each segment was fetched once: nothing was lost or repeated.
+        let mut paths: Vec<&String> = nets.iter().map(|(p, _)| p).collect();
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), PIECES);
+        assert_eq!(nets.len(), PIECES);
+        assert!(stats.wifi_max.load(Ordering::SeqCst) <= 2, "Wi-Fi went past its two fetches");
+        assert!(crate::boost::status_json()["used_bytes"].as_u64().unwrap_or(0) > 0);
+        assert!(most_mobile >= 1, "the snapshot never showed a mobile segment");
+        assert!(snap["bytes_mobile"].as_u64().unwrap_or(0) > 0, "{snap}");
+        assert_eq!(snap["boost_off"], false);
+        boost_reset();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Mobile data refused one segment: the download stops using it for good, that segment is fetched again over Wi-Fi,
+    /// and the file is still every segment in order.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_mobile_segment_turns_boost_off_and_wifi_fetches_it_again() {
+        let _g = crate::boost::test_lock();
+        let (m, d, stats, snap, _) = run_hls("hls-403", true, true).await;
+        let name = snap["name"].as_str().unwrap().to_string();
+        assert_eq!(std::fs::read(d.join(&name)).unwrap(), whole_stream());
+        assert!(stats.refused.load(Ordering::SeqCst) >= 1, "mobile data was never refused");
+        assert_eq!(snap["boost_off"], true);
+        assert!(m.inner.lock().records.values().all(|r| r.boost_off));
+        let saved = std::fs::read_to_string(d.join(STORE_FILE)).unwrap();
+        assert!(saved.contains("\"boost_off\":true"), "{saved}");
+        // The refused segment is among the ones Wi-Fi fetched.
+        let nets = stats.nets.lock();
+        for (p, mobile) in nets.iter().filter(|(_, mobile)| *mobile) {
+            assert!(nets.iter().any(|(q, m2)| q == p && !*m2), "{p} was not fetched again over Wi-Fi");
+            let _ = mobile;
+        }
+        assert!(stats.wifi_max.load(Ordering::SeqCst) <= 2, "Wi-Fi went past its two fetches");
+        boost_reset();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn with_boost_off_stream_segments_never_use_the_relay() {
+        let _g = crate::boost::test_lock();
+        let (_m, d, stats, snap, _) = run_hls("hls-off", false, false).await;
+        assert_eq!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap(), whole_stream());
+        assert!(stats.nets.lock().iter().all(|(_, mobile)| !*mobile));
+        assert_eq!(snap["bytes_mobile"].as_u64(), Some(0));
+        assert_eq!(snap["segments_mobile"].as_u64(), Some(0));
+        boost_reset();
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
