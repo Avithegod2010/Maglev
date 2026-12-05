@@ -31,7 +31,19 @@ export interface MockDownloadHooks {
   changed: () => void;
   /** The simulated link is mobile data. Absent means unmetered. */
   metered?: () => boolean;
+  /** Boost is running: parts of every download come over mobile data. Absent means no. */
+  boosting?: () => boolean;
+  /** Reports the bytes a step moved over mobile data for Boost, so the simulator can count them. */
+  boostBytes?: (n: number) => void;
 }
+
+/** Share of a boosted download that comes over mobile data in the simulation. */
+const BOOST_SHARE = 0.3;
+const BOOST_PARTS = 4;
+const BOOST_PARTS_MOBILE = 1;
+
+/** A link the simulation treats as one Boost cannot use (the real engine skips video sites, debrid and signed-in links). */
+const boostSkipped = (i: { url: string; debridJobId?: string | null }) => !!i.debridJobId || /youtube|googlevideo|auth/i.test(i.url);
 
 interface Item extends Omit<DownloadSnapshot, 'downLimitBps'> {
   url: string;
@@ -122,6 +134,10 @@ export class MockDownloads {
     this.hooks = hooks;
   }
 
+  private boostOn(i: { url: string; debridJobId?: string | null }): boolean {
+    return this.hooks.boosting?.() === true && !boostSkipped(i);
+  }
+
   snapshots(): DownloadSnapshot[] {
     return [...this.items.values()]
       .sort((a, b) => a.addedAt - b.addedAt || (a.id < b.id ? -1 : 1))
@@ -139,7 +155,9 @@ export class MockDownloads {
         downloaded: i.downloaded,
         downBps: i.state === 'downloading' ? i.downBps : 0,
         eta: i.state === 'downloading' && i.size != null && i.downBps > 0 ? Math.ceil((i.size - i.downloaded) / i.downBps) : -1,
-        segmentsActive: i.state === 'downloading' ? 1 : 0,
+        segmentsActive: i.state === 'downloading' ? (this.boostOn(i) ? BOOST_PARTS : 1) : 0,
+        ...(this.boostOn(i) && i.state === 'downloading' ? { segmentsMobile: BOOST_PARTS_MOBILE } : {}),
+        ...(this.hooks.boosting && boostSkipped(i) ? { boostOff: true } : {}),
         downLimitBps: i.limit,
         resumable: i.resumable,
         folder: i.folder,
@@ -439,7 +457,12 @@ export class MockDownloads {
           i.activeMs += Math.round(seconds * 1000);
           i.sessionBytes = (i.sessionBytes ?? 0) + got;
           if (this.hooks.metered?.()) i.bytesMobile = (i.bytesMobile ?? 0) + got;
-          else i.bytesWifi = (i.bytesWifi ?? 0) + got;
+          else if (this.boostOn(i)) {
+            const mobile = Math.floor(got * BOOST_SHARE);
+            i.bytesMobile = (i.bytesMobile ?? 0) + mobile;
+            i.bytesWifi = (i.bytesWifi ?? 0) + got - mobile;
+            this.hooks.boostBytes?.(mobile);
+          } else i.bytesWifi = (i.bytesWifi ?? 0) + got;
           const frac = i.size ? i.downloaded / i.size : 0;
           if (!i.sawExpire && i.url.toLowerCase().includes('expire') && frac >= 0.5) {
             i.sawExpire = true;

@@ -595,6 +595,23 @@ export interface NetworkState {
   connected: boolean;
 }
 
+export type BoostState =
+  | 'off' | 'idle' | 'waiting' | 'unavailable' | 'boosting' | 'limit' | 'vpn' | 'roaming' | 'batterySaver'
+  | 'hot' | 'dataSaver' | 'proxy' | 'wifiOnly' | 'vpnOnly' | 'charging' | 'stopped';
+
+/** What Boost is doing now. `downloading`: something Boost may help is running on Wi-Fi or Ethernet. */
+export interface BoostStatus {
+  state: BoostState;
+  downloading: boolean;
+  /** Bytes per second coming over mobile data. */
+  mobileBps: number;
+  /** Mobile data Boost used in the current period. */
+  usedBytes: number;
+  limitBytes: number;
+  period: 'day' | 'month';
+  mobileConnections: number;
+}
+
 /** Pushed whenever the default network changes while a listener is attached. Same meaning as {@link NetworkState}. */
 export interface NetworkChangeEvent {
   connected: boolean;
@@ -613,6 +630,16 @@ export interface GovernanceConfig {
   vpnOnly: boolean;
   /** Keep seeding on mobile data. Default false. */
   seedOnMobileData: boolean;
+  /** Boost (Wi-Fi and mobile data together). Kotlin saves it and pushes the limit to the engine. */
+  boost?: {
+    enabled: boolean;
+    limitMb: number;
+    period: 'day' | 'month';
+    monthStartDay: number;
+    chargingOnly: boolean;
+    /** The SOCKS5 proxy is on: Boost can't run. */
+    proxySet: boolean;
+  };
   /** Quick share: add a shared magnet, .torrent or file link without the card. Saved for Kotlin. */
   quickAdd?: boolean;
   /** Quick share: where a shared magnet goes. A service keeps it away from peers until Add torrent. Saved for Kotlin. */
@@ -697,6 +724,10 @@ export interface DownloadSnapshot {
   /** Seconds left, -1 = unknown. */
   eta: number;
   segmentsActive: number;
+  /** Of `segmentsActive`, the parts running on mobile data now (Boost). Absent means 0. */
+  segmentsMobile?: number;
+  /** Boost did not use mobile data for this download (the site refused it, or it is skipped: debrid, signed-in, YouTube). Absent means false. */
+  boostOff?: boolean;
   /** This download's own speed limit in bytes per second. 0 = no limit. Saved, so it survives a restart. */
   downLimitBps: number;
   resumable: boolean;
@@ -1393,6 +1424,12 @@ export interface MaglevEngineApi {
   shareDownload(id: string): Promise<EngineResult>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
+  /** What Boost is doing. A plain object, never an envelope; poll it while the Transfers screen is open. */
+  getBoostStatus(): Promise<BoostStatus>;
+  /** Stops Boost for the downloads running now. The setting stays on; it comes back when downloads next start from idle. */
+  boostStop(): Promise<EngineResult>;
+  /** Sets the used count for this period to 0. */
+  resetBoostCount(): Promise<EngineResult>;
   /**
    * A new link for a `needs_link` or a paused download. `needs_link`: the same file queues, another file is FILE_CHANGED (Restart).
    * Paused plain file: the same file keeps its bytes and stays paused; another file, or a server that can't continue,

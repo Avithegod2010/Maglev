@@ -1,8 +1,11 @@
-import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useMemo } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import type { DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
-import { spacing } from '../../constants/theme';
+import { spacing, type, type ThemeColors } from '../../constants/theme';
+import { networkCopy } from '../../constants/copy';
+import { useSettings } from '../../context/SettingsContext';
+import { PixelIcon } from '../PixelIcon';
 import { formatBytes, formatEta, formatSpeed } from '../../constants/format';
 import { StatGrid } from '../detail/StatGrid';
 import { TimingRow } from '../detail/TimingRow';
@@ -14,14 +17,18 @@ import { TimingRow } from '../detail/TimingRow';
  */
 export type DownloadStatsInput = Pick<
   DownloadSnapshot,
-  'state' | 'downBps' | 'eta' | 'size' | 'downloaded' | 'segmentsActive' | 'activeSecs' | 'finishedAt' | 'addedAt' | 'sessionBytes' | 'bytesWifi' | 'bytesMobile'
+  'state' | 'downBps' | 'eta' | 'size' | 'downloaded' | 'segmentsActive' | 'segmentsMobile' | 'boostOff' | 'activeSecs' | 'finishedAt' | 'addedAt' | 'sessionBytes' | 'bytesWifi' | 'bytesMobile'
 >;
 
 // This is the link page's Detailed block. It takes only the fields it draws, so the Download page
 // sheet can render it from fixed sample data.
 export function DownloadStats({ download: d }: { download: DownloadStatsInput }) {
   const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const running = d.state === 'downloading';
+  const boostOn = useSettings().settings.network.boost.enabled;
+  const mobile = d.segmentsMobile ?? 0;
+  const connections = running ? (mobile > 0 ? `${d.segmentsActive} ${networkCopy.boost.connectionsOnMobile(mobile)}` : String(d.segmentsActive)) : '—';
   return (
     <View style={styles.wrap}>
       <StatGrid
@@ -31,9 +38,15 @@ export function DownloadStats({ download: d }: { download: DownloadStatsInput })
           // Finished: "Done" here; the average speed is already on the timing row below, so Speed stays "—".
           { label: 'Time left', value: d.state === 'finished' ? 'Done' : running && d.eta >= 0 ? formatEta(d.eta) : '—' },
           { label: 'Downloaded', value: d.size ? `${formatBytes(d.downloaded)} of ${formatBytes(d.size)}` : formatBytes(d.downloaded) },
-          { label: 'Connections', value: running ? String(d.segmentsActive) : '—' },
+          { label: 'Connections', value: connections },
         ]}
       />
+      {boostOn && d.boostOff ? (
+        <View style={styles.note}>
+          <PixelIcon name="about" size={16} color={colors.textMuted} />
+          <Text style={styles.noteText}>{networkCopy.boost.oneConnection}</Text>
+        </View>
+      ) : null}
       <TimingRow
         timing={{
           activeSecs: d.activeSecs,
@@ -48,7 +61,9 @@ export function DownloadStats({ download: d }: { download: DownloadStatsInput })
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (c: ThemeColors) => StyleSheet.create({
   // The grid's own gap.
   wrap: { gap: spacing.sm },
+  note: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  noteText: { ...type.body, flex: 1, fontSize: type.size.sm, lineHeight: 17, color: c.textMuted },
 });

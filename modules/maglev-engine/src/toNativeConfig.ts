@@ -85,6 +85,14 @@ export function toGovernance(settings: MaglevSettings): GovernanceConfig & Kotli
     autoRetry: bandwidth.autoRetry,
     autoRetryDelayMin: bandwidth.autoRetryDelayMin,
     autoRetryAlways: bandwidth.autoRetryAlways,
+    boost: {
+      enabled: network.boost.enabled,
+      limitMb: network.boost.limitMb,
+      period: network.boost.period,
+      monthStartDay: network.boost.monthStartDay,
+      chargingOnly: network.boost.chargingOnly,
+      proxySet: network.proxy.enabled,
+    },
   };
 }
 

@@ -1230,6 +1230,61 @@ export const networkAdvancedCopy = {
 } as const;
 // endregion network advanced
 
+// region boost
+/** components/settings/BoostCard.tsx, components/transfers/BoostStrip.tsx, components/transfers/DownloadStats.tsx. The notification's words live in Kotlin. */
+export const networkCopy = {
+  boost: {
+    header: 'Boost',
+    title: 'Boost',
+    subtitle: 'Use Wi-Fi and mobile data together for faster downloads.',
+    caption: 'Some parts of each download come over mobile data. It uses more battery, and stops at your limit, while roaming and while a VPN is on.',
+    limitLabel: 'Mobile data limit',
+    periodLabel: 'Count it',
+    perDay: 'Per day',
+    perMonth: 'Per month',
+    monthStartTitle: 'Month starts on',
+    monthStartSheetTitle: 'Month starts on',
+    monthStartSheetBody: 'Enter the day of the month your plan renews, from 1 to 31. A day past the end of a short month means its last day.',
+    monthStartInvalid: 'Enter a whole number from 1 to 31.',
+    chargingTitle: 'Only while charging',
+    chargingSubtitle: 'Boost pauses when the phone is not charging.',
+    usedDay: 'Used today',
+    usedMonth: 'Used this month',
+    reset: 'Reset count',
+    disabledVpnOnly: "Boost can't run while Only download over a VPN is on.",
+    disabledProxy: "Boost can't run while a proxy is set.",
+    disabledWifiOnly: "Boost can't run while Wi-Fi only is on.",
+    sheetTitle: 'Turn on Boost?',
+    sheetBody: 'Boost uses your mobile data and more battery while it runs. It stops at your limit, while roaming, and while a VPN is on.',
+    sheetNote: 'Some sites only work on one connection. Those stay on Wi-Fi.',
+    sheetConfirm: 'Turn on',
+    sheetCancel: 'Cancel',
+    stripOn: 'Boost on',
+    stripStarting: 'Boost is starting',
+    stripWaiting: 'Waiting for mobile data',
+    stripUnavailable: "Mobile data isn't available",
+    stripUnavailableLine: 'Turn on mobile data to boost.',
+    stripPaused: 'Boost paused',
+    stripLimitDay: (size: string) => `You've used today's ${size}. Wi-Fi carries on.`,
+    stripLimitMonth: (size: string) => `You've used this month's ${size}. Wi-Fi carries on.`,
+    stripVpn: 'Boost is off while a VPN is on',
+    stripVpnLine: 'Your VPN keeps your address hidden.',
+    stripRoaming: 'Boost is off while roaming',
+    stripHot: 'Your phone is warm. Boost comes back when it cools.',
+    stripBatterySaver: 'Battery saver is on.',
+    stripCharging: 'Boost runs only while charging.',
+    stripDataSaver: 'Boost is off',
+    stripDataSaverLine: 'Data Saver is on for Maglev.',
+    stop: 'Stop',
+    changeLimit: 'Change limit',
+    openSettings: 'Open settings',
+    onMobileData: 'on mobile data',
+    connectionsOnMobile: (n: number) => `(${n} on mobile data)`,
+    oneConnection: 'This site works on one connection, so it stays on Wi-Fi.',
+  },
+} as const;
+// endregion boost
+
 /** The browser's ⋮ page menu: icon-row labels and the Site settings row. */
 export const pageMenuCopy = {
   back: 'Back',
