@@ -109,8 +109,12 @@ async function main() {
   const untouched = prefs.normalizeBrowserPrefs({ blocklistUrls: [SB], allowAdsHosts: ['shop.test'] });
   // Saved by an earlier 1.4 build: the list added since comes on once; a later "off" is kept.
   const up = prefs.normalizeBrowserPrefs({ filterLists: ['easylist'] });
-  check('upgrade: a new built-in list is switched on once, other defaults stay as the user left them', up.filterLists.join() === 'easylist,hagezi-pro,maglev-fixes' && up.builtInApplied.includes('hagezi-pro') && up.builtInApplied.includes('maglev-fixes'));
+  check('upgrade: a new built-in list is switched on once, other defaults stay as the user left them', up.filterLists.join() === 'easylist,hagezi-pro,maglev-fixes' && up.builtInApplied.includes('hagezi-pro') && up.builtInApplied.includes('maglev-fixes:apk'));
   check('upgrade: Maglev fixes is a bundled built-in, on by default, and the user can turn it off for good', (await import('../utils/filters/catalog.ts')).FILTER_LISTS.some((l) => l.id === 'maglev-fixes' && l.bundled) && !prefs.normalizeBrowserPrefs({ ...up, filterLists: ['easylist', 'hagezi-pro'] }).filterLists.includes('maglev-fixes'));
+  // Builds that tried to download Maglev fixes switched it off when the download failed: it comes on once more.
+  const lost = prefs.normalizeBrowserPrefs({ filterLists: ['easylist', 'hagezi-pro'], builtInApplied: ['easylist', 'hagezi-pro', 'maglev-fixes'] });
+  check('upgrade: Maglev fixes switched off by a failed download in an earlier build comes on once, then a later off is kept', lost.filterLists.includes('maglev-fixes') && !prefs.normalizeBrowserPrefs({ ...lost, filterLists: ['easylist'] }).filterLists.includes('maglev-fixes'));
+  check('fresh install: every default is marked applied, so none is switched on again', prefs.normalizeBrowserPrefs(d).filterLists.join() === SEVEN && prefs.normalizeBrowserPrefs({ ...d, filterLists: ['easylist'] }).filterLists.join() === 'easylist');
   const off = prefs.normalizeBrowserPrefs({ ...up, filterLists: ['easylist'] });
   check('upgrade: turned off afterwards, it stays off', off.filterLists.join() === 'easylist');
   check('migration: the old default becomes the eight lists, StevenBlack off', untouched.filterLists.join() === SEVEN && untouched.customLists.length === 0);
@@ -245,8 +249,24 @@ async function main() {
       check('wiring: Update now asks native first and sends no catalog request when Wi-Fi-only or VPN-only forbids it (BLOCKED)', /const res = await filtersUpdateNow\(\);\s*if \(!res\.ok && res\.code === 'BLOCKED'\) return res;\s*await refreshUboCatalog\(catalogFeed\)/.test(idx) && !/Promise\.all\(\[refreshUboCatalog/.test(idx));
       const kt = (f) => read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/' + f);
       check('wiring: a catalog list\'s first download may have a wider share of unreadable lines (uBO URL tracking list is 6.7%), later copies are held to the copy in use', /FIRST_CATALOG_UNREADABLE = 0\.25/.test(kt('filters/FilterStore.kt')) && /firstCatalog = old == null && list\.pinnedFirst/.test(kt('filters/FilterStore.kt')));
+      {
+        const store = kt('filters/FilterStore.kt');
+        const cat = kt('filters/FilterCatalog.kt');
+        const fixes = /FilterList\("maglev-fixes"[^\n]*/.exec(cat)?.[0] ?? '';
+        check('wiring: Maglev fixes is carried by the APK only: never downloaded, so no address that does not exist yet can fail it', /refresh = false/.test(fixes) && !/raw\.githubusercontent|GitHubSource/.test(fixes));
+        check('wiring: a bundled list the phone has no copy of, or one only the APK carries, is taken from the APK and never fetched', /private fun fromApk\(list: FilterList, old: Meta\?\): Boolean = list\.bundled && \(!list\.refresh \|\| old == null\)/.test(store) && /if \(fromApk\(list, old\)\) \{[^}]*copyAsset\(c, id, target\)[\s\S]{0,600}?staged\[id\] = Staged\(m\)\s*continue\s*\}\s*try \{[\s\S]{0,400}?FilterFetch\.fetch\(list/.test(store));
+        check('wiring: taking a list from the APK never waits for the network rules and its row never says Downloading', /val ids = if \(held\) local else all/.test(store) && /downloading = downloading \+ remote/.test(store));
+        check('wiring: after an app update, a list only the APK carries is taken again when its copy in use differs', /apkShaLocked\(id\)\?\.let \{ it != m\.sha \}/.test(store));
+      }
       check('wiring: a frame the blocker hid gets its own display back when its src changes to an allowed address', /data-maglev-hid/.test(kt('filters/CosmeticScripts.kt')) && /removeAttribute\('data-maglev-hid'\)/.test(kt('filters/CosmeticScripts.kt')));
       const view = kt('MaglevBrowserView.kt');
+      check('wiring: WebView debugging and the blocked-request log are on in pull request builds only, never in com.maglev', (() => {
+        const calls = view.match(/setWebContentsDebuggingEnabled\([^)]*\)/g) || [];
+        const gate = /if \(context\.packageName == PR_PACKAGE\) \{\s*prBuild = true\s*WebView\.setWebContentsDebuggingEnabled\(true\)\s*\}/.test(view);
+        const pkg = /private const val PR_PACKAGE = "com\.maglev\.pr"\n/.test(view);
+        const log = /private fun logBlocked\(how: String, types: List<String>, url: String, source: String, ruleHost: String\?\) \{\s*if \(!prBuild\) return/.test(view) && /"\$how \$\{types\.joinToString\("\|"\)\} \$\{u\.host\}\$\{u\.path \?: ""\} src=\$\{Uri\.parse\(source\)\.host\}"/.test(view) && /Log\.i\(BLOCK_TAG, "\$line list=\$list"\)/.test(view);
+        return calls.length === 1 && gate && pkg && log && !/prBuild = true/.test(view.replace(/if \(context\.packageName == PR_PACKAGE\) \{\s*prBuild = true/, ''));
+      })());
       check('wiring: a redirect target is the page address a certificate error is matched against', /redirectInFlight = request\.isRedirect\n[\s\S]{0,300}mainRequestUrl = uri\.toString\(\)/.test(view) && /if \(url != null\) mainRequestUrl = url/.test(view));
       check('wiring: a certificate error counts only for the main-frame load, and secure follows the refused address', /failed\.substringBefore\('#'\) != mainRequestUrl\?\.substringBefore\('#'\)\) return/.test(view) && /sslRefusedUrl != url/.test(view) && !/sslFailed/.test(view));
       check('wiring: the refused notice follows the view\'s own flag, not every loading event', /e\.sslRefused\) d\.refused = 'ssl'/.test(read('app/browser.tsx')));
