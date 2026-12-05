@@ -123,6 +123,23 @@ object PhotoReader {
     // region fetch
 
     /** A GET of a fixed public address (never one taken whole from the shared link). Null on any failure or a non-200. */
+    /** Whether [url] answers a one-byte read now (200 or 206), without taking its body. */
+    private fun reachable(url: String): Boolean {
+        if (!url.startsWith("https://", ignoreCase = true)) return false
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = TIMEOUT_MS
+        conn.readTimeout = TIMEOUT_MS
+        conn.setRequestProperty("User-Agent", UA)
+        conn.setRequestProperty("Range", "bytes=0-0")
+        return try {
+            (conn.responseCode == 200 || conn.responseCode == 206) && conn.url.protocol.equals("https", ignoreCase = true)
+        } catch (t: Throwable) {
+            false
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun get(url: String, ua: String = UA, headers: Map<String, String> = emptyMap()): String? {
         if (!url.startsWith("https://", ignoreCase = true)) return null
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -258,10 +275,13 @@ object PhotoReader {
             val ratio = img.optJSONObject("aspectRatio")
             val w = ratio?.optInt("width", 0) ?: 0
             val h = ratio?.optInt("height", 0) ?: 0
-            val cid = blobs.getOrNull(i)
-            val original = if (pds != null && cid != null) "$pds/xrpc/com.atproto.sync.getBlob?did=${enc(did)}&cid=${enc(cid)}" else null
+            val blob = blobs.getOrNull(i)
+            // The file type travels in the fragment (never sent to the server) so the saved name matches the bytes. The original is
+            // offered only when its server answers now, so a server that is down or refuses leaves the copy, which then works.
+            val original = if (pds != null && blob != null) "$pds/xrpc/com.atproto.sync.getBlob?did=${enc(did)}&cid=${enc(blob.first)}#format=${blob.second}" else null
+            val usable = original?.takeIf { reachable(it.substringBefore('#')) }
             // The original is listed last so it wins a tie of sizes with the copy (the builders keep the last on a tie).
-            items += Item(listOfNotNull(Size(img.optString("fullsize"), w, h), original?.let { Size(it, w, h) }))
+            items += Item(listOfNotNull(Size(img.optString("fullsize"), w, h), usable?.let { Size(it, w, h) }))
         }
         val handle = post.optJSONObject("author")?.optString("handle", "") ?: ""
         val text = post.optJSONObject("record")?.optString("text", "")
@@ -282,12 +302,18 @@ object PhotoReader {
         return null
     }
 
-    /** The blob ids of the post's own images, in order (`record.embed.images[].image.ref.$link`). */
-    private fun blobsOf(embed: JSONObject?): List<String> {
+    /** The blob ids and file types of the post's own images, in order (`record.embed.images[].image`). */
+    private fun blobsOf(embed: JSONObject?): List<Pair<String, String>> {
         var e = embed ?: return emptyList()
         if (e.optString("\$type").startsWith("app.bsky.embed.recordWithMedia")) e = e.optJSONObject("media") ?: return emptyList()
         val arr = e.optJSONArray("images") ?: return emptyList()
-        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optJSONObject("image")?.optJSONObject("ref")?.optString("\$link")?.takeIf { l -> Regex("^\\w+$").matches(l) } }
+        return (0 until arr.length()).mapNotNull {
+            val image = arr.optJSONObject(it)?.optJSONObject("image") ?: return@mapNotNull null
+            val cid = image.optJSONObject("ref")?.optString("\$link")?.takeIf { l -> Regex("^\\w+$").matches(l) } ?: return@mapNotNull null
+            // The blob's own type (`image/png`), so a png or webp original isn't saved under a jpg name.
+            val ext = when (image.optString("mimeType").substringAfter('/').lowercase()) { "png" -> "png"; "webp" -> "webp"; else -> "jpg" }
+            cid to ext
+        }
     }
 
     // endregion
@@ -327,10 +353,18 @@ object PhotoReader {
         if (!Regex("^[\\w-]+$").matches(blog)) return null
         // The address and the "WhatsApp" agent yt-dlp uses: Tumblr then sends the plain post page.
         val html = get("https://$blog.tumblr.com/post/$id", ua = "WhatsApp/2.0") ?: return null
+        // A video post's page carries its cover as `og:image` too: a post that says it is a video is never photos.
+        if (isVideoPage(html)) return null
         // A post's pictures are its photos; the blog's avatar never is.
         val photos = ogImages(html).filter { !it.contains("avatar", ignoreCase = true) }.map { biggestTumblr(it) }
         return answer("Tumblr", ogTitle(html).ifEmpty { "Post by $blog" }, url, photos.map { Item(listOf(Size(it, 0, 0))) })
     }
+
+    /** True when the page says the post is a video (`og:type` of video, or an `og:video` tag). */
+    internal fun isVideoPage(html: String): Boolean =
+        Regex("<meta\\b[^>]*(?:property|name)\\s*=\\s*[\"']og:video(?::[\\w]+)?[\"']", RegexOption.IGNORE_CASE).containsMatchIn(html) ||
+            Regex("<meta\\b[^>]*(?:property|name)\\s*=\\s*[\"']og:type[\"'][^>]*content\\s*=\\s*[\"']video", RegexOption.IGNORE_CASE).containsMatchIn(html) ||
+            Regex("<meta\\b[^>]*content\\s*=\\s*[\"']video[^>]*(?:property|name)\\s*=\\s*[\"']og:type[\"']", RegexOption.IGNORE_CASE).containsMatchIn(html)
 
     /** Tumblr's sized link (`/s640x960/`) asked at its largest size (`/s2048x3072/`, the biggest Tumblr serves). */
     internal fun biggestTumblr(link: String): String =

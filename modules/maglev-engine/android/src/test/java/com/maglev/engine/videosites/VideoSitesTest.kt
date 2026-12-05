@@ -246,6 +246,11 @@ class VideoSitesTest {
         val photosOnly = PhotoReader.answer("X", "t", "u", items.take(1))
         assertFalse(PhotoReader.mixInto(JSONObject(video.toString()), photosOnly).has("images"))
         assertEquals("X", PhotoReader.siteOf("https://twitter.com/a/status/1"))
+        // A Bluesky original names its file type in the fragment; a Tumblr video page is not a photo post; pin.it is Pinterest.
+        assertEquals("png", VideoSiteInfo.photoExtOf("https://pds.example/xrpc/com.atproto.sync.getBlob?did=d&cid=c#format=png"))
+        assertTrue(PhotoReader.isVideoPage("<meta property=\"og:type\" content=\"video.other\"><meta property=\"og:image\" content=\"https://a/b.jpg\">"))
+        assertFalse(PhotoReader.isVideoPage("<meta property=\"og:type\" content=\"article\"><meta property=\"og:image\" content=\"https://a/b.jpg\">"))
+        assertTrue(VideoHosts.isPinterest("https://pin.it/abc"))
         assertEquals(null, PhotoReader.siteOf("https://www.youtube.com/watch?v=x"))
         // The page's pictures: every og:image in order, unescaped, https only; Tumblr asked at its largest size.
         val html = """<meta property="og:image" content="https://64.media.tumblr.com/a/s640x960/b.jpg"><meta name="og:image" content='https://x.test/c.jpg?a=1&amp;b=2'><meta property="og:image" content="http://x.test/d.jpg">"""

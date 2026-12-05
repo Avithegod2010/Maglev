@@ -374,6 +374,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     // Other photo sites: X keeps an item's place in its path (where yt-dlp reads it), the rest in img_index.
     const xp = 'https://x.com/a/status/123';
     check('photo links on X: the place is /photo/N (or /video/N), the post link drops it', V.photoPosition(`${xp}/photo/3`) === 3 && V.photoPosition(`${xp}/video/2?s=20`) === 2 && V.postLink(`${xp}/video/2?s=20`) === `${xp}?s=20` && V.photoLink(`${xp}/photo/1?s=20`, 4) === `${xp}/photo/4?s=20` && V.photoPage(xp, 1, 2) === `${xp}/photo/1` && V.photoPosition(xp) === null);
+    check('photo type from a Bluesky original\'s fragment', V.photoExtOf('https://pds.example/xrpc/com.atproto.sync.getBlob?did=d&cid=c#format=png') === 'png' && V.photoExtOf('https://pds.example/xrpc/com.atproto.sync.getBlob?did=d&cid=c') === 'jpg');
+    {
+      const KTR = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/';
+      const pr = read(`${KTR}PhotoReader.kt`);
+      const vs2 = read(`${KTR}VideoSites.kt`);
+      check('photo sites: pin.it is Pinterest, a Tumblr video page gives no photos, a Bluesky original is offered only when it answers', /h == "pin\.it"/.test(read(`${KTR}VideoHosts.kt`)) && /if \(isVideoPage\(html\)\) return null/.test(pr) && /usable = original\?\.takeIf \{ reachable\(/.test(pr));
+      check('photo sites: the lookup is checked for a Stop after it returns, found or not', (vs2.match(/PhotoReader\.read\(VideoHosts\.postLink\(read\.url\)\)\n\s*(?:\/\/[^\n]*\n\s*)?if \(read\.killing\)/g) || []).length === 2);
+    }
     check('photo type from X\'s query', V.photoExtOf('https://pbs.twimg.com/media/A?format=png&name=orig') === 'png' && V.photoExtOf('https://cdn.bsky.app/img/feed_fullsize/plain/did/cid@jpeg') === 'jpg');
     check('photo sites are on the host list', V.videoSiteName('https://www.pinterest.com/pin/123/') === 'Pinterest' && V.videoSiteName('https://bsky.app/profile/a.bsky.social/post/3abc') === 'Bluesky' && V.videoSiteName('https://www.flickr.com/photos/me/123/') === 'Flickr' && V.isVideoLink('https://pin.it/abc12') && !V.isVideoLink('https://www.pinterest.com/me/boards/'));
     {

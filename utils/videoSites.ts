@@ -1021,8 +1021,8 @@ export function videoItemsOf(r: Record<string, unknown>): VideoSitePostVideo[] {
 /** The file type a photo link names (`jpg` for `.jpeg`), `jpg` when it names none. As `VideoSiteInfo.photoExtOf` in Kotlin. */
 export function photoExtOf(url: string): string {
   const path = (url ?? '').split('#')[0].split('?')[0];
-  // X names the type in its query (`?format=png&name=orig`) instead of the path.
-  const m = /\.(jpe?g|png|webp|heic|heif|avif)$/i.exec(path) ?? /[?&]format=(jpe?g|png|webp)(?:&|#|$)/i.exec(url ?? '');
+  // X names the type in its query (`?format=png&name=orig`) and a Bluesky original in its fragment (`#format=png`), instead of the path.
+  const m = /\.(jpe?g|png|webp|heic|heif|avif)$/i.exec(path) ?? /[?&#]format=(jpe?g|png|webp)(?:&|#|$)/i.exec(url ?? '');
   if (!m) return 'jpg';
   const ext = m[1].toLowerCase();
   return ext === 'jpeg' ? 'jpg' : ext;

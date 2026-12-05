@@ -129,10 +129,10 @@ object VideoHosts {
         return h == "instagram.com" || h.endsWith(".instagram.com")
     }
 
-    /** True for pinterest.com and its subdomains (in.pinterest.com and so on). */
+    /** True for pinterest.com and its subdomains (in.pinterest.com and so on), and its pin.it short links, which yt-dlp follows. */
     fun isPinterest(url: String?): Boolean {
         val h = hostOf(url) ?: return false
-        return h == "pinterest.com" || h.endsWith(".pinterest.com")
+        return h == "pinterest.com" || h.endsWith(".pinterest.com") || h == "pin.it"
     }
 
     private fun isX(url: String): Boolean {

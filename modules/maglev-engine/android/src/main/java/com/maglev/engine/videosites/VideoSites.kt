@@ -805,15 +805,19 @@ object VideoSites {
             ytdlp()
         } catch (e: VideoSitesException) {
             if (e.code !in PHOTO_FALLBACK || read.killing) throw e
-            val photos = PhotoReader.read(VideoHosts.postLink(read.url)) ?: throw e
+            val photos = PhotoReader.read(VideoHosts.postLink(read.url))
+            // The lookup is its own request, which a Stop or the time limit can't break: check after it, even when it found nothing.
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+            if (photos == null) throw e
             val text = photos.toString()
             store(context, read.url, text)
             return Answer(text, SignInUse(false, SignInSites.siteOf(read.url) ?: "", null, false))
         }
         // A video picked by its place is that video alone.
         if (!PhotoReader.mixes(read.url) || VideoHosts.photoPosition(read.url) != null) return answer
-        val photos = PhotoReader.read(VideoHosts.postLink(read.url)) ?: return answer
+        val photos = PhotoReader.read(VideoHosts.postLink(read.url))
+        if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+        if (photos == null) return answer
         val text = PhotoReader.mixInto(JSONObject(answer.json), photos).toString()
         if (!answer.signIn.used) store(context, read.url, text)
         return Answer(text, answer.signIn)
