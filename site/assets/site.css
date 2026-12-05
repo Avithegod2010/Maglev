@@ -365,6 +365,21 @@ section { padding: 56px 0; }
 details[open] .chev { transform: rotate(180deg); }
 .a { padding: 0 4px 18px; max-width: 66ch; overflow-wrap: anywhere; }
 
+/* Support page */
+.btn[hidden] { display: none; }
+.support { padding-top: 24px; }
+.support-grid { display: grid; gap: 16px; }
+@media (min-width: 900px) { .support-grid { grid-template-columns: repeat(3, 1fr); } }
+.support-card { display: flex; flex-direction: column; gap: 12px; }
+.support-card .h3 { display: flex; align-items: center; gap: 12px; }
+.support-card .h3 .px { color: var(--lime); flex: none; }
+.support-card p { color: var(--copy); font-size: 0.9375rem; }
+.support-card .dlg-qr { justify-content: center; margin-top: 4px; }
+.support-card .fp { margin-top: 0; }
+.support-card .ctas { margin-top: auto; }
+.support-card .btn { text-align: center; }
+.support-card .note { color: var(--muted); font-size: 0.875rem; }
+
 /* Maker */
 .maker { padding-top: 0; }
 .maker-card p { margin-top: 8px; }
