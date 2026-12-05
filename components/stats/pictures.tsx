@@ -443,9 +443,9 @@ export function TicketStub({ title, sub, date, state, chip, ink: given }: Ticket
       <Text style={s.stubSub}>{sub}</Text>
       {date ? <Text style={s.stubSub}>{date}</Text> : null}
       {chip ? (
-        <View style={[s.chip, state === 'new' ? { borderColor: ink.hi } : { borderColor: ink.line }]}>
+        <View style={[s.stateTag, state === 'new' ? { borderColor: ink.hi } : { borderColor: ink.line }]}>
           {locked ? <PixelIcon name="lock" size={16} color={ink.muted} /> : null}
-          <Text style={[s.chipText, { color: state === 'new' ? ink.hi : ink.muted }]}>{chip}</Text>
+          <Text style={[s.stateTagText, { color: state === 'new' ? ink.hi : ink.muted }]}>{chip}</Text>
         </View>
       ) : null}
     </View>
@@ -486,6 +486,6 @@ const makeStyles = (c: ThemeColors) =>
     notch: { position: 'absolute', top: '50%', width: 8, height: 8, marginTop: -4, borderWidth: 1 },
     stubTitle: { color: c.text, fontSize: type.size.lg, ...type.monoBold },
     stubSub: { color: c.textMuted, fontSize: type.size.xs, ...type.body },
-    chip: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 4, marginTop: 'auto', borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: 6, minHeight: 20 },
-    chipText: { fontSize: type.size.xs, ...type.bodyStrong },
+    stateTag: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 4, marginTop: 'auto', borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: 6, minHeight: 20 },
+    stateTagText: { fontSize: type.size.xs, ...type.bodyStrong },
   });
