@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
 import { isKnownEngine, normalizeCustomEngines, type CustomEngine, type SearchEngineId } from '../browserUrl.ts';
 import { normalizeSiteHost } from '../browser/popups.ts';
+import { redirectSiteKey } from '../browser/siteRules.ts';
 import { DEFAULT_FILTER_LISTS, STEVENBLACK_URL, migrateBlocklistUrls } from '../filters/catalog.ts';
 import {
   AUDIO_FORMATS, AUDIO_QUALITIES, MP3_BITRATES, type AudioFormatPref, type AudioQualityPref, type Mp3BitratePref,
@@ -58,6 +59,8 @@ export interface BrowserPrefs {
    * policy (utils/browser/popups.ts `decideNewWindow`). Set by the card's Block button and Settings › Blocked pop-ups.
    */
   popupBlockHosts: string[];
+  /** Sites blocked from sending automatic redirects to other sites, matched by site key. */
+  redirectBlockHosts: string[];
   /** Page text size in percent. Always one of the values `normalizeTextZoom` returns. */
   browserTextZoom: number;
   /**
@@ -155,6 +158,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     popupPolicy: 'ask',
     popupAllowHosts: [],
     popupBlockHosts: [],
+    redirectBlockHosts: [],
     browserTextZoom: TEXT_ZOOM_DEFAULT,
     privateBrowsing: false,
     keepPrivateSiteChoices: false,
@@ -230,6 +234,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     popupPolicy: POPUP_POLICIES.includes(o.popupPolicy as PopupPolicy) ? (o.popupPolicy as PopupPolicy) : 'ask',
     popupAllowHosts: normalizeSiteList(o.popupAllowHosts),
     popupBlockHosts: normalizeSiteList(o.popupBlockHosts),
+    redirectBlockHosts: [...new Set(strings(o.redirectBlockHosts).map(redirectSiteKey).filter(Boolean))],
     browserTextZoom: normalizeTextZoom(o.browserTextZoom),
     privateBrowsing: o.privateBrowsing === true,
     keepPrivateSiteChoices: o.keepPrivateSiteChoices === true,

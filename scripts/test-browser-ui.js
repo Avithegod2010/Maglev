@@ -305,6 +305,9 @@ async function main() {
     check('audio-only does not shift the quality tiers', sc.qualityName(b1, [b1, b2, au]) === 'Low quality' && sc.qualityName(b2, [b1, b2, au]) === 'High quality');
   }
   check('stream links are told by path', sc.streamKindOfLink('https://a.test/x/v.m3u8?t=1') === 'hls' && sc.streamKindOfLink('https://a.test/v.MPD#x') === 'dash' && sc.streamKindOfLink('https://a.test/v.mp4') === null && sc.streamKindOfLink('https://a.test/m3u8/file.zip') === null);
+  check('add download sends an IS_STREAM answer to the stream sheet', /'IS_STREAM'/.test(read('app/add-download.tsx')));
+  check('a probe answer that lands after the save sheet closed is dropped', /const mine = \+\+token\.current;\s*if \(!url \|\| !target\) return;/.test(read('components/browser/FoundDownload.tsx')));
+  check('a playlist handed from the save sheet keeps its referer and user agent', /openStreamFor\(t\.url, kind, \{[^}]*referer: t\.referer, userAgent: t\.userAgent/.test(read('app/browser.tsx')) && /openStreamFor\(e\.url, streamKind, \{[^}]*referer: e\.referer, userAgent: e\.userAgent/.test(read('app/browser.tsx')));
   check('add download probes streams and opens the stream sheet', /streamKindOfLink\(input\)/.test(read('app/add-download.tsx')) && /<StreamSheet item=\{streamItem\}/.test(read('app/add-download.tsx')));
   check('no height falls back to bandwidth tiers', sc.qualityName(blind[0], blind) === 'Low quality' && sc.qualityName(blind[1], blind) === 'Medium quality' && sc.qualityName(blind[2], blind) === 'High quality' && sc.qualityName(blind[0], [blind[0]]) === 'Medium quality');
   const tr = [{ id: 't1', lang: 'en', name: 'English', bandwidth: null }, { id: 't2', lang: 'fr', name: null, bandwidth: null }, { id: 't3', lang: null, name: null, bandwidth: null }];
@@ -337,7 +340,12 @@ async function main() {
     const k = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
     check('a download hand-off ends loading in the screen', /onDownloadRequest: \(id, e\)[\s\S]{0,400}loading: false/.test(b));
     check('Stop always clears loading in the screen', /view\(\)\?\.stop\(\);\s*patch\(activeId, \(d\) => void \(d\.page = d\.page \? \{ \.\.\.d\.page, loading: false \}/.test(b));
-    check('native download hand-off and stop emit loading false', /private fun onDownload[\s\S]{0,900}loading = false[\s\S]{0,40}emitPage/.test(k) && /fun stop\(\)[\s\S]{0,200}loading = false/.test(k));
+    const stop = /^ {4}fun stop\(\) \{([\s\S]*?)^ {4}\}/m.exec(k)?.[1] ?? '';
+    check('native download hand-off and stop emit loading false',
+      /private fun onDownload[\s\S]{0,900}loading = false[\s\S]{0,40}emitPage/.test(k) &&
+      /loading = false[\s\S]*?emitPage\(\)/.test(stop));
+    check('Stop cancels pending loads and forgets the redirect source',
+      /startToken\+\+[\s\S]*?navigationUrl = null[\s\S]*?webView\.stopLoading\(\)/.test(stop));
   }
   check('perf measure prints null percentiles when no frames', /f\+0 == 0[\s\S]{0,120}\\"p50\\":null[\s\S]{0,200}no frames \(list empty\?\)/.test(read('scripts/perf/measure.sh')));
   // 0.15: the Browser button is a compact labelled button (globe + the word) that hides when the Browser tab is on.
