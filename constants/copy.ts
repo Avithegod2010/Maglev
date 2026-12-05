@@ -1398,6 +1398,8 @@ export const PLAYLIST_COPY = {
   jobReading: 'Reading the video…',
   jobAdding: 'Adding to Maglev',
   jobFailedTitle: "Couldn't add the video",
+  /** On a job's banner while it waits, reads or adds: stops it. */
+  cancelJob: 'Cancel',
 } as const;
 
 // region sign-in

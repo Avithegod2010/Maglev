@@ -1350,6 +1350,11 @@ export interface MaglevEngineApi {
   videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>>;
   /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
   videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
+  /**
+   * Stops a background video job at any state (Cancel on its banner): a read is killed, and a video the job added in
+   * the last 30 s is removed with its partial files. `{}` once the job is gone, or was already.
+   */
+  videoWorkCancel(id: string): Promise<EngineResult<{}>>;
   /** Where the account for a site stands. Never returns a cookie name or value. `SIGN_IN_BAD_SITE` for text that isn't a site. */
   signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>>;
   signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>>;

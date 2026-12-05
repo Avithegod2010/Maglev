@@ -981,6 +981,12 @@ class MaglevEngineModule : Module() {
             }
         }
 
+        // Undo on the share's bar and Cancel on a live job's banner: the job goes at any state, and a video it added
+        // moments ago goes with it.
+        AsyncFunction("videoWorkCancel") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.VideoJobs.cancel(it, id) }
+        }
+
         // "Try these with my account" on a queue that is done: one grant per site the entries need, then the queue runs again.
         AsyncFunction("videoQueueRetryWithAccount") { id: String, promise: Promise ->
             videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryWithAccount(it, id) }

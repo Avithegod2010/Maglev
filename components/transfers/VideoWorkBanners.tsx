@@ -77,6 +77,14 @@ export function VideoWorkBanners() {
     [load],
   );
 
+  const cancel = useCallback(
+    async (id: string) => {
+      await maglevEngine.videoWorkCancel(id);
+      await load();
+    },
+    [load],
+  );
+
   const withBusy = useCallback(async (id: string, run: () => Promise<void>) => {
     setBusyQueues((b) => ({ ...b, [id]: true }));
     try {
@@ -182,7 +190,17 @@ export function VideoWorkBanners() {
       {jobs.map((j) => {
         const action = j.state === 'failed' ? jobAction(j) : null;
         if (j.state !== 'failed') {
-          return <Banner key={j.id} tone="info" title={j.state === 'reading' ? C.jobReading : j.state === 'adding' ? C.jobAdding : C.jobWaiting} body={j.title || j.url} />;
+          // A share that started at once has no card to take it back once its bar is gone: Cancel stops it here.
+          return (
+            <Banner
+              key={j.id}
+              tone="info"
+              title={j.state === 'reading' ? C.jobReading : j.state === 'adding' ? C.jobAdding : C.jobWaiting}
+              body={j.title || j.url}
+              actionLabel={C.cancelJob}
+              onAction={() => void cancel(j.id)}
+            />
+          );
         }
         // A sign-in code names the problem in the title and the video under it; Open lands on Download options.
         if (isSignInCode(j.code)) {

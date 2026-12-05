@@ -96,6 +96,91 @@ object VideoJobs {
         return id
     }
 
+    /** What [createDirect] did with a share. */
+    sealed class Direct {
+        /** The job is on disk. [serviceStarted] is false when Android refused the foreground service from the share. */
+        class Added(val id: String, val serviceStarted: Boolean) : Direct()
+        /** A job for this page link is still waiting, reading or adding: no second one. */
+        object Already : Direct()
+        /** The job couldn't be written. The share opens the card instead, so it is never lost quietly. */
+        object Failed : Direct()
+    }
+
+    /**
+     * `YouShareDirect`: a share with Download right away on. The check for a live job of the same page link and the
+     * write are one step under [VideoWork.lock]: two shares of one link from two apps reach two activity instances, and
+     * a check outside the lock would let both write a job. The job starts at `waiting` and may use the read cache, as
+     * nothing was read for it yet. [quality] is the Video quality setting's height, or `audio`.
+     */
+    fun createDirect(c: Context, url: String, title: String?, quality: String): Direct {
+        val id = VideoWork.newId("job")
+        val j = JSONObject()
+            .put("id", id)
+            .put("kind", "job")
+            .put("url", url)
+            .put("title", title ?: "")
+            .put("quality", quality.takeIf { it in QUALITIES } ?: "best")
+            .put("signIn", VideoSites.SIGN_IN_AUTO)
+            .put("state", "waiting")
+            .put("proc", PROC)
+            .put("createdAt", System.currentTimeMillis())
+        val already = try {
+            synchronized(VideoWork.lock) {
+                val live = VideoWork.all(c).any {
+                    it.optString("kind") == "job" && it.optString("state") in BUSY && VideoWork.pageLinkMatches(it.optString("url"), url)
+                }
+                if (!live) VideoWork.save(c, j)
+                live
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "couldn't save the job: ${t.javaClass.simpleName}")
+            return Direct.Failed
+        }
+        if (already) return Direct.Already
+        val started = BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
+        kick(c, id)
+        return Direct.Added(id, started)
+    }
+
+    /** How long Undo can still take back a download the job added. The bar never stays longer than this. */
+    const val RECENT_ADD_MS = 30_000L
+
+    /** The download each job added, by job id, kept in memory for [RECENT_ADD_MS] so Undo can remove it. */
+    private class RecentAdd(val downloadId: String, val at: Long)
+    private val recentAdds = java.util.concurrent.ConcurrentHashMap<String, RecentAdd>()
+
+    /**
+     * `YouUndo` and Cancel in Transfers: takes the job back at any state. Under [VideoWork.lock] the job file goes (the
+     * runner then finds no file and stops; an add holds the same lock, so this lands wholly before or after it), or,
+     * when the job already added its video, the download's id is taken from the in-memory record. Then the read is
+     * killed and that download removed with its partial files. `{ok: true}` once the job is gone, or was already.
+     */
+    fun cancel(c: Context, id: String): Map<String, Any?> {
+        var wasReading = false
+        var added: String? = null
+        synchronized(VideoWork.lock) {
+            val j = VideoWork.load(c, id)
+            if (j != null) {
+                if (j.optString("kind") != "job") return mapOf("ok" to false, "code" to "INVALID_STATE", "message" to "Not a video job.")
+                wasReading = j.optString("state") == "reading"
+                VideoWork.delete(c, id)
+            } else {
+                added = recentAdds.remove(id)?.takeIf { System.currentTimeMillis() - it.at in 0 until RECENT_ADD_MS }?.downloadId
+            }
+        }
+        // A killed read ends on CANCELLED; its `fail` finds no file and posts nothing.
+        if (wasReading) VideoSites.cancel(holderOf(id))
+        VideoNotices.cancel(c, id)
+        added?.let { dl ->
+            try {
+                EngineHost.removeDownload(dl, deleteFiles = true)
+            } catch (t: Throwable) {
+                Log.w(TAG, "couldn't remove the added download: ${t.javaClass.simpleName}")
+            }
+        }
+        return mapOf("ok" to true)
+    }
+
     /** Runs every job on disk that still has work. Safe to call any number of times. */
     fun resume(c: Context) {
         val ids = synchronized(VideoWork.lock) {
@@ -137,6 +222,7 @@ object VideoJobs {
                 fail(c, id, VideoSites.FAILED)
             } finally {
                 running.remove(id)
+                synchronized(readSlots) { readSlots.remove(id) }
                 EngineHost.pollNow()
             }
             // A Try again that landed while this thread was leaving had its `kick` refused (the id still counted as
@@ -155,12 +241,45 @@ object VideoJobs {
             val j = synchronized(VideoWork.lock) { VideoWork.load(c, id) } ?: return
             val cutOff = j.optString("proc") != PROC
             when (j.optString("state")) {
-                "waiting" -> if (!startRead(c, id)) return
+                "waiting" -> if (!awaitReadSlot(c, id) || !startRead(c, id)) return
                 // A read cut off by Android closing Maglev died with it: read again.
                 "reading" -> if (!read(c, j, fresh = cutOff || j.optBoolean("fresh"))) return
                 "adding" -> if (cutOff) { if (!lookUp(c, j)) return } else if (!add(c, id)) return
                 else -> return
             }
+        }
+    }
+
+    /**
+     * Jobs whose yt-dlp read runs or is about to. Each read is a heavy process, so a job at `waiting` starts its read
+     * only while fewer than Active downloads (Settings › Speed and sharing) are running; the rest wait at `waiting`
+     * ("Waiting to start…" in Transfers). Reads are counted apart from downloads, so a read never waits behind downloads
+     * already running. A read handed over by the card or resumed at `reading` is counted but never held back, and a
+     * lower setting never stops a read that started. In memory only: it changes nothing on disk.
+     */
+    private val readSlots: MutableSet<String> = HashSet()
+
+    private fun readLimit(): Int = try {
+        (EngineHost.call { NativeCore.nativeGetEffectiveConfig() }["max_active_downloads"] as? Number)?.toInt()?.takeIf { it > 0 }
+    } catch (t: Throwable) {
+        null
+    } ?: 3
+
+    /** Waits for a read slot. False when the job moved on while it waited (Undo or Cancel). */
+    private fun awaitReadSlot(c: Context, id: String): Boolean {
+        var limit = readLimit()
+        var waited = 0
+        while (true) {
+            synchronized(readSlots) {
+                if (id in readSlots || readSlots.size < limit) {
+                    readSlots.add(id)
+                    return true
+                }
+            }
+            if (synchronized(VideoWork.lock) { VideoWork.load(c, id)?.optString("state") } != "waiting") return false
+            Thread.sleep(1000)
+            // The setting can change while a job waits.
+            if (++waited % 10 == 0) limit = readLimit()
         }
     }
 
@@ -186,6 +305,7 @@ object VideoJobs {
         val url = j.getString("url")
         if (VideoHosts.isYouTubePlaylist(url)) { playlist(c, id); return false }
         val holder = holderOf(id)
+        synchronized(readSlots) { readSlots.add(id) }
         VideoSites.reserve(holder)
         val timedOut = AtomicBoolean(false)
         val limit = timer.schedule({ timedOut.set(true); VideoSites.cancel(holder) }, READ_LIMIT_MS, TimeUnit.MILLISECONDS)
@@ -203,6 +323,7 @@ object VideoJobs {
             return false
         } finally {
             limit.cancel(false)
+            synchronized(readSlots) { readSlots.remove(id) }
         }
         val trimmed = try { JSONObject(json) } catch (t: Throwable) { fail(c, id, VideoSites.FAILED); return false }
         if (trimmed.optString("_type") == "playlist") { playlist(c, id); return false }
@@ -250,6 +371,9 @@ object VideoJobs {
         if (!j.optBoolean("anyway")) (audio?.needBytes ?: option?.estBytes)?.let { need ->
             QuickShareAdd.lowSpace(need)?.let { low -> fail(c, id, NO_SPACE, VideoSiteInfo.bytes(low.shortfallBytes)); return false }
         }
+        // The engine's own duplicate check compares file links, and a video site's file links change on every read, so a
+        // video already in Transfers is found by its page link and kind instead.
+        if (inTransfers(url, audio != null)) { fail(c, id, DUPLICATE); return false }
         // The picture is fetched before the lock, so a slow thumbnail never holds what the lock protects.
         val cover = if (audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
         var ended: String? = null
@@ -264,7 +388,10 @@ object VideoJobs {
                     if (row.stream != null) VideoStreams.add(info, row, url, null) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, null))
                 }
                 when {
-                    res["ok"] == true -> VideoWork.delete(c, id)
+                    res["ok"] == true -> {
+                        VideoWork.delete(c, id)
+                        (res["id"] as? String)?.let { remember(id, it) }
+                    }
                     else -> {
                         ended = if (res["code"] == "DUPLICATE") DUPLICATE else (res["code"] as? String) ?: VideoSites.FAILED
                         markFailed(fresh, ended!!)
@@ -277,6 +404,24 @@ object VideoJobs {
         }
         ended?.let { notify(c, j, it, null) }
         return false
+    }
+
+    private fun remember(jobId: String, downloadId: String) {
+        val now = System.currentTimeMillis()
+        recentAdds.entries.removeIf { now - it.value.at !in 0 until RECENT_ADD_MS }
+        recentAdds[jobId] = RecentAdd(downloadId, now)
+    }
+
+    private val AUDIO_EXTS = setOf("m4a", "mp3", "opus", "ogg", "oga", "flac", "wav", "aac", "weba")
+
+    /** True when Transfers already has a download of [url] of the same kind (sound or picture). */
+    private fun inTransfers(url: String, audio: Boolean): Boolean {
+        val list = try { EngineHost.call { NativeCore.nativeListTorrents() } } catch (t: Throwable) { return false }
+        if (list["ok"] != true) return false
+        return Json.list(list["downloads"]).any {
+            val ext = (it["name"] as? String)?.substringAfterLast('.', "")?.lowercase() ?: ""
+            VideoWork.pageLinkMatches(it["page_url"] as? String, url) && (ext in AUDIO_EXTS) == audio
+        }
     }
 
     /**

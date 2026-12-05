@@ -1116,6 +1116,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public videoWorkDismiss(_id: string): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: true });
   }
+  public videoWorkCancel(_id: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: true });
+  }
   public videoSitesVersion(): Promise<string | null> {
     return Promise.resolve(null);
   }

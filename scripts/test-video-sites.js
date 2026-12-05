@@ -333,6 +333,29 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /"storage" -> QuickShareText\.OPEN_STORAGE to "settings\/storage"/.test(jobs) &&
         read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/ShareHandoff.kt').includes('settings/(updates|storage)'));
   }
+  // A share with no card, Undo and Cancel: each one step under the job lock, as the Quick card model has them.
+  {
+    const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+    const direct = jobs.slice(jobs.indexOf('fun createDirect('), jobs.indexOf('const val RECENT_ADD_MS'));
+    check('a direct share checks for a live job of the link and writes its own in one lock step',
+      /synchronized\(VideoWork\.lock\) \{[\s\S]*?pageLinkMatches[\s\S]*?if \(!live\) VideoWork\.save\(c, j\)[\s\S]*?\}/.test(direct) && !/"fresh"/.test(direct));
+    const cancel = jobs.slice(jobs.indexOf('fun cancel('), jobs.indexOf('/** Runs every job on disk'));
+    const lockEnd = cancel.indexOf('// A killed read');
+    check('cancel deletes the file or takes the recent add under the lock, then kills and removes outside it',
+      lockEnd > 0 && /VideoWork\.delete\(c, id\)/.test(cancel.slice(0, lockEnd)) && /recentAdds\.remove\(id\)/.test(cancel.slice(0, lockEnd)) &&
+        /VideoSites\.cancel\(holderOf\(id\)\)/.test(cancel.slice(lockEnd)) && /EngineHost\.removeDownload\(dl, deleteFiles = true\)/.test(cancel.slice(lockEnd)));
+    check('an add remembers its download for Undo, and a video already in Transfers by page link is not added again',
+      /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(url, audio != null\)\) \{ fail\(c, id, DUPLICATE\)/.test(jobs));
+    check('a waiting job starts its read only while fewer reads than Active downloads run',
+      /awaitReadSlot\(c, id\) \|\| !startRead\(c, id\)/.test(jobs) && /max_active_downloads/.test(jobs));
+    const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
+    check('videoWorkCancel reaches VideoJobs.cancel through the module, the bridge and the mock',
+      /AsyncFunction\("videoWorkCancel"\)[\s\S]{0,120}VideoJobs\.cancel\(it, id\)/.test(mod) &&
+        read('modules/maglev-engine/src/MaglevNativeBridge.ts').includes("callNative('videoWorkCancel', id)") &&
+        read('modules/maglev-engine/src/MaglevMockEngine.ts').includes('videoWorkCancel(') &&
+        read('handbook/engine-boundary.md').includes('`videoWorkCancel(id)`'));
+    check('a live job banner offers Cancel', /actionLabel=\{C\.cancelJob\}[\s\S]{0,60}cancel\(j\.id\)/.test(read('components/transfers/VideoWorkBanners.tsx')));
+  }
   check('kotlin runs yt-dlp with --dump-single-json and --no-playlist', kt.includes('--dump-single-json') && kt.includes('--no-playlist'));
   check('kotlin validates URL before running yt-dlp', /Regex\("\^https\?:\/\/"/.test(kt) && kt.includes('isWhitespace()') && kt.includes('host.isNullOrBlank()') && !kt.includes('addOption("--")'));
   check('kotlin picks first carousel entry with formats', /for \(i in 0 until entries\.length\(\)\)[\s\S]{0,200}optJSONArray\("formats"\)/.test(kt));
