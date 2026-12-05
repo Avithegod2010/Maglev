@@ -100,7 +100,7 @@ export default function BrowserBlockingSettings() {
           <ListRow
             title={copy.siteRules}
             value={countText(configuredSiteHosts(prefs).length)}
-            onPress={() => router.push('/settings/browser-redirect-sites')}
+            onPress={() => router.push('/settings/browser-site-list')}
           />
         </Card>
       </Section>

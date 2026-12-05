@@ -38,6 +38,9 @@ const { configuredSiteHosts, popupOverride, popupOverridePatch, redirectSiteKey,
 check('redirect settings group subdomains without grouping unrelated hosting tenants',
   eq(['go.example.com', 'm.alice.github.io', 'bob.github.io', 'www.github.io', 'https://[::1]/'].map(redirectSiteKey),
     ['example.com', 'alice.github.io', 'bob.github.io', 'www.github.io', '::1']));
+check('one site rule covers the site and every subdomain, with or without www and m',
+  eq(['example.com', 'other.example.com', 'm.example.com', 'www.m.example.com'].map(redirectSiteKey), Array(4).fill('example.com')) &&
+  eq(['www.m.example.com', 'm.example.com', 'WWW.Example.com.'].map(require('../utils/browser/popups.ts').normalizeSiteHost), Array(3).fill('example.com')));
 check('clearing a redirect rule only clears the selected site',
   eq(setRedirectBlock(['alice.github.io', 'bob.github.io'], 'alice.github.io', false), ['bob.github.io']));
 

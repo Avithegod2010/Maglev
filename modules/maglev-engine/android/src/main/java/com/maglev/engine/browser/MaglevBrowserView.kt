@@ -1763,7 +1763,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // One decision covers the site rule and the normal pop-up check. Server hops never spend a tap.
             val trustedTap by lazy(LazyThreadSafetyMode.NONE) { trustTap(request.hasGesture(), uri.host, jump = true) }
             if (isAppScheme(scheme)) {
-                if (NavRules.blocksAppRedirect(HttpsFirst.hostOf(source), redirectBlockHosts, request.isRedirect) { trustedTap }) {
+                // An app link has no host to match a tapped link against, so a request Android marks as the user's own
+                // gesture is the tap, the same rule the pop-up policy uses for app hand-offs.
+                if (NavRules.blocksAppRedirect(HttpsFirst.hostOf(source), redirectBlockHosts, request.isRedirect) { request.hasGesture() }) {
                     stopSiteRedirect(uri.toString(), "app", source, canOpenOnce = false, serverRedirect = request.isRedirect)
                 } else {
                     redirectInFlight = false

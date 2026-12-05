@@ -102,7 +102,7 @@ async function main() {
   const redirectToggle = searchSettings("Block automatic redirects")[0];
   check(
     "the exact redirect switch label opens the site manager",
-    redirectToggle?.title === "Block automatic redirects" && redirectToggle.page === "browser-redirect-sites",
+    redirectToggle?.title === "Block automatic redirects" && redirectToggle.page === "browser-site-list",
     redirectToggle ? redirectToggle.title + " / " + redirectToggle.page : "no result",
   );
 
