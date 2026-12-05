@@ -15,7 +15,7 @@ const host = read(A + 'EngineHost.kt');
 const mgr = read(A + 'network/NetworkGovernanceManager.kt');
 const jni = read('native/maglev-core/src/jni.rs');
 const engine = readRustModule('native/maglev-core/src/engine.rs');
-const drv = read('native/maglev-core/src/http_dl/driver.rs');
+const drv = readRustModule('native/maglev-core/src/http_dl/driver.rs');
 
 check('Kotlin declares nativeNetworkChanged(): String', /@JvmStatic external fun nativeNetworkChanged\(\): String/.test(native));
 const sig = jni.match(/pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeNetworkChanged\(([^)]*)\)\s*->\s*jstring/);

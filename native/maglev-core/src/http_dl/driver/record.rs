@@ -1,0 +1,177 @@
+//! One download as the list stores and reports it.
+
+use super::*;
+
+// ---- records ------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DlErrInfo {
+    pub code: String,
+    pub message: String,
+    pub http_status: Option<u16>,
+}
+
+/// What survives a restart. Credentials and request headers are runtime only (see `Live`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DlRecord {
+    pub id: String,
+    /// The link without user name, password, or fragment.
+    pub url: String,
+    pub final_url: Option<String>,
+    /// Empty until the probe has run.
+    pub name: String,
+    pub requested_name: Option<String>,
+    pub folder: String,
+    pub state: State,
+    pub paused_tag: Option<String>,
+    pub size: Option<u64>,
+    pub held: u64,
+    pub validator: Option<String>,
+    pub resumable: bool,
+    pub added_at: i64,
+    pub down_limit_bps: u64,
+    pub segments: u32,
+    /// The probe answered `Range: bytes=0-0` with 206 and the server says `Accept-Ranges: bytes`.
+    pub parts_ok: bool,
+    /// A segment was refused or the file drifted: this download stays on one connection for good.
+    pub split_off: bool,
+    /// Mobile data refused this download (the server answered a mobile part differently): Boost never tries it again.
+    pub boost_off: bool,
+    pub start_paused: bool,
+    pub status: Option<u16>,
+    pub error: Option<DlErrInfo>,
+    pub notice: Option<String>,
+    /// The link needs something that is never saved: a user name and password, a cookie, or a signed query.
+    /// The flag is saved, the secret is not. After a restart the download waits for a new link (`AUTH_REQUIRED`).
+    pub needs_login: bool,
+    /// The link itself carried a user name and password. Only then is a 403 a sign-in problem (`AUTH_REQUIRED`);
+    /// cookies from the in-app browser never set this. Not a secret.
+    pub link_login: bool,
+    /// The user allowed the typed host to be on the local network. Not a secret.
+    pub allow_lan: bool,
+    /// The addresses of that host when it was allowed; its lookups may only return these.
+    pub lan_pinned: Vec<String>,
+    /// The page a browser download was found on, so the app can load it again when the link expires. In memory it is
+    /// whole; on disk a secret-looking query is cut off (`persisted`). Records from before this field load as None.
+    #[serde(default)]
+    pub page_url: Option<String>,
+    /// Started from a video-site read, so the app may read `page_url` again for a fresh link on any site, not only a
+    /// listed one. Downloads the browser found, plain links and records from before this field are false.
+    #[serde(default)]
+    pub from_read: bool,
+    /// Saves sound only. `None` for records from before this field and for adds that did not say: the app then tells
+    /// sound by the extension. `Some(false)` would claim the record is not sound, which an old record can't know.
+    #[serde(default)]
+    pub sound: Option<bool>,
+    /// The Stats tag the app gave with the add. Records from before this field load as None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<StatsTag>,
+    /// Set for an HLS or DASH download: ids and counts, nothing secret.
+    pub stream: Option<StreamRec>,
+    /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
+    /// MP4 rewrap) are in.
+    pub mux_needed: bool,
+    /// An HLS stream of one MPEG-TS track: once its bytes are in, Kotlin rewraps `<name>.part` into the MP4 `<name>`
+    /// (no re-encoding). When that can't be done the bytes are kept and the download finishes as a `.ts` file instead
+    /// (`finish_mux`). Set once, when the first probe picks the name; records from before this field load as false
+    /// and keep finishing as `.ts`. Never set for an audio save.
+    #[serde(default)]
+    pub remux_to_mp4: bool,
+    /// The `.ts` name a failed rewrap finishes under. Saved before `<name>.part` is renamed to it, so a restart in
+    /// between finds the renamed file (`keep_as_ts`). None until a rewrap fails.
+    #[serde(default)]
+    pub ts_fallback: Option<String>,
+    /// Download a single video file, then extract its audio track into `<name>` during `Verifying`.
+    pub extract_audio: bool,
+    /// Set when the extracted sound is converted (MP3). `None` keeps the site's sound as it is.
+    pub audio_convert: Option<AudioConvert>,
+    /// How far the conversion has come, in thousandths. Not saved: a restart starts the conversion over. `None` = unknown.
+    #[serde(skip)]
+    pub mux_progress: Option<u16>,
+    /// "Resume anyway": the exemptable rule tags do not pause this download.
+    /// Cleared when it finishes or the user pauses it. Saved, so it survives a restart.
+    pub allowed_anyway: bool,
+    /// Active time, finish time, bytes by network. Records from before 0.26 load with zeros.
+    pub timing: Timing,
+    /// The link came from a debrid service and is a secret: saved without its query, never logged.
+    pub secret_link: bool,
+    /// The debrid job that owns this download, and the file of the torrent it holds.
+    pub debrid_job_id: Option<String>,
+    pub file_key: Option<String>,
+    /// The user had paused a secret-link download when the app stopped. It waits for a fresh link like any other, then
+    /// goes back to paused instead of starting by itself.
+    pub resume_paused: bool,
+    /// Unsorted root folder captured when sort-by-type is waiting on first probe (or sorted).
+    pub base_folder: Option<String>,
+    /// True while type-folder classification is deferred until the first server probe.
+    pub sort_pending: bool,
+    /// Chosen type folder name, or None when unsorted.
+    pub sorted_into: Option<String>,
+    /// True when creating/writing the type folder failed (non-ENOSPC) and we fell back to root.
+    pub sort_fallback: bool,
+    /// Explicit category hint captured at Add while type-folder resolution waits for first probe.
+    #[serde(default)]
+    pub sort_category: Option<String>,
+    /// Type folder names as they were at Add, used when the type is known later. Absent in older
+    /// records, which then read the current names.
+    #[serde(default)]
+    pub sort_folders: Option<crate::config::SortByTypeFolders>,
+}
+
+impl Default for DlRecord {
+    fn default() -> Self {
+        DlRecord {
+            id: String::new(),
+            url: String::new(),
+            final_url: None,
+            name: String::new(),
+            requested_name: None,
+            folder: String::new(),
+            state: State::Resolving,
+            paused_tag: None,
+            size: None,
+            held: 0,
+            validator: None,
+            resumable: false,
+            added_at: 0,
+            down_limit_bps: 0,
+            segments: 1,
+            parts_ok: false,
+            split_off: false,
+            boost_off: false,
+            start_paused: false,
+            status: None,
+            error: None,
+            notice: None,
+            needs_login: false,
+            link_login: false,
+            allow_lan: false,
+            lan_pinned: Vec::new(),
+            page_url: None,
+            from_read: false,
+            sound: None,
+            stats: None,
+            stream: None,
+            mux_needed: false,
+            remux_to_mp4: false,
+            ts_fallback: None,
+            extract_audio: false,
+            audio_convert: None,
+            mux_progress: None,
+            allowed_anyway: false,
+            // Not `Timing::new()`: a record read from an old file must stay untracked (no made-up finish time).
+            timing: Timing::default(),
+            secret_link: false,
+            debrid_job_id: None,
+            file_key: None,
+            resume_paused: false,
+            base_folder: None,
+            sort_pending: false,
+            sorted_into: None,
+            sort_fallback: false,
+            sort_category: None,
+            sort_folders: None,
+        }
+    }
+}

@@ -6,12 +6,19 @@ const path = require('path');
 
 const repoRoot = path.join(__dirname, '..', '..');
 
+// Folder files that were never part of the root file. Checks read them by their own path, and leaving them out
+// keeps a check on the root from matching text that was never in it.
+const SEPARATE_FILES = {
+  'native/maglev-core/src/http_dl/driver': ['segments.rs', 'stream_run.rs'],
+};
+
 // The root file first, then the folder's files in name order.
 function rustModuleFiles(rel) {
   const dir = rel.replace(/\.rs$/, '');
   const absDir = path.join(repoRoot, dir);
+  const separate = SEPARATE_FILES[dir] || [];
   const children = fs.existsSync(absDir)
-    ? fs.readdirSync(absDir).filter((f) => f.endsWith('.rs')).sort().map((f) => `${dir}/${f}`)
+    ? fs.readdirSync(absDir).filter((f) => f.endsWith('.rs') && !separate.includes(f)).sort().map((f) => `${dir}/${f}`)
     : [];
   return [rel, ...children];
 }
