@@ -96,7 +96,7 @@ On Windows, compare `Get-FileHash <file> -Algorithm SHA256` against `SHA256SUMS`
 | **Torrent search** | Queries 40+ public indexes from one box, merges duplicate results, warns on sources known for fake uploads, filters by size range, and supports custom Jackett or Prowlarr indexers. |
 | **RSS feeds** | Follows shows and feeds and adds matching releases automatically by rule. |
 | **Subtitle lookup** | Searches 21 free sources with no account, plus OpenSubtitles.com with your own free API key (22 in all), for downloaded videos (fingerprint matching on Subtis, Napisy24 and OpenSubtitles, filename matching elsewhere) and saves `.srt`, `.ass`, or `.vtt` next to the video. |
-| **Rules and backups** | Restricts transfers to Wi-Fi, VPN, or charging, pauses on low battery, enforces speed limits and schedules, and exports settings, sources, and transfers in one backup file (excluding API keys). Settings → Tips has 73 short tips. |
+| **Rules and backups** | Restricts transfers to Wi-Fi, VPN, or charging, pauses on low battery, enforces speed limits and schedules, and exports settings, sources, and transfers in one backup file (excluding API keys). Settings → Tips has 76 short tips. |
 | **Optional assistant** | Answers plain-language requests using your own key for OpenRouter, OpenAI, Anthropic, Groq or Google Gemini, or a local Ollama or custom server, and asks before adding or changing any transfer. Turn it off and the tab disappears. |
 | **Themes and background service** | Runs in an Android foreground service with the screen off, supports custom SAF folders, and ships OLED, Dim, and Light themes with Clean, Retro, and Mono font styles. |
 
