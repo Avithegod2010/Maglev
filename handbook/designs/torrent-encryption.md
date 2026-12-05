@@ -16,7 +16,7 @@ Line numbers point at `origin/dev` as of this page (librqbit 9.1.0 vendored at `
 8. [Incoming connections](#incoming-connections)
 9. [Policy, retries and timeouts](#policy-retries-and-timeouts)
 10. [Diagnostics](#diagnostics)
-11. [What the torrent page shows](#what-the-torrent-page-shows)
+11. [The torrent page](#the-torrent-page)
 12. [Boost, the user proxy, private torrents and the block list](#boost-the-user-proxy-private-torrents-and-the-block-list)
 13. [Security: what this does and does not do](#security-what-this-does-and-does-not-do)
 14. [Cost on a phone](#cost-on-a-phone)
@@ -44,7 +44,6 @@ Incoming encrypted connections fail too: `vendor/src/session.rs:991` reads a pla
 - More peers on torrents where some peers insist on encryption, so downloads that sat at "connecting" start.
 - Connections that a provider's filter cannot recognise by their first bytes.
 - The existing setting finally does what it says. The default stays "When possible": encrypted first, plain if the peer cannot do it. Nobody loses peers by updating.
-- On the torrent page, how many of the connected peers are encrypted.
 
 What it does not do: hide what you download, from whom, or your IP address. See [Security](#security-what-this-does-and-does-not-do).
 
@@ -125,7 +124,7 @@ native/maglev-core/vendor/librqbit/src/
   mse/tests.rs      unit tests and vectors                                                   (ported + ours)
 ```
 
-Hooks into existing files. Each is a `MAGLEV PATCH` block recorded in `MAGLEV_PATCH.md` under a new heading "Peer connection encryption (hunks E1-E13)", with patched line numbers, like the existing hunks:
+Hooks into existing files. Each is a `MAGLEV PATCH` block recorded in `MAGLEV_PATCH.md` under a new heading "Peer connection encryption (hunks E1-E11)", with patched line numbers, like the existing hunks:
 
 | Hunk | File:line (dev) | Change |
 |---|---|---|
@@ -139,9 +138,7 @@ Hooks into existing files. Each is a `MAGLEV PATCH` block recorded in `MAGLEV_PA
 | E8 | `src/peer_connection.rs:228-268` (`manage_peer_outgoing`, connect to handshake checks) | see [Outgoing](#outgoing-connections) |
 | E9 | `src/peer_connection.rs:180-198` (`manage_peer_incoming`) | calls `maglev_on_encrypted(incoming.maglev_encrypted, false)` before `on_handshake` |
 | E10 | `src/session.rs:578-585` (`CheckedIncomingConnection`), `:988-993` (`check_incoming_connection`) | field `maglev_encrypted: bool`; `read_buf.read_handshake(..)` becomes `mse::accept_incoming(..)`, see [Incoming](#incoming-connections) |
-| E11 | `src/torrent_state/live/mod.rs` (`PeerHandler` struct `:1139-1170`, impl near `:1265`, `set_peer_live` `:782`) | `PeerHandler.maglev_encrypted: AtomicBool` set by `maglev_on_encrypted`, which also bumps the torrent's diag counters; `set_peer_live` passes it on |
-| E12 | `src/torrent_state/live/peer/mod.rs:252-270` (`LivePeerState`), `:36-43`, `:208-216` | field `encrypted: bool` |
-| E13 | `src/torrent_state/live/peers/stats/mod.rs:18,36-50` | `AggregatePeerStats.live_encrypted`, counted in `inc`/`dec` next to `live_tcp`, by the flag (a peer is counted by kind and, separately, by `encrypted`) |
+| E11 | `src/torrent_state/live/mod.rs` (`PeerHandler` impl near `:1265`) | `maglev_on_encrypted` bumps the torrent's diag counters `encrypted` and `plain_fallbacks`. No per-peer flag and no peer-stats field: the torrent page shows no count |
 
 `src/maglev_diag.rs` is Maglev's own file (hunk 29); its changes are listed under [Diagnostics](#diagnostics) and recorded under hunk 29.
 
@@ -150,8 +147,8 @@ Dependencies: `rc4` 0.2 and `crypto-bigint` 0.7 (both MIT OR Apache-2.0, RustCry
 Outside the vendored crate:
 
 - `native/maglev-core/src/config.rs`: `impl From<Encryption> for librqbit::mse::Policy` next to the enum (`:32-36`); the comment at `:51` replaced; `restart_required` extended.
-- `native/maglev-core/src/engine.rs:647-654`: one line in the `ConnectionOptions` literal, `maglev_encryption: cfg.encryption.into(),`. That literal names every field without `..Default`, so it will not compile without this line. Plus the torrent-page count, see [Owner answers](#owner-answers-2026-12-05).
-- App: `app/settings/network-advanced.tsx`, `constants/copy.ts`, `utils/settingsIndex.ts`, the torrent page peers line, `modules/maglev-engine/src/MaglevEngine.types.ts`, the mock engine.
+- `native/maglev-core/src/engine.rs:647-654`: one line in the `ConnectionOptions` literal, `maglev_encryption: cfg.encryption.into(),`. That literal names every field without `..Default`, so it will not compile without this line. Nothing else in `engine.rs`; the torrent page shows no encrypted count, see [Owner answers](#owner-answers-2026-12-05).
+- App: `app/settings/network-advanced.tsx`, `constants/copy.ts`, `utils/settingsIndex.ts`.
 
 ### Collisions with Boost (M1–M8)
 
@@ -160,7 +157,7 @@ Checked against `git diff origin/dev...origin/feat/boost-torrents`:
 | Boost hunk | Our hunk | Clash? | Rule |
 |---|---|---|---|
 | M2 `stream_connect.rs`: `ConnectionKind::Mobile`, `StreamConnector.maglev_mobile`, a second constructor `StreamConnector::maglev_mobile(proxy_url, ipv4_only)` | E4, E5 | **Textual and semantic.** Both add a field to the `StreamConnector` literal, and Boost's constructor builds a connector with no MSE context. | Whichever lands second: `maglev_mobile(..)` takes an `Arc<MseContext>` argument. M5 builds the mobile connector per peer in `maglev_mobile_slot`; it passes `state.shared.connector.maglev_mse().clone()`. A mobile connector with a default context would connect plain under "Always". |
-| M3 `peers/stats/mod.rs`: `live_mobile`; `maglev_diag.rs`: `Mobile` counts as `connected_other` | E13; diag | Textual (adjacent fields and match arms, same `connected` match). | Keep both. |
+| M3 `peers/stats/mod.rs`: `live_mobile`; `maglev_diag.rs`: `Mobile` counts as `connected_other` | diag | Textual (adjacent match arms, same `connected` match). | Keep both. |
 | M4 `peer_connection.rs`: `maglev_upload_allowed` on the trait; unchoke and `ReadChunkRequest` in the writer | E7, E8 | Trait: adjacent default methods. Writer (`:342`, `:404`) is far from E8. Textual only. | Keep both. |
 | M5 `live/mod.rs`: `task_manage_outgoing_peer(addr, slot, half_open: Option<_>)` | E11 | E11 touches `PeerHandler`, which M5/M6 also extend (`maglev_mobile`). Textual. Mobile peers have no half-open slot; E8's `on_connected` call already copes (`half_open.lock().take()` on `None` is a no-op). | Keep both fields. |
 | M8 `listen.rs` TCP `accept`: refuse incoming on mobile data | E10 | No. M8 runs in `accept`, before `check_incoming_connection`, so a refused mobile connection never costs a key exchange. | — |
@@ -268,13 +265,9 @@ All in `src/maglev_diag.rs` (Maglev's hunk 29) and `native/maglev-core/src/peer_
 - `IncomingDiag` (`:226-262`) gains `encrypted`, `plain_refused` and `shed`. `handshake_result` keeps its signature (`&Result<(), &Error>`): `accept_incoming` returns `crate::Error`, and the match grows arms for `EncryptionRefused` → `plain_refused` and `EncryptionBusy` → `shed`; an `Ok` from an encrypted handshake also bumps `encrypted`.
 - `peer_diag::hint`: `handshake_fails` keeps "peers may want encryption" only under "Off". A new hint `encryption_refused` when most failures are `EncryptionRefused` (only possible under "Always").
 
-## What the torrent page shows
+## The torrent page
 
-The peers line on the torrent page gets the count: "23 peers, 15 encrypted". Under "Off" the second half is not shown. When every peer is encrypted it says "23 peers, all encrypted". No icon, no colour; plain text like the rest of the line.
-
-Data path: `maglev_on_encrypted` → `PeerHandler.maglev_encrypted` (E11) → `LivePeerState.encrypted` at `set_peer_live` (`live/mod.rs:782`, E12) → `AggregatePeerStats.live_encrypted` (E13) → `snapshot.peer_stats.live_encrypted` → Maglev's torrent snapshot next to `peers_live` (`engine.rs:1126-1132`) → `MaglevEngine.types.ts`.
-
-The per-peer list (`api_peer_stats`, `engine.rs:1505`) can carry the flag later; not in this issue.
+No encrypted count on the torrent page, and nothing added to `engine.rs` for one (owner answer 1). The only thing the page gains is the one-line hint from answer 2 when `encryption_refused` fires, through the existing diag hint path. The per-torrent `encrypted` and `plain_fallbacks` counters stay in the diag, where the tests and phone checks read them.
 
 ## Boost, the user proxy, private torrents and the block list
 
@@ -345,7 +338,7 @@ No new test files outside the new `mse/` folder (whose `tests.rs` comes with the
 | Require | done, encrypted | done, encrypted | no peer within 15 s |
 | Disable | done, plain | no peer within 15 s | done, plain |
 
-"Encrypted" is asserted from `live_encrypted` on both sides and from a byte tap on the seeder's socket that must not contain `BitTorrent protocol`. "No peer" is asserted from the diag: `EncryptionRefused` on the leecher, or `plain_refused` on the seeder. The Prefer/Disable pair also asserts `plain_fallbacks == 1` and, after a forced reconnect, that the second connect went plain first (the memory).
+"Encrypted" is asserted from the diag `encrypted` counters (the torrent's on the leecher, `IncomingDiag` on the seeder) and from a byte tap on the seeder's socket that must not contain `BitTorrent protocol`. "No peer" is asserted from the diag: `EncryptionRefused` on the leecher, or `plain_refused` on the seeder. The Prefer/Disable pair also asserts `plain_fallbacks == 1` and, after a forced reconnect, that the second connect went plain first (the memory).
 
 **`vendor/src/tests/e2e_another_local_client.rs` (extended, stays `#[ignore]`):** an `E2E_ENCRYPTION` variable so a developer can run it against a local qBittorrent and Transmission set to "Require encryption". Not in CI; unit 2's PR body records the result.
 
@@ -368,18 +361,18 @@ Rust units run `cargo test` in `native/maglev-core`; the app unit runs `npm test
 9. **A plain peer that stays silent** costs up to 28 s on its first attempt; the memory makes later attempts plain first.
 10. **Diag sorting encryption refusals as garbage** (new outcome and incoming arms).
 11. **The setting changed without restart**: `restart_required` and the existing banner.
-12. **Upstream merges a different MSE**: the module is self-contained; only E1–E13 move.
+12. **Upstream merges a different MSE**: the module is self-contained; only E1–E11 move.
 
 ## Build units
 
-One pull request per unit into `dev`, in this order. Unit 4 can start in parallel once this page fixes the names (`Policy`, `live_encrypted`, `peers_encrypted`).
+One pull request per unit into `dev`, in this order. Unit 4 can start in parallel once this page fixes the names (`Policy`, the hint `encryption_refused`).
 
 | Unit | What | Files | Effort |
 |---|---|---|---|
 | 1. The module | Port `mse/{mod,dh768,stream,tests}.rs` from #633 at `9b7877cb`; fix the writer's retry path; buffered scans; write `mse/policy.rs` (Policy, MseContext with memory, limiter and counters, `connect_outgoing`, `accept_incoming`); tests 2–11 that need no session; E1, E2. Measure key exchange and RC4 speed in a release build on the phone. | `vendor/librqbit/src/mse/*.rs` (new), `vendor/librqbit/src/lib.rs`, `vendor/librqbit/Cargo.toml`, `native/maglev-core/Cargo.lock`, `vendor/librqbit/MAGLEV_PATCH.md` | 2 days (Sonnet) |
-| 2. The hooks | E3–E13; `maglev_diag.rs` changes; `MAGLEV_PATCH.md` section with patched line numbers; e2e matrix; interop variable. | `vendor/librqbit/src/{error,stream_connect,peer_connection,session,maglev_diag}.rs`, `vendor/librqbit/src/torrent_state/live/{mod.rs,peer/mod.rs,peers/stats/mod.rs}`, `vendor/librqbit/src/tests/{e2e,e2e_another_local_client}.rs`, `vendor/librqbit/MAGLEV_PATCH.md` | 1.5 days (Sonnet) |
-| 3. Maglev core | `From<Encryption>` and `restart_required` in `config.rs`; comment at `:51`; the one-line mapping at `engine.rs:647-654`; the torrent count (owner answer 1); `peer_diag.rs` hints; tests. | `native/maglev-core/src/{config,engine,peer_diag,types}.rs` | 0.5 day (Sonnet) |
-| 4. The app | Settings row, three choices with their lines and the note; copy; settings index; peers line on the torrent page; snapshot type; mock engine. | `app/settings/network-advanced.tsx`, `constants/copy.ts`, `utils/settingsIndex.ts`, the torrent page peers line, `modules/maglev-engine/src/{MaglevEngine.types.ts,MaglevMockEngine.ts}` | 0.5 day (Sonnet) |
+| 2. The hooks | E3–E11; `maglev_diag.rs` changes; `MAGLEV_PATCH.md` section with patched line numbers; e2e matrix; interop variable. | `vendor/librqbit/src/{error,stream_connect,peer_connection,session,maglev_diag}.rs`, `vendor/librqbit/src/torrent_state/live/mod.rs`, `vendor/librqbit/src/tests/{e2e,e2e_another_local_client}.rs`, `vendor/librqbit/MAGLEV_PATCH.md` | 1.5 days (Sonnet) |
+| 3. Maglev core | `From<Encryption>` and `restart_required` in `config.rs`; comment at `:51`; the one-line mapping at `engine.rs:647-654` (nothing else in `engine.rs`); `peer_diag.rs` hints, including `encryption_refused` with the answer 2 line; tests. | `native/maglev-core/src/{config,engine,peer_diag}.rs` | 0.5 day (Sonnet) |
+| 4. The app | Settings row, three choices with their lines and the note; copy (including the answer 2 hint line); settings index. | `app/settings/network-advanced.tsx`, `constants/copy.ts`, `utils/settingsIndex.ts` | 0.5 day (Sonnet) |
 | 5. Phone checks | Below. | — | 0.5 day (Sonnet sub-agent with the phone rules) |
 
 About 5 days of worker time. If Boost lands first, unit 2 also changes `StreamConnector::maglev_mobile` to take the context and adds the mobile case to `boost_torrent.rs`; if this lands first, that falls to Boost.
@@ -388,17 +381,17 @@ About 5 days of worker time. If Boost lands first, unit 2 also changes `StreamCo
 
 Android 16, a PR build (`com.maglev.pr`), Wi-Fi, no VPN unless stated. A well-seeded public torrent: a current Debian netinst or Ubuntu desktop image.
 
-1. **Off vs Always.** "Off", restart, add the torrent, wait 3 minutes, note peers, speed and the connect diag line. Remove it with its data. "Always", restart, add again, wait 3 minutes. Expect: the download runs; the peers line says "all encrypted"; the peer count is lower than "Off" but not zero; the diag shows `EncryptionRefused` for the missing ones, and no address is dialled again before its backoff. Record both counts in the PR.
+1. **Off vs Always.** "Off", restart, add the torrent, wait 3 minutes, note peers, speed and the connect diag line. Remove it with its data. "Always", restart, add again, wait 3 minutes. Expect: the download runs; the diag `encrypted` counter equals the connected peers; the peer count is lower than "Off" but not zero; the diag shows `EncryptionRefused` for the missing ones, and no address is dialled again before its backoff. Record both counts in the PR.
 2. **When possible.** Same torrent. Expect the encrypted count above zero and `plain_fallbacks` above zero within 3 minutes, and the half-open count in the diag never above the limit. (The total peer count depends on the swarm, so it is recorded, not asserted.)
 3. **Cost.** Unit 1's debug line: median key exchange under 10 ms. "Always" vs "Off" download speed within 10% on the same Wi-Fi (two runs each, alternating).
 4. **Incoming.** With the port reachable (UPnP on a home router), seed a finished torrent for 10 minutes under "Always": the incoming diag shows `encrypted` above zero and no plain peer accepted.
 5. **Proxy.** With a SOCKS5 proxy set and "Always", the download runs.
 6. **Boost (after #538).** Boost on, weak Wi-Fi, "Always": mobile peers appear and are counted as encrypted.
-7. **Restart banner.** Changing the setting shows the existing banner; after restart the peers line follows the new choice.
+7. **Restart banner.** Changing the setting shows the existing banner; after restart the diag counters follow the new choice.
 
 ## Owner answers (2026-12-05)
 
-1. **Torrent page count.** Yes: allow about two lines in `engine.rs` (the field copy at `:1126-1132`, with the snapshot field in `types.rs`) so the torrent page shows "N encrypted peers".
+1. **Torrent page count.** No. The torrent page does not show "N encrypted peers", and `engine.rs` gets only the one-line policy mapping. The encrypted counts stay in the diag.
 2. **Low peer count under "Always".** Yes: one short line, shown when the `encryption_refused` hint fires: "Always skips peers that don't support it. Choose When possible for more peers."
 3. **Upstream.** Offer our fixes (the writer fix, the buffered scans, the memory) back on rqbit #633 later, after this ships. The owner approves the text first; nothing is posted upstream without that approval.
 4. **Header-only.** Never offered. Revisit only if "Always" loses many peers (phone check 1).
