@@ -1052,6 +1052,21 @@ async fn a_late_flush_cannot_bring_back_a_removed_sidecar() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn cancel_from_a_notice_keeps_a_finished_file_and_removes_an_unfinished_one() {
+    let dir = tmp("cancel");
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, tags(&[]));
+    put(&d, "dl_done", State::Finished, |r| r.name = "done.bin".into());
+    put(&d, "dl_part", State::Paused(PauseReason::User), |r| r.name = "part.bin".into());
+    let err = d.cancel_unfinished("dl_done").unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidState);
+    assert_eq!(d.state_of("dl_done"), Some(State::Finished));
+    d.cancel_unfinished("dl_part").unwrap();
+    assert_eq!(d.state_of("dl_part"), None);
+    assert_eq!(d.cancel_unfinished("dl_gone").unwrap_err().code, ErrorCode::NotFound);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_new_download_pauses_for_the_top_tag_not_the_first() {
     let (rt, dir) = (rt(), tmp("addtop"));

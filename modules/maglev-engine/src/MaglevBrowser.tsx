@@ -24,7 +24,8 @@ export type FoundItem = {
   size: number | null;
   width: number | null;
   height: number | null;
-  source: 'network' | 'page' | 'download';
+  /** `stream-sniff`: a playlist the page fetched, found by the type the server sent rather than by its address. */
+  source: 'network' | 'page' | 'download' | 'stream-sniff';
   stream: null | 'hls' | 'dash';
   pageUrl: string;
   pageTitle: string;

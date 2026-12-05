@@ -158,6 +158,8 @@ export function migrateSettings(raw: unknown): MaglevSettings {
   merged.downloadFolder = sanitizeFolder(isPlainObject(body) ? body.downloadFolder : null);
   const rawStorage = isPlainObject(body) && isPlainObject(body.storage) ? body.storage : null;
   merged.storage.sortByType = sanitizeSortByType(rawStorage?.sortByType).value;
+  if (merged.notifications.downloads !== 'each') merged.notifications.downloads = 'summary';
+  if (merged.notifications.bigOwn !== true) merged.notifications.bigOwn = false;
   return merged;
 }
 
@@ -223,6 +225,7 @@ export class MaglevSettingsStore {
       power: { ...this.settings.power, ...(patch.power || {}) },
       subtitles: { ...this.settings.subtitles, ...(patch.subtitles || {}) },
       debrid: { ...this.settings.debrid, ...(patch.debrid || {}) },
+      notifications: { ...this.settings.notifications, ...(patch.notifications || {}) },
     };
 
     // Dispatch immediately to listeners

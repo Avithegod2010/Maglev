@@ -33,7 +33,10 @@ import com.maglev.engine.schedule.ScheduleState
 import com.maglev.engine.service.CompletionPolicy
 import com.maglev.engine.service.DownloadBatch
 import com.maglev.engine.service.DownloadNoticeModel
+import com.maglev.engine.service.NoticeFollow
+import com.maglev.engine.service.NoticeIds
 import com.maglev.engine.service.NoticePoster
+import com.maglev.engine.service.NoticePrefs
 import com.maglev.engine.service.StorageHealthDriver
 import com.maglev.engine.service.MaglevTileService
 import com.maglev.engine.service.MaglevTorrentService
@@ -219,7 +222,7 @@ object EngineHost {
     private val noticeBatch = DownloadBatch()
     /** The items the last poll saw, so a shutdown can say who was paused. */
     @Volatile private var lastNoticeItems: List<DownloadNoticeModel.Item> = emptyList()
-    /** Keys whose own notification replaces the summary's count. Empty until follow exists. */
+    /** Keys whose own notification replaces the summary's count: the followed items that really have one right now. */
     @Volatile private var noticeFollowed: Set<String> = emptySet()
     /** Per finished item: its "Open" action, built when it finished, taken when the batch's one notice names it. */
     private val finishOpen = ConcurrentHashMap<String, PendingIntent>()
@@ -517,6 +520,8 @@ object EngineHost {
         )
         if (RestartPolicy.decide(intent) == RestartDecision.StayStopped) {
             stopService()
+            // Followed notices of an earlier process aren't the service's and won't go with it.
+            NoticePoster.cancelBand()
             return
         }
         if (!initialized) {
@@ -891,11 +896,22 @@ object EngineHost {
             emit("onTelemetry", body)
         }
         lastNoticeItems = items
-        val notice = DownloadNoticeModel.build(items, noticeFollowed, summary, noticeBatch.savedSnapshot())
+        // Pruning and picking only here, after a good list call, so a half-started engine can't wipe the user's follows.
+        // What the summary leaves out of its count is exactly what gets its own notice (swiped away or over the limit
+        // counts in the summary again).
+        val moving = torrents.filter { it["state"] == "MOVING" }.mapNotNull { (it["id"] as? String)?.let(DownloadNoticeModel::keyOfTorrent) }.toSet()
+        val followPicked = ctx?.let { NoticeFollow.onPoll(it, items, moving, summary.initializing == 0) } ?: emptyList()
+        // One per download replaces the follows with the first five in the rows' order; the follows stay stored.
+        val each = ctx?.let { NoticePrefs.eachDownload(it) } == true
+        val followShown = if (each) NoticeFollow.eachNow(items, summary.initializing == 0) else followPicked
+        noticeFollowed = followShown.map { it.key }.toSet()
+        val grouped = each && followShown.isNotEmpty() && MaglevTorrentService.instance?.isForeground == true
+        val notice = DownloadNoticeModel.build(items, noticeFollowed, summary, noticeBatch.savedSnapshot()).copy(grouped = grouped)
         lastNotice = notice
         // Before the service decision: the poll that ends the last batch is often the one that stops the service.
         noticeBatch.observe(items, summary.initializing == 0, SystemClock.elapsedRealtime())?.let { deliverBatchDone(it) }
-        driveService(summary, notice)
+        driveService(summary, notice, followShown)
+        postFollowed(followShown, grouped)
         healthTick(torrents, summary)
         copyStagedTorrents(torrents)
         // Joining video and audio parts comes first: the copy into the user's folder only sees `finished`.
@@ -1276,14 +1292,18 @@ object EngineHost {
 
     // region service
 
-    private fun driveService(s: TransferSummary, notice: DownloadNoticeModel.Notice) {
+    private fun driveService(s: TransferSummary, notice: DownloadNoticeModel.Notice, followShown: List<DownloadNoticeModel.Item>) {
         val c = ctx ?: return
         if (!initialized) return
         val timedOut = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_FGS_TIMEOUT, false)
         if (s.active == 0 && s.pausedByUser == 0) holdForPaused = false
         val svc = MaglevTorrentService.instance
         val realWork = s.busy > 0 || s.pausedByRules > 0 || com.maglev.engine.videosites.VideoWork.busy(c)
-        val holdingPaused = holdForPaused && s.pausedByUser > 0
+        // A followed download the user paused keeps the service up as long as it stays followed: its notice, and so its
+        // Resume button, exists only while the service runs, and opening the app must not take it away.
+        // A schedule pause also reads as PAUSED, but it must let the service stop after its grace period.
+        val holdingPaused = (holdForPaused && s.pausedByUser > 0) ||
+            followShown.any { it.phase == DownloadNoticeModel.Phase.PAUSED && it.pausedBy != "schedule" }
         val others = realWork || holdingPaused
         // Schedule pause: keep the service ~10 s, then stop it and persist scheduleHeld.
         var scheduleGrace = false
@@ -1311,6 +1331,75 @@ object EngineHost {
             }
         } else if (svc != null && svc.isForeground) {
             stopService()
+        }
+    }
+
+    /**
+     * Hands the followed downloads' notices to the poster and drops every other one in the band. They are posted only
+     * while the service runs: they aren't the service's, so one posted with no service would have nothing to remove it.
+     */
+    private fun postFollowed(shown: List<DownloadNoticeModel.Item>, grouped: Boolean) {
+        if (ctx == null) return
+        val up = MaglevTorrentService.instance?.isForeground == true
+        val wanted = if (up) shown else emptyList()
+        NoticeIds.retain(wanted.map { it.key }.toSet())
+        val ids = HashSet<Int>()
+        for (i in wanted) {
+            val id = NoticeIds.idFor(i.key)
+            ids.add(id)
+            val child = DownloadNoticeModel.childOf(i)
+            NoticePoster.postChild(id, child.contentKey, grouped) { Notifications.followed(it, child, grouped) }
+        }
+        NoticePoster.retainChildren(ids)
+    }
+
+    /** The menu's switch: turns a download's own notice on or off, and redraws at once. */
+    fun setFollowed(key: String, on: Boolean) {
+        val c = ctx ?: return
+        NoticeFollow.set(c, key, on, System.currentTimeMillis())
+        // A download paused by you keeps no service up by itself, and its notice shows only while the service runs:
+        // following it holds the service the way Pause from a notice does.
+        if (on && lastNoticeItems.any { it.key == key && it.phase == DownloadNoticeModel.Phase.PAUSED }) holdForPaused = true
+        pollNow()
+    }
+
+    /** Every unfinished download that is followed, the big-download rule included. Empty before the first poll. */
+    fun followedKeys(): List<String> {
+        val c = ctx ?: return emptyList()
+        return NoticeFollow.effectiveNow(c, lastNoticeItems).toList()
+    }
+
+    /**
+     * Pause, Resume or Cancel from a followed download's notification. Started before the engine is up (a tap after
+     * Android closed Maglev), it starts the engine first, like Pause all. Cancel removes a link download with its
+     * unfinished file, which is only ever Maglev's, and a torrent with its files kept: it may have been added onto
+     * files already on the phone, and one tap in the shade must never delete those.
+     */
+    fun noticeAction(verb: String, key: String) {
+        val id = DownloadNoticeModel.idOf(key) ?: return
+        val torrent = key.startsWith("t:")
+        scope.launch {
+            if (!engineReadyForAction("notice_$verb")) return@launch
+            // Read the list now: after Android closed Maglev the engine has only just started and no poll has filled it,
+            // and an empty list would drop the tap.
+            pollOnce()
+            // The notice can outlive the download by up to a poll. One that finished meanwhile now holds the user's saved
+            // file, so a late tap must not remove it (Cancel deletes the unfinished file of a link download).
+            if (lastNoticeItems.none { it.key == key && !it.errored && it.phase != DownloadNoticeModel.Phase.SEEDING }) {
+                pollNow()
+                return@launch
+            }
+            when (verb) {
+                "pause" -> {
+                    // The service must stay up to show "Paused" with Resume, as it does after Pause all.
+                    holdForPaused = true
+                    if (torrent) call { NativeCore.nativePause(id) } else call { NativeCore.nativePauseDownload(id) }
+                }
+                // A resume by hand: the download is no longer Pause all's for the summary's Resume all to start.
+                "resume" -> if (torrent) resumeTorrent(id) else resumeDownload(id)
+                "cancel" -> if (torrent) deleteTorrent(id, false) else removeDownload(id, true, onlyUnfinished = true)
+            }
+            pollNow()
         }
     }
 
@@ -2736,10 +2825,16 @@ object EngineHost {
         pollNow()
         isOk(res)
     }
-    fun removeDownload(id: String, deleteFiles: Boolean): Map<String, Any?> {
+    fun removeDownload(id: String, deleteFiles: Boolean): Map<String, Any?> = removeDownload(id, deleteFiles, onlyUnfinished = false)
+
+    /**
+     * [onlyUnfinished]: Cancel from a download's own notification, which may still show a moment after the download
+     * finished. The engine then refuses, under the same lock the finish takes, and the finished file stays.
+     */
+    private fun removeDownload(id: String, deleteFiles: Boolean, onlyUnfinished: Boolean): Map<String, Any?> {
         // The document this download's copy created, read before the marker goes. Delete file removes only it.
-        val copyUri = if (deleteFiles) ctx?.let { StorageManager.copiedUri(it, DL_PREFIX + id) } else null
-        val res = call { NativeCore.nativeRemoveDownload(id, deleteFiles) }
+        val copyUri = if (deleteFiles && !onlyUnfinished) ctx?.let { StorageManager.copiedUri(it, DL_PREFIX + id) } else null
+        val res = if (onlyUnfinished) call { NativeCore.nativeCancelDownload(id) } else call { NativeCore.nativeRemoveDownload(id, deleteFiles) }
         if (isOk(res)) {
             // Its MP3 cover picture goes too, not only after a finished conversion.
             ctx?.let { c -> Mp3Converter.deleteCover(c, coverByDownload.remove(id)) }
