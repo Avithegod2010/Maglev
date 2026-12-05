@@ -75,6 +75,12 @@ class ShareClassifyTest {
         assertEquals(m, ShareClassify.withHandOffName(m, "x.zip"))
     }
 
+    @Test fun aMagnetWithEncodedColonsKeepsItsHash() {
+        val m = ShareClassify.classify("magnet:?xt=urn%3Abtih%3A0123456789ABCDEF0123456789abcdef01234567", null)
+        assertEquals(ShareKind.MAGNET, m.kind)
+        assertEquals("0123456789abcdef0123456789abcdef01234567", m.infoHash)
+    }
+
     @Test fun nullTextIsNone() = assertEquals(ShareKind.NONE, ShareClassify.classify(null, null).kind)
 
     // Issue #162: a file next to the link, a blank text, or the link only in a later place.

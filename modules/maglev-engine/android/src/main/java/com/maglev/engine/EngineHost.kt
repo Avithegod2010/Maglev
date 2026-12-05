@@ -1577,8 +1577,16 @@ object EngineHost {
             return if (path != null) path to null else source to Json.failure("INVALID_SOURCE", "could not read the local .torrent")
         }
         if (!TorrentFetcher.isWeb(source)) return source to null
-        val (path, failure) = TorrentFetcher.fetch(c, source)
+        // The core sends its own traffic through the user's proxy; this copy has to as well, or the link's server sees the phone.
+        val (socks, badProxy) = TorrentFetcher.socksFrom(savedProxyUrl())
+        if (badProxy != null) return source to badProxy
+        val (path, failure) = TorrentFetcher.fetch(c, source, socks)
         return if (path != null) path to null else source to failure
+    }
+
+    private fun savedProxyUrl(): String? {
+        if (!NativeCore.loaded) return null
+        return call { NativeCore.nativeGetEffectiveConfig() }["proxy_url"] as? String
     }
 
     private fun isLocalUri(source: String): Boolean =
