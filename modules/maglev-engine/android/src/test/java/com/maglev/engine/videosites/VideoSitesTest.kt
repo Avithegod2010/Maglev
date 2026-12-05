@@ -210,6 +210,11 @@ class VideoSitesTest {
         assertEquals("v4", VideoSites.trim(raw, 4).getString("id"))
         // A place that holds a photo falls back to the first video.
         assertEquals("v2", VideoSites.trim(raw, 3).getString("id"))
+        // A queue entry whose video has no formats on a later read fails instead of saving the first video.
+        assertTrue(VideoSites.requestedVideoMissing(raw, 3))
+        assertFalse(VideoSites.requestedVideoMissing(raw, 4))
+        assertFalse(VideoSites.requestedVideoMissing(raw, null))
+        assertFalse(VideoSites.requestedVideoMissing(JSONObject().put("entries", org.json.JSONArray(listOf(photo(), photo()))), 2))
         // A post of photos only, and a video alone, are not mixed.
         val photosOnly = JSONObject().put("_type", "playlist").put("extractor_key", "Instagram").put("entries", org.json.JSONArray(listOf(photo(), photo())))
         assertFalse(VideoSiteInfo.build(VideoSites.trim(photosOnly)).mixed)
