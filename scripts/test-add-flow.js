@@ -28,7 +28,7 @@ const inputStart = addTorrent.indexOf('// ---------- Input');
 const inputBlock = inputStart >= 0 ? addTorrent.slice(inputStart) : addTorrent.slice(-2500);
 check('entry screen is titled "Add a link"', /<Screen title="Add a link"/.test(inputBlock));
 check('entry screen is not titled "Add torrent"', !/<Screen title="Add torrent"/.test(inputBlock));
-check('input label is "Link" and the help names videos, pages, files and torrents', /label="Link"/.test(addTorrent) && /help="A video, web page, file, magnet or \.torrent link"/.test(addTorrent) && !addTorrent.includes('info hash"'));
+check('input label is "Link" and the help names videos, pages, files and torrents', /label="Link"/.test(addTorrent) && /: 'A video, web page, file, magnet or \.torrent link'\}/.test(addTorrent) && !addTorrent.includes('info hash"'));
 check('placeholder is not a magnet URI', !/placeholder="magnet:/.test(addTorrent) && /placeholder="Paste a link"/.test(addTorrent));
 check('Open .torrent file is kept', addTorrent.includes('Open .torrent file'));
 
@@ -43,6 +43,21 @@ check('empty state tiles are wired to Search and Browser', /onPress=\{onSearch\}
 check('clipboard copy works for any link', /Add the link you copied/.test(copy) && !/Magnet link in clipboard/.test(copy));
 check('clipboard chip can show the link host', /link\?:\s*string/.test(chip) && /new URL|host/i.test(chip));
 check('FAB label mentions link and torrent', /Add a link or torrent/.test(fab));
+
+// Link recognised: the line under the Add a link field, from the link alone.
+(async () => {
+  const { recognisedLink } = await import('../utils/linkRecognised.ts');
+  check('recognised: a YouTube watch link', recognisedLink('https://www.youtube.com/watch?v=abc123') === 'YouTube video');
+  check('recognised: an Instagram post', recognisedLink('https://www.instagram.com/p/C1a2b3c4d5/') === 'Instagram post');
+  check('recognised: a JioSaavn song', recognisedLink('https://www.jiosaavn.com/song/kesariya/ABC123') === 'JioSaavn song');
+  check('recognised: any other site names its host', recognisedLink('https://releases.ubuntu.com/24.04/a.iso') === 'Link to releases.ubuntu.com');
+  check('recognised: a link without a scheme still counts', recognisedLink('youtu.be/dQw4w9WgXcQ') === 'YouTube video');
+  check('recognised: a channel page is just a link to the site', recognisedLink('https://www.youtube.com/@someone') === 'Link to youtube.com');
+  check('recognised: empty, text and magnets say nothing', recognisedLink('') === null && recognisedLink('hello world') === null && recognisedLink('magnet:?xt=urn:btih:abc') === null && recognisedLink('foo') === null);
+  check('recognised: Add a link shows it as the field help', /help=\{recognised \? recognisedCopy\.line\(recognised\) : undefined\}/.test(fs.readFileSync('app/add-download.tsx', 'utf8')));
+  check('recognised: Type a link (add-torrent) shows it too, with the kinds list when nothing is recognised', /help=\{recognised \? recognisedCopy\.line\(recognised\) : '/.test(read('app/add-torrent.tsx')));
+  check('Back during the button settle is not followed by a jump to Transfers', /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/add-download.tsx')) && /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/download-options.tsx')));
+})().then(() => { if (failed) process.exit(1); });
 
 if (failed) {
   console.log(`\n${failed} failed`);

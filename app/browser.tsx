@@ -1060,6 +1060,19 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     }
   };
 
+  // The address bar's copy button shows its own check, so no toast.
+  const copyQuiet = async (text: string): Promise<boolean> => {
+    try {
+      await Clipboard.setStringAsync(text);
+      haptic('done');
+      return true;
+    } catch {
+      haptic('fail');
+      showNotice({ message: notices.browser.linkCopyFailed });
+      return false;
+    }
+  };
+
   const pageHost = page ? hostOf(page.url) : tab?.url ? hostOf(tab.url) : '';
   const idleText = page?.url || tab?.url ? pageHost : '';
   const allowedHere = isAllowedHost(prefs.allowAdsHosts, pageHost);
@@ -1498,7 +1511,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               go(u);
             }}
             onFill={fillAddress}
-            onCopy={(u) => void copy(u)}
+            onCopy={copyQuiet}
             onShare={(u) => {
               Share.share({ message: u }).catch(() => {});
             }}
@@ -1519,7 +1532,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         pageUrl={page?.url}
         userAgent={page?.userAgent}
         onClose={() => setStreamItem(null)}
-        onCopyLink={(u) => void copy(u)}
+        onCopyLink={copyQuiet}
       />
 
       <LinkMenu target={linkTarget} onClose={() => setLinkTarget(null)} openInTab={openLinkInTab} download={downloadLink} addTorrent={toAddTorrent} notify={notify} />
