@@ -112,7 +112,6 @@ export const browserSettingsCopy = {
   },
   siteRules: {
     add: 'Add site',
-    addSubmit: 'Add',
     addHint: 'Enter a website address to set its pop-up and redirect options.',
     invalidSite: 'Enter a website address.',
     empty: { title: 'No sites added', body: 'Sites with their own pop-up or redirect settings appear here.' },
