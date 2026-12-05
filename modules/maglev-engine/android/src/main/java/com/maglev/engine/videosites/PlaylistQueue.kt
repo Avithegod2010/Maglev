@@ -725,27 +725,37 @@ object PlaylistQueue {
         val qid = q.getString("id")
         val eid = e.getString("id")
         val url = e.getString("url")
-        val recovering = e.optString("result") == "adding"
-        var hash = e.optString("hash").ifEmpty { null } ?: BatchRules.magnetHash(url)
-        // The .torrent is fetched once and that same copy is read for its hash and then added, so a link whose file changes
+        var recovering = e.optString("result") == "adding"
+        val saved = e.optString("hash").ifEmpty { null }
+        var hash = saved ?: BatchRules.magnetHash(url)
+        // A .torrent link is fetched once and that same copy is read for its hash and then added, so a link whose file changes
         // between two fetches cannot be saved under one hash and added as another.
         var source = url
         var temp: java.io.File? = null
         try {
-            if (hash == null) {
-                // A .torrent link has no known hash before it is fetched: fetch it, record the hash, then check as for a magnet.
+            if (recovering && hash != null && Json.list(snapshot()["torrents"]).any { (it["id"] as? String)?.lowercase() == hash }) {
+                // At `adding` it is ours (anything older was caught before `adding`).
+                val found: String = hash ?: return
+                update(c, qid, eid) { _, y -> markAdded(y, found) }
+                return
+            }
+            // A magnet's hash is in its link. A .torrent link has none before it is fetched, and one cut off at `adding` that
+            // is not in Transfers is fetched again for the add, which may be a different file by now.
+            if (BatchRules.magnetHash(url) == null && (hash == null || recovering)) {
                 if (!isRunning(c, qid)) return
                 val (local, fetchFailure) = EngineHost.fetchTorrentOnce(url)
                 if (local != url) temp = java.io.File(local)
                 source = local
                 val meta = fetchFailure ?: EngineHost.resolveMetadata(local, METADATA_MS)
-                hash = (meta["info_hash"] as? String)?.lowercase()
-                if (hash == null) {
+                val fetched = (meta["info_hash"] as? String)?.lowercase()
+                if (fetched == null) {
                     update(c, qid, eid) { _, y -> y.put("result", BatchRules.resultFor(meta["code"] as? String)).put("code", BatchRules.failureCode(meta["code"] as? String)) }
                     return
                 }
-                val known = hash
-                if (!update(c, qid, eid) { _, y -> y.put("hash", known) }) return
+                // Another file than the one the cut-off add saved: it is a new add, checked for ownership like any other.
+                if (fetched != saved) recovering = false
+                hash = fetched
+                if (!update(c, qid, eid) { _, y -> y.put("hash", fetched) }) return
             }
             addTorrentEntry(c, q, qid, eid, source, hash ?: return, recovering)
         } finally {

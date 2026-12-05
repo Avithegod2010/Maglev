@@ -108,6 +108,7 @@ export default function AddLinksScreen() {
   // The list last taken, by its one-time id. A second share while this screen is open arrives as new params on the
   // same screen; it must replace the list (and be read, so its file is not left behind), not be ignored.
   const taken = useRef<string | null>(null);
+  const optionsRowRef = useRef<any>(null);
   useEffect(() => {
     const file = typeof params.file === 'string' ? params.file : '';
     const token = `${file}|${typeof params.batch === 'string' ? params.batch : ''}`;
@@ -354,13 +355,13 @@ export default function AddLinksScreen() {
             <Banner tone="danger" title={addError} />
           )
         ) : null}
-        <Pressable style={styles.optionsRow} onPress={() => { haptic('tap'); setOptionsOpen(true); }} accessibilityRole="button" accessibilityLabel={optionsLine} disabled={adding}>
+        <Pressable ref={optionsRowRef} style={styles.optionsRow} onPress={() => { haptic('tap'); setOptionsOpen(true); }} accessibilityRole="button" accessibilityLabel={optionsLine} disabled={adding}>
           <Text style={styles.optionsText} numberOfLines={1} ellipsizeMode="middle">{optionsLine}</Text>
           <PixelIcon name="chevron-right" size={20} color={colors.textMuted} />
         </Pressable>
         <Button label={n ? C.add(n) : C.addNone} size="lg" fullWidth loading={adding} disabled={!n || adding} onPress={() => void add()} />
       </View>
-      <Sheet visible={optionsOpen} onClose={() => setOptionsOpen(false)} title={C.options.title}>
+      <Sheet visible={optionsOpen} onClose={() => setOptionsOpen(false)} title={C.options.title} returnFocusRef={optionsRowRef}>
         <View style={styles.sheetBody}>
           <View style={styles.destRow}>
             <View style={styles.destText}>

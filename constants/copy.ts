@@ -603,7 +603,7 @@ export const linkBatchCopy = {
     later: 'Link · checked when added',
   },
   notices: {
-    adding: (n: number) => `Adding ${n} ${n === 1 ? 'link' : 'links'}.`,
+    adding: (n: number) => `Queued ${n} ${n === 1 ? 'link' : 'links'}.`,
     added: (ok: number, total: number) => `Added ${ok} of ${total} links.`,
     someFailed: (n: number) => `${n} couldn't be added.`,
     undone: 'Removed the links you just added.',
