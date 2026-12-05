@@ -935,6 +935,24 @@ impl Downloads {
             if let Some(m) = boost.as_mut() {
                 self.mobile_housekeeping(c.id, m, &mut window, &budget).await;
             }
+            // A segment mobile data gave back can be the next to write while Wi-Fi's slots are taken by later ones. It
+            // must start now, so the newest open Wi-Fi requests behind it are stopped and asked again later; the
+            // number open never passes the setting. Requests already answered hold no connection and are kept.
+            if window.0.front().is_some_and(|f| !f.mobile && f.handle.is_none() && f.result.is_none()) {
+                let open = |f: &Flight| !f.mobile && f.handle.as_ref().is_some_and(|h| !h.is_finished());
+                loop {
+                    let flying: Vec<u64> = window.0.iter().filter(|f| open(f)).map(|f| f.weight).collect();
+                    if stream::may_start(&flying, window.0[0].weight, chunks) {
+                        break;
+                    }
+                    let Some(f) = window.0.iter_mut().rev().find(|f| open(f)) else { break };
+                    if let Some(h) = f.handle.take() {
+                        h.abort();
+                        let _ = h.await;
+                    }
+                    budget.release(f.seq);
+                }
+            }
             // Wi-Fi first: a segment that mobile data gave back, then the next new ones, as many as the setting allows
             // (the next to write is always started, or the track could never go on).
             for i in 0..window.0.len() {
@@ -1466,6 +1484,8 @@ mod tests {
         /// Path of every segment request and whether it came through the Boost relay.
         nets: Mutex<Vec<(String, bool)>>,
         refused: AtomicUsize,
+        /// Wi-Fi segment requests so far.
+        wifi_asked: AtomicUsize,
         wifi_now: AtomicUsize,
         wifi_max: AtomicUsize,
     }
@@ -1511,6 +1531,9 @@ mod tests {
         let n: usize = path.trim_start_matches("/seg").trim_end_matches(".ts").parse().unwrap_or(0);
         st.nets.lock().push((path.clone(), mobile));
         if refuse_mobile && mobile {
+            // Refused late, after the first two Wi-Fi segments were written and two more began behind it: the
+            // segment it gives back is then the next to write while both of those are still open.
+            tokio::time::sleep(Duration::from_millis(400)).await;
             st.refused.fetch_add(1, Ordering::SeqCst);
             sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
             return sock.shutdown().await;
@@ -1520,8 +1543,15 @@ mod tests {
             st.wifi_max.fetch_max(now, Ordering::SeqCst);
             WifiOne(st.clone())
         });
-        // A little time per segment, so several are in flight at once.
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        // A little time per segment, so several are in flight at once. When mobile data is refused, Wi-Fi's third and
+        // fourth requests take long enough to still be open when the refusal comes.
+        let asked = if mobile { 0 } else { st.wifi_asked.fetch_add(1, Ordering::SeqCst) };
+        let wait = if refuse_mobile && (2..4).contains(&asked) { 1500 } else { 120 };
+        // A request the app gave up on ends here, so it is not counted as open.
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(wait)) => {}
+            r = sock.read(&mut tmp) => if matches!(r, Ok(0) | Err(_)) { return Ok(()) },
+        }
         let body = piece(n);
         let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", body.len());
         sock.write_all(head.as_bytes()).await?;
@@ -1639,6 +1669,7 @@ mod tests {
             assert!(nets.iter().any(|(q, m2)| q == p && !*m2), "{p} was not fetched again over Wi-Fi");
             let _ = mobile;
         }
+        // The segment given back is the next to write while two Wi-Fi requests are open: it still waits for a slot.
         assert!(stats.wifi_max.load(Ordering::SeqCst) <= 2, "Wi-Fi went past its two fetches");
         boost_reset();
         let _ = std::fs::remove_dir_all(&d);
