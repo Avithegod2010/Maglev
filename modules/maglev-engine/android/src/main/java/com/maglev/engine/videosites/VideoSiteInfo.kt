@@ -77,7 +77,10 @@ object VideoSiteInfo {
     /** The file type a photo link names (`jpg` for `.jpeg`), `jpg` when it names none. As `photoExtOf` in utils/videoSites.ts. */
     fun photoExtOf(url: String): String {
         val path = url.substringBefore('#').substringBefore('?')
-        val ext = PHOTO_EXT.find(path)?.groupValues?.get(1)?.lowercase() ?: return "jpg"
+        // X names the type in its query (`?format=png&name=orig`) instead of the path.
+        val ext = PHOTO_EXT.find(path)?.groupValues?.get(1)?.lowercase()
+            ?: Regex("[?&]format=(jpe?g|png|webp)(?:&|#|$)", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1)?.lowercase()
+            ?: return "jpg"
         return if (ext == "jpeg") "jpg" else ext
     }
 

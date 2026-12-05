@@ -371,6 +371,20 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     // A photo's page link carries its place in the post, so the queue and a later fresh link find it by place.
     const post = 'https://www.instagram.com/p/C1abc/';
     check('photo links: img_index is the place; the post link drops it; one photo alone keeps the plain post', V.photoPosition(`${post}?img_index=3`) === 3 && V.photoPosition(post) === null && V.postLink(`${post}?img_index=3`) === post && V.postLink(`${post}?a=1&img_index=3&b=2`) === `${post}?a=1&b=2` && V.photoLink(post, 4) === `${post}?img_index=4` && V.photoLink(`${post}?img_index=2`, 5) === `${post}?img_index=5` && V.photoPage(post, 1, 1) === post && V.photoPage(post, 1, 3) === `${post}?img_index=1`);
+    // Other photo sites: X keeps an item's place in its path (where yt-dlp reads it), the rest in img_index.
+    const xp = 'https://x.com/a/status/123';
+    check('photo links on X: the place is /photo/N (or /video/N), the post link drops it', V.photoPosition(`${xp}/photo/3`) === 3 && V.photoPosition(`${xp}/video/2?s=20`) === 2 && V.postLink(`${xp}/video/2?s=20`) === `${xp}?s=20` && V.photoLink(`${xp}/photo/1?s=20`, 4) === `${xp}/photo/4?s=20` && V.photoPage(xp, 1, 2) === `${xp}/photo/1` && V.photoPosition(xp) === null);
+    check('photo type from X\'s query', V.photoExtOf('https://pbs.twimg.com/media/A?format=png&name=orig') === 'png' && V.photoExtOf('https://cdn.bsky.app/img/feed_fullsize/plain/did/cid@jpeg') === 'jpg');
+    check('photo sites are on the host list', V.videoSiteName('https://www.pinterest.com/pin/123/') === 'Pinterest' && V.videoSiteName('https://bsky.app/profile/a.bsky.social/post/3abc') === 'Bluesky' && V.videoSiteName('https://www.flickr.com/photos/me/123/') === 'Flickr' && V.isVideoLink('https://pin.it/abc12') && !V.isVideoLink('https://www.pinterest.com/me/boards/'));
+    {
+      const KT2 = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+      const vs2 = read(`${KT2}videosites/VideoSites.kt`);
+      const pr = read(`${KT2}videosites/PhotoReader.kt`);
+      check('kotlin: a photo site is read by yt-dlp first; its photo reader only after "no video", so a video\'s cover is never a photo', /plain = \{ photosOr\(context, read\) \{ videoOnce\(context, read, null\) \} \}/.test(vs2) && /val answer = try \{\s*ytdlp\(\)\s*\} catch \(e: VideoSitesException\) \{\s*if \(e\.code !in PHOTO_FALLBACK/.test(vs2));
+      check('kotlin: only a tweet mixes its photos into a video read, and not when one item is picked', /if \(!PhotoReader\.mixes\(read\.url\) \|\| VideoHosts\.photoPosition\(read\.url\) != null\) return answer/.test(vs2) && /fun mixes\(url: String\): Boolean = siteOf\(url\) == "X"/.test(pr));
+      check('kotlin: Pinterest gives its photo pins\' sizes through yt-dlp', /startsWith\("Pinterest", ignoreCase = true\)/.test(vs2) && /VideoHosts\.isInstagram\(url\) \|\| VideoHosts\.isPinterest\(url\)/.test(vs2));
+      check('kotlin photo reader: no keys, no cookies kept, public addresses only', !/api_key|client_id|Authorization/.test(pr) && /cdn\.syndication\.twimg\.com\/tweet-result/.test(pr) && /public\.api\.bsky\.app\/xrpc/.test(pr) && /com\.atproto\.sync\.getBlob/.test(pr));
+    }
     const RF = await import('../utils/videoSiteRefresh.ts');
     check('photo refresh: matched by place, never by size (places 2 and 3 share nothing but are told apart)', RF.pickSamePhoto(info, `${post}?img_index=3`)?.position === 3 && RF.pickSamePhoto(info, `${post}?img_index=2`)?.position === 2 && RF.pickSamePhoto(info, `${post}?img_index=9`) === null && RF.pickSamePhoto(only, post)?.position === 1);
     check('photo refresh: a photo name is told from a video or a sound', RF.isPhotoName('Post 2.jpg') && RF.isPhotoName('a.HEIC') && !RF.isPhotoName('a 1080p.mp4') && !RF.isPhotoName('a.m4a'));
@@ -379,7 +393,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     // Kotlin: the read, the trim, the queue and the card.
     const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
     const vs = read(`${KT}videosites/VideoSites.kt`);
-    check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /isInstagram\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && VideoHosts\.isInstagram\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
+    check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /keepsPhotos\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && keepsPhotos\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
     check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /if \(images != null\) videos else entries\.length\(\)/.test(vs));
     check('kotlin: a video with a length is never a photo, even when its formats did not come', /fun imagesOf[\s\S]{0,900}optDouble\("duration", 0\.0\) > 0\) return/.test(vs));
     check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place', /out\.put\("video_items", videos\)/.test(vs) && /trim\(raw, if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null\)/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null\)/.test(vs));

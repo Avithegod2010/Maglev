@@ -26,4 +26,8 @@ export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [
   { host: "rumble.com", name: "Rumble", path: "^/(?:v[A-Za-z0-9]+-[^/]*\\.html$|embed/[\\w.-]+)" },
   { host: "bilibili.com", name: "Bilibili", path: "^/video/(?:BV\\w+|av\\d+)" },
   { host: "b23.tv", name: "Bilibili", path: "^/[\\w-]+" },
+  { host: "pinterest.com", name: "Pinterest", path: "^/pin/\\d+" },
+  { host: "pin.it", name: "Pinterest", path: "^/\\w+/?$" },
+  { host: "bsky.app", name: "Bluesky", path: "^/profile/[^/]+/post/\\w+" },
+  { host: "flickr.com", name: "Flickr", path: "^/photos/[^/]+/\\d+" },
 ];
