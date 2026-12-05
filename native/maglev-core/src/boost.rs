@@ -597,8 +597,8 @@ fn give_back(granted: u64, moved: u64) {
     let mut c = COUNT.lock();
     let back = back.min(c.used);
     c.used -= back;
-    // Only into the lease that is on disk already, never past it.
-    c.lease = (c.lease + back).min(c.saved - (c.used.min(c.saved)));
+    // Only into the lease that is on disk already, never past it, and never past a limit lowered since the grant.
+    c.lease = (c.lease + back).min(c.saved - (c.used.min(c.saved))).min(c.limit.saturating_sub(c.used));
 }
 
 // ---- downloads that want Boost --------------------------------------------------------------------------------
@@ -977,7 +977,14 @@ mod tests {
         let d = tmpdir("lower");
         fresh(&d, 100 * 1024 * 1024);
         assert!(take(1_000_000) > 0);
+        // A second grant is still being read when the limit drops below what the first one spent.
+        let pending = take(1_000_000);
+        assert!(pending > 0);
         set_limit(500_000, Period::Day, 1);
+        assert!(cap_hit());
+        assert_eq!(take(10), 0);
+        // Its unread bytes come back afterwards: what was spent is still past the new limit, so nothing reopens.
+        give_back(pending, 0);
         assert!(cap_hit());
         assert_eq!(take(10), 0);
         reset_count();
