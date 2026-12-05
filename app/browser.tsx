@@ -776,7 +776,6 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         d.page = e;
         if (e.loading) {
           d.crashed = false;
-          d.missing = undefined;
           // A certificate refusal belongs to the load that failed, not to every later progress event, so it follows
           // the view's own flag below instead of clearing here.
           if (d.refused !== 'ssl') d.refused = null;
@@ -792,6 +791,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             d.blockedRedirects = undefined;
           }
           newDocument = true;
+          // The page went somewhere else, so a notice kept for the failed one no longer applies.
+          d.missing = undefined;
           d.lastUrl = e.url;
           d.notes.clear();
           d.hint = 'idle';
