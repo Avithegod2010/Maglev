@@ -31,7 +31,7 @@ async function main() {
   const { SETTINGS_INDEX, searchSettings, SYNONYM_GROUPS } = await import(pathToFileURL(indexPath).href);
 
   // Pages: every app/settings/*.tsx except redirects and host-parameterized detail screens must have at least one entry.
-  const paramPages = new Set(["browser-blocked-popups-site"]);
+  const paramPages = new Set(["browser-blocked-popups-site", "browser-site-rules"]);
   const settingsDir = path.join(root, "app/settings");
   const pages = fs
     .readdirSync(settingsDir)
@@ -99,6 +99,12 @@ async function main() {
   check("'   ' returns []", searchSettings("   ").length === 0);
   check("'zzzz' returns []", searchSettings("zzzz").length === 0);
   check("results are capped at 30", searchSettings("e").length <= 30);
+  const redirectToggle = searchSettings("Block automatic redirects")[0];
+  check(
+    "the exact redirect switch label opens the site manager",
+    redirectToggle?.title === "Block automatic redirects" && redirectToggle.page === "browser-site-list",
+    redirectToggle ? redirectToggle.title + " / " + redirectToggle.page : "no result",
+  );
 
   // Words need not sit side by side (review finding, 0.25).
   check(
