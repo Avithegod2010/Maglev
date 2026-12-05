@@ -51,7 +51,7 @@ import { useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
 import { runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
-import { isInstaller, mergeFound, pruneToPage } from '../components/browser/foundFilter';
+import { fillPageTitle, isInstaller, isNewDocument, mergeFound, pruneToPage } from '../components/browser/foundFilter';
 import { activeLabel, activeSummary, matchTransfers } from '../components/browser/foundTransfers';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
@@ -787,6 +787,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.
         skipRecord = d.crashed || d.refused != null || d.blockedPage != null;
         if (e.url !== d.lastUrl) {
+          const movedDocument = isNewDocument(d.lastUrl, e.url);
           if (d.lastUrl && e.url.split('#', 1)[0] !== d.lastUrl.split('#', 1)[0]) {
             d.blockedRedirects = undefined;
           }
@@ -798,8 +799,11 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           d.hint = 'idle';
           // A new document starts a new list. Files already tagged with it (found before this event) stay.
           d.found = pruneToPage(d.found, e.url);
-          d.dismissed = new Set();
+          // Only a real move forgets what was cleared. A #fragment change (a player that rewrites it) is the same page.
+          if (movedDocument) d.dismissed = new Set();
         }
+        // A title that arrives after a file was found names that file's page, never another one.
+        if (e.loading === false && e.title) d.found = fillPageTitle(d.found, e.url, e.title);
       });
       // A new document drops the highlights with it, so the find bar closes.
       if (newDocument && id === findTab.current) closeFind();

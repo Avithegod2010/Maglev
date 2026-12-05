@@ -5,7 +5,7 @@
 import type { FoundItem, FoundKind } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { formatBytes } from '../../constants/format.ts';
 import { hostOf } from '../../utils/browserUrl.ts';
-import { foundStreamItemName } from './defaultName.ts';
+import { foundStreamItemName, usablePageTitle } from './defaultName.ts';
 
 export type FoundFilter = 'all' | FoundKind;
 
@@ -213,6 +213,42 @@ export function removeFound(items: readonly FoundItem[], id: string): FoundItem[
 function documentOf(url: string): string {
   const i = url.indexOf('#');
   return i < 0 ? url : url.slice(0, i);
+}
+
+/**
+ * Whether the page moved to another document. A #fragment change is the same document, and so is the gap during a
+ * load (an empty address or about:blank), so neither should forget what the user already cleared.
+ */
+export function isNewDocument(prevUrl: string | null | undefined, nextUrl: string): boolean {
+  if (!nextUrl || nextUrl.startsWith('about:')) return false;
+  return documentOf(prevUrl ?? '') !== documentOf(nextUrl);
+}
+
+/**
+ * Gives files found before the page's title arrived (or while it still read as an address) the title of the page they
+ * were found on. Only an item of this very document is touched, and one that already has a usable title keeps it, so a
+ * title never carries over from another page.
+ */
+export function fillPageTitle(items: readonly FoundItem[], pageUrl: string, title: string | null | undefined): FoundItem[] {
+  const usable = usablePageTitle(title, pageUrl);
+  if (!usable || !pageUrl) return items as FoundItem[];
+  const now = documentOf(pageUrl);
+  let changed = false;
+  const next = items.map((i) => {
+    if (documentOf(i.pageUrl) !== now || usablePageTitle(i.pageTitle, i.pageUrl)) return i;
+    changed = true;
+    return { ...i, pageTitle: usable };
+  });
+  return changed ? next : (items as FoundItem[]);
+}
+
+/**
+ * The host a stream is served from, for a row whose quality is still unknown: two playlists of one video look the same
+ * otherwise. Empty for files and for streams that already show a quality.
+ */
+export function streamHostLabel(item: Pick<FoundItem, 'stream' | 'url' | 'height'>): string {
+  if (!item.stream || item.height) return '';
+  return hostOf(item.url).replace(/^www\./, '');
 }
 
 /**

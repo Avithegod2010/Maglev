@@ -111,6 +111,35 @@ async function main() {
   {
     const br = read('app/browser.tsx');
     check('the screen prunes on page change', /pruneToPage\(/.test(br));
+    check('Clear survives a #fragment change', f.isNewDocument('https://site.test/a', 'https://site.test/a#t=5') === false);
+    check('Clear survives the blank gap during a load', f.isNewDocument('https://site.test/a', 'about:blank') === false && f.isNewDocument('https://site.test/a', '') === false);
+    check('another path or query is a new document', f.isNewDocument('https://site.test/a', 'https://site.test/b') && f.isNewDocument('https://site.test/a', 'https://site.test/a?ep=2'));
+    check('the screen forgets cleared files only on a new document', /if \(movedDocument\) d\.dismissed = new Set\(\)/.test(br));
+  }
+
+  console.log('page titles');
+  {
+    const direct = mk('pl', { stream: 'hls', ext: 'm3u8', name: 'x.m3u8', url: 'https://mux.test/x/x.m3u8', pageUrl: 'https://mux.test/x/x.m3u8', pageTitle: '' });
+    const other = mk('o', { pageUrl: 'https://old.test/ep2', pageTitle: 'Old Episode 2' });
+    const filled = f.fillPageTitle([direct, other], 'https://mux.test/x/x.m3u8', 'Mux test stream');
+    check('a late title names the files of that page', filled[0].pageTitle === 'Mux test stream');
+    check('another page\'s files keep their own title', filled[1].pageTitle === 'Old Episode 2');
+    check('a title never replaces a usable one', f.fillPageTitle([other], 'https://old.test/ep2', 'Something else')[0].pageTitle === 'Old Episode 2');
+    check('an address-like title is not used', f.fillPageTitle([direct], direct.pageUrl, direct.pageUrl)[0].pageTitle === '');
+    const same = [other];
+    check('nothing to fill returns the same list', f.fillPageTitle(same, 'https://old.test/ep2', 'x y') === same);
+    check('the screen fills titles when a load ends', /fillPageTitle\(/.test(read('app/browser.tsx')));
+    const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
+    check('a playlist opened directly is its own page, with no inherited title', /val pageUrl = if \(mainFrame\) url else curUrl/.test(kt) && /val pageTitle = if \(mainFrame\) "" else curTitle/.test(kt));
+    check('the old page\'s title is not used until the new one arrives', /curTitle = if \(titleStale\) "" else liveTitle/.test(kt));
+  }
+
+  console.log('rows that look alike');
+  {
+    const hls = (over) => mk('h', { stream: 'hls', ext: 'm3u8', url: 'https://cdnx.test/uwu/v1.abc', height: null, ...over });
+    check('an unknown-quality stream shows its host', f.streamHostLabel(hls({})) === 'cdnx.test');
+    check('a stream with a quality does not', f.streamHostLabel(hls({ height: 1080 })) === '');
+    check('a file never shows a host', f.streamHostLabel(mk('m', { url: 'https://cdn.test/a.mp4' })) === '');
   }
 
   console.log('size probe');

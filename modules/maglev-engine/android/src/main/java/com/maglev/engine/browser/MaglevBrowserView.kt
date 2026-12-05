@@ -236,6 +236,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // The blocked page's Open anyway: this one address loads once without the page check.
     @Volatile private var allowOnceUrl: String? = null
     @Volatile private var curTitle: String = ""
+    // From the start of a navigation until the new page's title arrives, the WebView may still report the old page's title.
+    @Volatile private var titleStale = false
     @Volatile private var nonce: String = ""
     @Volatile private var hlsSeen = false
     @Volatile private var lastFlush = 0L
@@ -1205,7 +1207,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val w = webView
         val url = w.url ?: ""
         curUrl = url
-        curTitle = w.title ?: ""
+        val liveTitle = w.title ?: ""
+        curTitle = if (titleStale) "" else liveTitle
         // The reload ends once the page it started has been seen loading and has finished.
         if (reloadActive) {
             if (loading) {
@@ -1217,7 +1220,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         onPage(
             mapOf(
                 "url" to url,
-                "title" to curTitle,
+                "title" to liveTitle,
                 "canGoBack" to (customView != null || w.canGoBack()),
                 "canGoForward" to w.canGoForward(),
                 "loading" to loading,
@@ -1807,7 +1810,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                         }
                     }
                 }
-                noteNetwork(url, request.requestHeaders)
+                noteNetwork(url, request.requestHeaders, mainFrame = true)
                 return null
             }
             val page = pageHost
@@ -2005,6 +2008,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             followAllowUrl = null
             mainHandler.removeCallbacks(scanRunnable)
             scanAfterLoad = false
+            titleStale = true
             resetPageState()
             loading = true
             progress = 0
@@ -2021,6 +2025,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (destroyed) return
+            titleStale = false
             loading = false
             progress = 100
             loadedOnce = true
@@ -2094,7 +2099,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
 
         override fun onReceivedTitle(view: WebView, title: String?) {
-            if (!destroyed) emitPage()
+            if (destroyed) return
+            titleStale = false
+            emitPage()
         }
 
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {
@@ -2201,7 +2208,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     )
 
     /** A sub-resource or main request the page made. Background thread. */
-    private fun noteNetwork(url: String, headers: Map<String, String>?) {
+    private fun noteNetwork(url: String, headers: Map<String, String>?, mainFrame: Boolean = false) {
         var accept: String? = null
         var hasRange = false
         var referer: String? = null
@@ -2230,7 +2237,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (c.stream != null) streamFound = true
         // Capture the request's own Referer (e.g. an embedded iframe player) and UA without touching webView.settings off-main-thread.
         val resolvedUa = ua?.trim()?.takeIf { it.isNotEmpty() } ?: currentUserAgent.takeIf { it.isNotEmpty() }
-        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = referer, userAgent = resolvedUa) ?: return
+        // The page's own request arrives before the view has moved to it, so curUrl and curTitle still belong to the
+        // page being left. A playlist opened directly is its own page and has no title.
+        val pageUrl = if (mainFrame) url else curUrl
+        val pageTitle = if (mainFrame) "" else curTitle
+        val item = FoundClassifier.item(url, c, "network", pageUrl, pageTitle, referer = referer, userAgent = resolvedUa) ?: return
         // Every distinct UA a request carried is kept (the playlist's may differ from the one the player page was served to).
         tracker.setPageUserAgents(null, currentUserAgent)
         if (tracker.add(item)) scheduleFlush()
