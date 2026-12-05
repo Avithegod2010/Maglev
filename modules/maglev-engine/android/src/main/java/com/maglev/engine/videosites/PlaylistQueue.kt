@@ -752,10 +752,12 @@ object PlaylistQueue {
                     update(c, qid, eid) { _, y -> y.put("result", BatchRules.resultFor(meta["code"] as? String)).put("code", BatchRules.failureCode(meta["code"] as? String)) }
                     return
                 }
-                // Another file than the one the cut-off add saved: it is a new add, checked for ownership like any other.
-                if (fetched != saved) recovering = false
+                // Another file than the one the cut-off add saved: it is a new add, checked for ownership like any other. The new hash
+                // and the entry leaving `adding` are one write, so Undo never sees a hash nobody has checked as ours.
+                val changed = recovering && fetched != saved
+                if (changed) recovering = false
                 hash = fetched
-                if (!update(c, qid, eid) { _, y -> y.put("hash", fetched) }) return
+                if (!update(c, qid, eid) { _, y -> y.put("hash", fetched); if (changed) y.put("result", "waiting") }) return
             }
             addTorrentEntry(c, q, qid, eid, source, hash ?: return, recovering)
         } finally {
