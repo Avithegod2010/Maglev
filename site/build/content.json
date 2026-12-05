@@ -190,6 +190,19 @@
         "Save to Download/Maglev or any SAF folder, Quick Settings tile, Settings search, SOCKS5 proxy, IP blocklist, and a privacy-scrubbed debug log in About",
         "No analytics or ads SDKs"
       ]
+    },
+    {
+      "id": "boost",
+      "title": "Boost: Wi-Fi and mobile data together",
+      "text": "With Boost on (Settings \u2192 Network, off by default), link downloads and video-site downloads on Wi-Fi also fetch some of their parts over mobile data at the same time, so the two speeds add up. Nothing is uploaded over mobile data by Boost.",
+      "specs": [
+        "Needs a file that downloads in parts: a download in one piece, or a site that allows one connection, gets no faster",
+        "Sites that only work from one address (YouTube among them), debrid and signed-in downloads stay on Wi-Fi",
+        "A mobile data limit is always on: 250 MB to 5 GB, 1 GB a day by default, counted per day or per month (you pick the day the month restarts)",
+        "Boost is off while a VPN is on, while roaming, with a proxy set, with Wi-Fi only or Only download over a VPN on, with Data Saver or battery saver on, and when the phone is hot",
+        "Can be set to run only while charging, and lets go of mobile data 30 seconds after downloads finish",
+        "Torrents open a few extra peers over mobile data, for downloading only; private torrents stay on Wi-Fi"
+      ]
     }
   ],
   "faq": [
@@ -364,6 +377,10 @@
     [
       "How do I report a bug or ask for a feature?",
       "Open an issue on [GitHub](https://github.com/Kaos599/Maglev/issues), or tap Report a bug in Settings → About. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first."
+    ],
+    [
+      "Does Boost use my mobile data?",
+      "Only while it runs on Wi-Fi, and only up to your limit: 1 GB a day by default, which you can set from 250 MB to 5 GB. Boost is off by default."
     ]
   ],
   "howItWorks": [
