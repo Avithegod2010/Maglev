@@ -100,6 +100,8 @@ export const notices = {
     popup: 'Blocked a pop-up.',
     scheme: 'Blocked a link that opens another app.',
     permission: 'Blocked a request for your camera, mic or location.',
+    notFound: "Couldn't find this site. Check the address.",
+    redirectNotFound: "This site sent you to a missing page. Go back or retry.",
     drm: "This video is protected. Maglev can't save it.",
     blob: "This player streams in a way Maglev can't save.",
     linkCopied: 'Link copied.',
@@ -558,6 +560,53 @@ export const addMenu = {
   fileHint: 'Pick one from your phone',
   searchHint: 'Look in your sources',
   browseHint: 'Find a file or video on a web page',
+  multipleTitle: 'Add multiple links',
+  multipleHint: 'Paste a list or import a .txt file',
+} as const;
+
+/** Add multiple links: the Add a link field's count, the review screen, and what Add says. */
+export const linkBatchCopy = {
+  title: 'Review links',
+  fieldLabel: 'Links',
+  found: (n: number) => `Found ${n} ${n === 1 ? 'link' : 'links'}`,
+  foundInFile: (file: string, n: number) => `${file}: found ${n} ${n === 1 ? 'link' : 'links'}`,
+  noneFound: 'No links found in this text.',
+  review: (n: number) => `Review ${n} ${n === 1 ? 'link' : 'links'}`,
+  importTxt: 'Import a .txt file',
+  fileTooBig: 'This file is too big to read. Split it and try again.',
+  fileUnreadable: "Couldn't read this file.",
+  counts: {
+    found: (n: number) => `${n} found`,
+    ticked: (n: number) => `${n} ticked`,
+    inTransfers: (n: number) => `${n} already in Transfers`,
+    cantAdd: (n: number) => `${n} can't be added`,
+  },
+  filters: { all: 'All', ticked: 'Ticked', notTicked: 'Not ticked', selectAll: 'Select all', clear: 'Clear' },
+  add: (n: number) => `Add ${n} ${n === 1 ? 'link' : 'links'}`,
+  addNone: 'Tick at least one link',
+  capNote: (n: number) => `Only the first ${n} are added`,
+  lines: {
+    torrent: 'Magnet link',
+    hash: 'Info hash. Tick it to add it as a torrent.',
+    hashName: 'Torrent by info hash',
+    serviceOn: 'Your saved service is on. Add this on its own.',
+    torrentFile: (host: string) => `Torrent file · ${host}`,
+    video: (host: string) => `Video page · ${host}`,
+    stream: (host: string) => `Stream · ${host}`,
+    file: (host: string) => `File · ${host}`,
+    link: (host: string) => `Link · ${host}`,
+    playlist: 'A playlist. Add it on its own to pick videos.',
+    ownNetwork: 'On your own network. Add it on its own.',
+    unsupported: "Not a web link. Maglev can't add it.",
+    inTransfers: 'Already in Transfers',
+    overCap: 'Over the limit for one add',
+    later: 'Not added from here yet. Add it on its own.',
+  },
+  notices: {
+    adding: (n: number) => `Adding ${n} ${n === 1 ? 'link' : 'links'}.`,
+    added: (ok: number, total: number) => `Added ${ok} of ${total} links.`,
+    someFailed: (n: number) => `${n} couldn't be added.`,
+  },
 } as const;
 
 // ---------------------------------------------------------------------------------------------
@@ -878,6 +927,17 @@ export const quickShareCopy = {
     `Not enough space. Free up ${shortfall} to download this.${othersPending ? ' Your other downloads are using the rest.' : ''}`,
   /** Mirrored in share/QuickShareText.kt someKept. */
   someKept: (kept: number, total: number) => `Added ${kept} of ${total} files. The rest couldn't be read.`,
+  /**
+   * The bar a share shows with Download right away on (share/QuickShareBar.kt): "Adding to Maglev" with Undo and Open,
+   * its muted line is the site and what will be saved (`video.upTo`, the audio format), never a claim about the video.
+   */
+  bar: {
+    startsLater: 'It starts when you open the app.',
+    already: 'Already adding this video',
+    cancelled: 'Cancelled',
+    undo: 'Undo',
+    open: 'Open',
+  },
   /** The Quick card for a video link (share/QuickVideoFlow.kt) and its background job's notices (VideoJobs.kt). */
   video: {
     experimental: 'Experimental',
@@ -903,6 +963,16 @@ export const quickShareCopy = {
     tooLongBody: "Try again, or open it in Maglev's browser.",
     noSpaceTitle: 'Not enough space for this video',
     alreadyBody: "It's in Transfers.",
+    /** A background job whose add the engine refused because the download folder can't be written. */
+    storageTitle: "Maglev can't save to your download folder",
+    storageBody: 'Pick the folder again in Storage settings.',
+    openStorage: 'Open storage settings',
+    show: 'Show',
+    /** Under the quality chips when Download right away is on and Video quality is Ask each time; Change opens the setting. */
+    askHint: 'You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites.',
+    change: 'Change',
+    /** Under the title when Download right away is on but notifications are off, so the card opened. */
+    needsNotifications: 'Download right away needs notifications. Turn them on in Settings.',
     upTo: (quality: string) => `Up to ${quality === '720p' ? '720p' : '1080p'}`,
     postVideos: (n: number) => `This post has ${n} videos. Maglev saves the first.`,
     tooLong: (host: string) => `${host} took too long to answer`,
@@ -1286,6 +1356,15 @@ export const networkAdvancedCopy = {
   noFile: 'No file chosen',
   unreadable: "Couldn't read the block list",
   rules: (count: number) => (count === 1 ? '1 rule' : `${toName(count)} rules`),
+  // Peer connection encryption. Each choice says what it costs; the note is true for all three.
+  encryptionTitle: 'Encrypt peer connections',
+  encryptionPrefer: 'When possible',
+  encryptionPreferDetail: "Encrypts when the other side can, so your provider can't spot torrent traffic as easily. Falls back to a normal connection when it can't, and those can be spotted.",
+  encryptionRequire: 'Always',
+  encryptionRequireDetail: "Skips peers that don't support encryption. Harder for your provider to spot, but some torrents may find no peers. Switch to When possible to reach them.",
+  encryptionOff: 'Off',
+  encryptionOffDetail: "Never encrypts. Peers that insist on it won't connect.",
+  encryptionNote: "Encryption doesn't hide what you download or your address from other peers. Use a VPN for that.",
 } as const;
 // endregion network advanced
 
@@ -1515,6 +1594,8 @@ export const PLAYLIST_COPY = {
   jobReading: 'Reading the video…',
   jobAdding: 'Adding to Maglev',
   jobFailedTitle: "Couldn't add the video",
+  /** On a job's banner while it waits, reads or adds: stops it. */
+  cancelJob: 'Cancel',
 } as const;
 
 // region sign-in
@@ -1719,6 +1800,20 @@ export const RELINK = {
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
 } as const;
 
+/** Settings › Video sites: "When you share a link", the first card on the page. */
+export const videoSitesCopy = {
+  shareAction: {
+    label: 'When you share a link',
+    card: 'Show the card',
+    download: 'Download right away',
+    captionCard: 'The card shows what you shared. Pick a quality or tap Download.',
+    captionDownload: 'Video links start downloading with the settings below. A playlist still opens the card.',
+    captionAsk: 'Video quality is set to Ask each time, so video links still open the card. Pick a quality below to skip it.',
+    captionNoNotifications: "Maglev needs notifications to tell you when a download can't start, so the card still opens.",
+    turnOnNotifications: 'Turn on notifications',
+  },
+} as const;
+
 /** Needs your choice when a bigger file with the same name is already in the torrent's folder. Adding it there would cut that file short. */
 export const longerFileCopy = {
   title: 'A file with the same name is already here and is bigger than this one.',
@@ -1752,6 +1847,17 @@ export const audioCopy = {
   makingOpus: 'Making the Opus file…',
   /** The MP3 is set above what the site's sound has, so it only gets bigger. */
   mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
+} as const;
+
+/** Stop Maglev: the row in Settings and in the Transfers menu, and its confirmation. */
+export const notificationsCopy = {
+  stopTitle: 'Stop Maglev',
+  stopBody: 'Stops every download and closes Maglev.',
+  stopConfirmTitle: 'Stop Maglev?',
+  stopConfirmBody: 'Downloads stay stopped until you open Maglev again.',
+  stopConfirmAction: 'Stop',
+  stopFailed: "Couldn't stop Maglev. Try again.",
+  stopRetry: 'Try again',
 } as const;
 
 // ---------------------------------------------------------------------------------------------

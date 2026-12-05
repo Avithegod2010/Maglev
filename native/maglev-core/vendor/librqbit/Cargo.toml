@@ -154,6 +154,10 @@ package = "librqbit-clone-to-owned"
 version = "0.5"
 optional = true
 
+# MAGLEV PATCH: the 768-bit key exchange for peer connection encryption.
+[dependencies.crypto-bigint]
+version = "0.7"
+
 [dependencies.dashmap]
 version = "6"
 
@@ -237,6 +241,10 @@ package = "librqbit-peer-protocol"
 
 [dependencies.rand]
 version = "0.10"
+
+# MAGLEV PATCH: the RC4 cipher for peer connection encryption.
+[dependencies.rc4]
+version = "0.2"
 
 [dependencies.regex]
 version = "1"

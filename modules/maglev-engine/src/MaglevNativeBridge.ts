@@ -197,7 +197,7 @@ const USER_ACTION_METHODS: readonly string[] = [
   'runFeedCheckNow',
 ];
 export const READ_METHODS: readonly string[] = [
-  'shutdown', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
+  'shutdown', 'stopMaglev', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
   'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
@@ -208,7 +208,7 @@ export const READ_METHODS: readonly string[] = [
 ];
 const RESTART_ON_NOT_INITIALIZED: ReadonlySet<string> = new Set(USER_ACTION_METHODS);
 
-type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate'>>;
+type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate' | 'shareAction'>>;
 
 export class MaglevEngineBridge implements MaglevEngineApi {
   private impl: MaglevEngineApi | null = null;
@@ -527,6 +527,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public shutdown(): Promise<EngineResult> {
     return this.route('shutdown');
   }
+  public stopMaglev(): Promise<EngineResult> {
+    return this.route('stopMaglev');
+  }
   public resolveMetadata(source: string, timeoutMs: number): Promise<EngineResult<Metadata>> {
     return this.route('resolveMetadata', source, timeoutMs);
   }
@@ -612,7 +615,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public async openLiveUpdateSettings(): Promise<void> {
     if (this.usingNative) await this.callNative('openLiveUpdateSettings');
   }
-  public async openNotificationSettings(channel: 'completed' = 'completed'): Promise<void> {
+  public async openNotificationSettings(channel: 'completed' | 'problems' = 'completed'): Promise<void> {
     if (this.usingNative) await this.callNative('openNotificationSettings', channel);
   }
   public setGlobalLimits(down: number, up: number): Promise<EngineResult> {
@@ -818,6 +821,12 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     const sim = simulatorIfAllowed();
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
     return sim.videoWorkDismiss(id);
+  }
+  public videoWorkCancel(id: string): Promise<EngineResult<{}>> {
+    if (NativeModule) return this.callNative('videoWorkCancel', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
+    return sim.videoWorkCancel(id);
   }
   public async videoSitesVersion(): Promise<string | null> {
     if (!NativeModule || typeof NativeModule.videoSitesVersion !== 'function') return null;
@@ -1155,7 +1164,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     q: string,
     type: 'video' | 'audio',
     soundLanguage: 'original' | 'phone',
-    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'>,
+    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'> & Partial<Pick<VideoSitePrefs, 'shareAction'>>,
   ): Promise<void> {
     const quality = q === 'ask' ? 'ask' : `${q}p`;
     const next: VideoSitePrefs = {
@@ -1165,6 +1174,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       audioQuality: audio.audioQuality,
       audioFormat: audio.audioFormat,
       mp3Bitrate: audio.mp3Bitrate,
+      shareAction: audio.shareAction === 'download' ? 'download' : 'card',
     };
     const prev = this.videoPrefs;
     if (
@@ -1174,7 +1184,8 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       prev.soundLanguage === next.soundLanguage &&
       prev.audioQuality === next.audioQuality &&
       prev.audioFormat === next.audioFormat &&
-      prev.mp3Bitrate === next.mp3Bitrate
+      prev.mp3Bitrate === next.mp3Bitrate &&
+      prev.shareAction === next.shareAction
     ) {
       return;
     }

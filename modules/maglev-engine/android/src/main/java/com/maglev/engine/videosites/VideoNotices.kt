@@ -30,7 +30,26 @@ object VideoNotices {
     /** One notification per queue or job, so its progress, then its result, replace each other in place. */
     fun idFor(workId: String): Int = 8000 + (workId.hashCode() and 0x3FFF)
 
-    private fun ensureChannel(c: Context) {
+    /**
+     * True when a job's failure would reach the user: Maglev's notifications are on (POST_NOTIFICATIONS granted on
+     * Android 13 and later, and not turned off) and the Problems channel isn't blocked. A share with Download right away
+     * on checks this first; without it, a failure after the bar would only be a line in Transfers, so the card opens.
+     */
+    fun canPost(c: Context): Boolean = try {
+        if (!NotificationManagerCompat.from(c).areNotificationsEnabled()) {
+            false
+        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            true
+        } else {
+            ensureChannel(c)
+            val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            (nm.getNotificationChannel(CH_PROBLEMS)?.importance ?: NotificationManager.IMPORTANCE_NONE) != NotificationManager.IMPORTANCE_NONE
+        }
+    } catch (t: Throwable) {
+        false
+    }
+
+    fun ensureChannel(c: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (nm.getNotificationChannel(CH_PROBLEMS) != null) return

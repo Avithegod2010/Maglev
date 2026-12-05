@@ -5,6 +5,7 @@
 //   node scripts/test-video-sites.js
 process.removeAllListeners('warning');
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 
 let failed = 0;
@@ -311,6 +312,54 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   for (const code of Object.keys(M).filter((c) => c !== 'SITE_FAILED')) {
     check(`the app's main step for ${code} is Kotlin's`, (ktStep[code] ?? 'RETRY') === appStep[V.videoSiteErrorAction(code).primary], ktStep[code]);
   }
+  // A background job's one step per code: Kotlin's table (its own branches, else the card's main or second step) is the app's.
+  {
+    const jobKt = stepsKt.slice(stepsKt.indexOf('fun jobAction'));
+    const own = {};
+    for (const m of jobKt.slice(0, jobKt.indexOf('else ->')).matchAll(/((?:"[A-Z_]+",?\s*)+)->\s*"(\w+)"/g)) for (const c of m[1].matchAll(/"([A-Z_]+)"/g)) own[c[1]] = m[2];
+    const ktJob = (code) => {
+      if (own[code]) return own[code];
+      const s = V.videoSiteErrorAction(code);
+      const step = s.primary !== 'close' ? s.primary : s.secondary ?? 'close';
+      return { browser: 'open_browser', retry: 'try_again', update: 'update', open: 'open', close: 'show' }[step];
+    };
+    const codes = [...Object.keys(M), 'PERMISSION', 'DISK_FULL', 'SOMETHING_NEW'];
+    for (const code of codes) check(`a job's step for ${code} is Kotlin's`, V.videoJobAction(code) === ktJob(code), `${V.videoJobAction(code)} vs ${ktJob(code)}`);
+    check('every job error has a step, never Close', codes.every((c) => ['open_browser', 'try_again', 'update', 'open', 'show', 'storage'].includes(V.videoJobAction(c))));
+    check('a job that may be out by now offers Try again; a lost folder opens Storage settings',
+      V.videoJobAction('SITE_UPCOMING') === 'try_again' && V.videoJobAction('SITE_NO_VIDEO') === 'open_browser' && V.videoJobAction('DISK_FULL') === 'storage' && V.videoJobAction('SITE_RATE_LIMITED') === 'show');
+    const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+    check('a job on a sound-only read saves sound whatever Save as says', /fun kindFor\(/.test(jobs) && /!pictures -> true/.test(jobs) && /kindFor\(info, quality/.test(jobs));
+    check('a job refused by the download folder opens Storage settings, and the card may carry that route',
+      /"storage" -> QuickShareText\.OPEN_STORAGE to "settings\/storage"/.test(jobs) &&
+        read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/ShareHandoff.kt').includes('settings/(updates|storage)'));
+  }
+  // A share with no card, Undo and Cancel: each one step under the job lock, as the Quick card model has them.
+  {
+    const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+    const direct = jobs.slice(jobs.indexOf('fun createDirect('), jobs.indexOf('const val RECENT_ADD_MS'));
+    check('a direct share checks for a live job of the link and writes its own in one lock step',
+      /synchronized\(VideoWork\.lock\) \{[\s\S]*?pageLinkMatches[\s\S]*?if \(!live\) VideoWork\.save\(c, j\)[\s\S]*?\}/.test(direct) && !/"fresh"/.test(direct));
+    const cancel = jobs.slice(jobs.indexOf('fun cancel('), jobs.indexOf('/** Runs every job on disk'));
+    const lockEnd = cancel.indexOf('// A killed read');
+    check('cancel deletes the file or takes the recent add under the lock, then kills and removes outside it',
+      lockEnd > 0 && /VideoWork\.delete\(c, id\)/.test(cancel.slice(0, lockEnd)) && /recentAdds\.remove\(id\)/.test(cancel.slice(0, lockEnd)) &&
+        /VideoSites\.cancel\(holderOf\(id\)\)/.test(cancel.slice(lockEnd)) && /EngineHost\.removeDownload\(dl, deleteFiles = true\)/.test(cancel.slice(lockEnd)));
+    check('an add remembers its download for Undo, and a video already in Transfers by page link is not added again',
+      /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(url, audio != null\)\) \{ fail\(c, id, DUPLICATE\)/.test(jobs));
+    check('the duplicate check runs again inside the lock right before the add, and Undo measures its window from the tap, not from getting the lock',
+      /state"\) != "adding"\) return false[\s\S]{0,400}inTransfers\(url, audio != null\)[\s\S]{0,200}AudioAdd\.add/.test(jobs) && /val tapped = System\.currentTimeMillis\(\)[\s\S]{0,200}synchronized\(VideoWork\.lock\)[\s\S]{0,900}tapped - it\.at < RECENT_ADD_MS/.test(jobs));
+    check('a remembered add is kept past the Undo window, so another job\'s add cannot drop it while Undo waits for the lock', /recentAdds\.entries\.removeIf \{ now - it\.value\.at > RECENT_ADD_MS \* 4 \}/.test(jobs));
+    check('a waiting job starts its read only while fewer reads than Active downloads run',
+      /awaitReadSlot\(c, id\) \|\| !startRead\(c, id\)/.test(jobs) && /max_active_downloads/.test(jobs));
+    const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
+    check('videoWorkCancel reaches VideoJobs.cancel through the module, the bridge and the mock',
+      /AsyncFunction\("videoWorkCancel"\)[\s\S]{0,120}VideoJobs\.cancel\(it, id\)/.test(mod) &&
+        read('modules/maglev-engine/src/MaglevNativeBridge.ts').includes("callNative('videoWorkCancel', id)") &&
+        read('modules/maglev-engine/src/MaglevMockEngine.ts').includes('videoWorkCancel(') &&
+        read('handbook/engine-boundary.md').includes('`videoWorkCancel(id)`'));
+    check('a live job banner offers Cancel', /actionLabel=\{C\.cancelJob\}[\s\S]{0,60}cancel\(j\.id\)/.test(read('components/transfers/VideoWorkBanners.tsx')));
+  }
   check('kotlin runs yt-dlp with --dump-single-json and --no-playlist', kt.includes('--dump-single-json') && kt.includes('--no-playlist'));
   check('kotlin validates URL before running yt-dlp', /Regex\("\^https\?:\/\/"/.test(kt) && kt.includes('isWhitespace()') && kt.includes('host.isNullOrBlank()') && !kt.includes('addOption("--")'));
   check('kotlin picks first carousel entry with formats', /for \(i in 0 until entries\.length\(\)\)[\s\S]{0,200}optJSONArray\("formats"\)/.test(kt));
@@ -472,7 +521,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('browser sends the page to the add sheet', /onDownloadPage=\{\(u\) => router\.push\(\{ pathname: '\/add-download', params: \{ url: u \} \}\)\}/.test(read('app/browser.tsx')));
   const share = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
   // 1.3: a shared video page gets the Quick card at once; its More options opens Download options with the link and the read it holds.
-  check('shared video-site page opens the Quick card', /WEB_PAGE && VideoHosts\.videoPage\(applicationContext, cls\.source\) != null\)[\s\S]{0,200}startVideo\(/.test(share));
+  check('shared video-site page opens the Quick card', /WEB_PAGE && VideoHosts\.videoPage\(applicationContext, cls\.source\) != null\)[\s\S]{0,600}startVideo\(link, viaPage = false, fromPage = fromBrowser\)/.test(share));
   check('the Quick card\'s More options opens Download options and hands its read over', /maglev:\/\/download-options\?url=/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt')));
   check('the share card reads the shared host list, not a copy', !/VIDEO_SITE_HOSTS = listOf/.test(share) && read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt').includes('"videoHosts.json"'));
   // On a phone, R8 stripped commons-compress's reflectively registered zip classes and
@@ -671,7 +720,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const viewSrc = read(`${ktDir}browser/MaglevBrowserView.kt`);
   check('private browsing: a profile whose setProfile threw is handed back by name, so it is deleted', viewSrc.includes('PrivateProfiles.viewClosed(name)') && viewSrc.includes('PrivateProfiles.viewClosed(kept)') && !/PrivateProfiles\.viewClosed\(\)/.test(viewSrc));
   const engineSrc = read(`${ktDir}EngineHost.kt`);
-  check('leftover temp files: Kotlin sweeps its own day-old .tmp files at start, and Rust does the same in its session folder', engineSrc.includes('SignInStore.sweepTmp(c)') && engineSrc.includes('VideoWork.sweepTmp(c)') && read(`${ktDir}util/StaleTmp.kt`).includes('DAY_MS') && read('native/maglev-core/src/engine.rs').includes('sweep_stale_tmp(&session_dir'));
+  check('leftover temp files: Kotlin sweeps its own day-old .tmp files at start, and Rust does the same in its session folder', engineSrc.includes('SignInStore.sweepTmp(c)') && engineSrc.includes('VideoWork.sweepTmp(c)') && read(`${ktDir}util/StaleTmp.kt`).includes('DAY_MS') && readRustModule('native/maglev-core/src/engine.rs').includes('sweep_stale_tmp(&session_dir'));
   const refreshSrc = read('components/transfers/useVideoSiteRefresh.ts');
   check('refresh: a playlist row refreshes a stream download with the new playlist, never a file one', refreshSrc.includes('Boolean(option.stream) !== Boolean(d.stream)') && /if \(option\.stream\) \{[^}]*refreshDownloadUrl\(d\.id, option\.video\.url/.test(refreshSrc));
   const SC = V.buildVideoSiteInfo(fixture('soundcloud'));
@@ -789,6 +838,39 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('best quality: lossless only when the quality is Best (a cap takes the AAC), and an MP3 or WAV source is kept as it is', bestOf(flacSite, '160').src.codec === 'aac' && bestOf(flacSite, '128').save.ext === 'm4a' && AL.audioSaveOf(SRC('m', 'mp3', 192), 'best', 'variable').ext === 'mp3' && !AL.audioSaveOf(SRC('m', 'mp3', 192), 'best', 'variable').audioFormat && AL.audioSaveOf(SRC('w', 'wav', null), 'best', 'variable').ext === 'wav');
   check('best quality: always offered, and is itself with sources; with none the Audio only row is M4A', AL.effectiveFormat('best', ytSrc) === 'best' && AL.effectiveFormat('best', []) === 'm4a' && AL.formatsOffered(ytSrc)[0] === 'best' && AL.resolvedFormat(ytBest.src, 'best') === 'opus' && AL.resolvedFormat(aacBest.src, 'best') === 'm4a' && AL.resolvedFormat(flacBest.src, 'best') === 'original' && AL.resolvedFormat(ytBest.src, 'mp3') === 'mp3');
   const PB = await import('../utils/prefs/browser.ts');
+  check('share setting: the card by default and for a backup without it; Download right away stays; an unknown value reads as the card',
+    PB.defaultBrowserPrefs().shareAction === 'card' && PB.normalizeBrowserPrefs({}).shareAction === 'card' &&
+      PB.normalizeBrowserPrefs({ shareAction: 'download' }).shareAction === 'download' && PB.normalizeBrowserPrefs({ shareAction: 'now' }).shareAction === 'card');
+  {
+    const ctx = read('context/SettingsContext.tsx');
+    const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
+    const prefsKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt');
+    check('share setting reaches Kotlin: the push, the bridge and QuickSharePrefs (share_action, card unless download)',
+      /shareAction: p\.shareAction/.test(ctx) && /shareAction: audio\.shareAction === 'download' \? 'download' : 'card'/.test(bridge) &&
+        /KEY_SHARE_ACTION = "share_action"/.test(prefsKt) && /rules\["shareAction"\][\s\S]{0,80}SHARE_ACTIONS/.test(prefsKt) && /getString\(KEY_SHARE_ACTION, "card"\) == "download"/.test(prefsKt));
+    const page = read('app/settings/video-sites.tsx');
+    check('share setting is the first card on Video sites, and asks for notifications when Download right away is picked',
+      page.indexOf('videoSitesCopy.shareAction.label') > 0 && page.indexOf('videoSitesCopy.shareAction.label') < page.indexOf('label="Save as"') && /requestNotifications\(\)/.test(page));
+    {
+      const VS = V;
+      const C = (await import('../constants/copy.ts')).videoSitesCopy.shareAction;
+      check('share caption names why the card still opens', VS.shareActionCaption('card', true, false) === C.captionCard && VS.shareActionCaption('download', false, true) === C.captionDownload &&
+        VS.shareActionCaption('download', true, true) === C.captionAsk && VS.shareActionCaption('download', true, false) === C.captionNoNotifications);
+    }
+    {
+      const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+      const perms = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/permissions/PermissionHelper.kt');
+      check('a Cancel between the saved read and its reservation stops the read: the job check and the reserve are one step under the lock',
+        /synchronized\(VideoWork\.lock\) \{\s*val here = VideoWork\.load\(c, id\) != null\s*if \(here\) VideoSites\.reserve\(holder\)/.test(jobs));
+      check('a failure is posted under the lock Cancel deletes under, so a cancelled job gets no alert back',
+        /VideoWork\.save\(c, j\)\s*notify\(c, j, code, extra\)/.test(jobs) && /VideoWork\.save\(c, fresh\)\s*\/\/[^\n]*\n\s*notify\(c, fresh, ended, null\)/.test(jobs));
+      check('the duplicate check tells sound from video by the saved kind, not the extension (an original .webm sound is not a video)',
+        /val sound = it\["sound"\] as\? Boolean \?: \(ext in AUDIO_EXTS\)/.test(jobs) && /if \(o\.audioOnly \|\| o\.extractAudio\) opts\["sound"\] = true/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSiteInfo.kt')));
+      check('Video sites settings counts a blocked Problems channel as notifications off and opens that channel',
+        /"videoAlerts" to/.test(perms) && /videoAlerts === 'denied'/.test(page) && /permissionGranted \? 'problems' : 'completed'/.test(page));
+    }
+    check('settings search finds the share setting', /"video-sites-share-action",\s*"When you share a link"/.test(read('utils/settingsIndex.ts')));
+  }
   check('audio format setting: the default is Best quality; a saved M4A, Opus, Original or MP3 stays; an unknown value reads as Best quality', PB.defaultBrowserPrefs().audioFormat === 'best' && PB.normalizeBrowserPrefs({}).audioFormat === 'best' && ['m4a', 'opus', 'original', 'mp3', 'best'].every((f) => PB.normalizeBrowserPrefs({ audioFormat: f }).audioFormat === f) && PB.normalizeBrowserPrefs({ audioFormat: 'wma' }).audioFormat === 'best');
   const qsp = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt');
   const alk = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/AudioLadder.kt');

@@ -85,7 +85,23 @@ async fn test_tcp_with_another_client() {
 //
 // The canary file is created from librqbit_utp, then served from the other torrent client:
 // cargo run --release --example create_canary_file /tmp/canary_4096m 4096
-async fn test_with_another_client(sopts: SessionOptions, addr: SocketAddr) {
+//
+// MAGLEV PATCH: E2E_ENCRYPTION=prefer|require|disable picks our encryption policy (default
+// disable), to check the handshake against a client set to require encryption. With prefer or
+// require the test also checks that the peer's handshake came over an encrypted stream.
+fn maglev_encryption_from_env() -> crate::mse::Policy {
+    match std::env::var("E2E_ENCRYPTION").as_deref() {
+        Ok("prefer") => crate::mse::Policy::Prefer,
+        Ok("require") => crate::mse::Policy::Require,
+        Ok("disable") | Err(_) => crate::mse::Policy::Disable,
+        Ok(other) => panic!("E2E_ENCRYPTION must be prefer, require or disable, not {other:?}"),
+    }
+}
+
+async fn test_with_another_client(mut sopts: SessionOptions, addr: SocketAddr) {
+    let encryption = maglev_encryption_from_env();
+    sopts.connect.get_or_insert_with(Default::default).maglev_encryption = encryption;
+
     #[cfg(unix)]
     {
         let test_filename = {
@@ -133,6 +149,12 @@ async fn test_with_another_client(sopts: SessionOptions, addr: SocketAddr) {
     });
 
     handle.wait_until_completed().await.unwrap();
+
+    if encryption != crate::mse::Policy::Disable {
+        let d = handle.live().unwrap().maglev_connect_diag();
+        info!(encrypted = d.encrypted, plain_fallbacks = d.plain_fallbacks, "encryption");
+        assert!(d.encrypted >= 1, "{d:?}");
+    }
 
     // wait for all final FIN-ACKs to be sent
     tokio::time::sleep(Duration::from_millis(100)).await;
