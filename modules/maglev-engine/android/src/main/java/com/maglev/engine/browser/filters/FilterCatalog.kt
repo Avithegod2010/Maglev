@@ -22,6 +22,11 @@ data class FilterList(
     val floor: Int,
     /** Taken through jsDelivr at a commit a day old before its own address is tried (see [FilterFetch.fetch]). */
     val pinnedFirst: Boolean = false,
+    /**
+     * False for a list only the APK carries: it is never downloaded, and an app update brings its new text. [url] then
+     * only says where the text lives.
+     */
+    val refresh: Boolean = true,
 )
 
 /**
@@ -42,7 +47,8 @@ object FilterCatalog {
         FilterList("ubo-quick-fixes", "${UBO}quick-fixes.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/quick-fixes.txt"), 50),
         FilterList("hagezi-pro", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt", "standard", true, GitHubSource("hagezi/dns-blocklists", "main", "adblock/pro.txt"), 90_000),
         // Maglev's own rules (sign-in pop-ups, "open in app" banners). Untrusted like every list outside [trustedIds]: plain network and cosmetic rules.
-        FilterList("maglev-fixes", "https://raw.githubusercontent.com/Kaos599/Maglev/main/modules/maglev-engine/filters/maglev-fixes.txt", "standard", true, GitHubSource("Kaos599/Maglev", "main", "modules/maglev-engine/filters/maglev-fixes.txt"), 5),
+        // Only the APK carries it, so its rules are the ones reviewed and released with the app; it changes with app updates.
+        FilterList("maglev-fixes", "https://github.com/Kaos599/Maglev/blob/main/modules/maglev-engine/filters/maglev-fixes.txt", "standard", true, null, 5, refresh = false),
         FilterList("stevenblack", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts", "hosts", false, GitHubSource("StevenBlack/hosts", "master", "hosts"), 20_000),
     )
 

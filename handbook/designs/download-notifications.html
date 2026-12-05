@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maglev download notifications v3</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Silkscreen&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--page:#0A0D12;--pagetext:#F3F4F6;--pagemuted:#9CA3AF;--pageborder:#1F2937;
+ --bg:#05070A;--surface:#0D1117;--raised:#161B22;--border:#1F2937;--strong:#6B7280;--text:#F3F4F6;--muted:#9CA3AF;--faint:#7D8590;
+ --accent:#CCFF00;--onAccent:#05070A;--accentText:#CCFF00;--dl:#00E5FF;--danger:#FF4D79;--focus:#00E5FF;
+ /* Android system surfaces (dark) */
+ --shade:#101214;--n:#2a2d2f;--nt:#e4e6e8;--ns:#c0c5c9;--track:#454a4e;--chip:#3b4144;--lockA:#17323a;--lockB:#07131a}
+body.light{--page:#E4E3DA;--pagetext:#15171A;--pagemuted:#52555C;--pageborder:#C9C8BD;
+ --bg:#F5F5F0;--surface:#FFFFFF;--raised:#ECECE4;--border:#DAD9CF;--strong:#85837A;--text:#15171A;--muted:#52555C;--faint:#6F7178;
+ --accent:#4D7C0F;--onAccent:#FFFFFF;--accentText:#3F6212;--dl:#0369A1;--danger:#C71F4B;--focus:#00697A;
+ --shade:#e8eae6;--n:#fcfdf9;--nt:#1b1d1c;--ns:#444947;--track:#d4dbd6;--chip:#dfe6e1;--lockA:#b9d3cc;--lockB:#e9efe8}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;overflow-x:hidden}
+body{margin:0;background:var(--page);color:var(--pagetext);font:14px/1.45 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.mono{font-family:'Space Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.bar0{position:sticky;top:0;z-index:10;background:var(--page);border-bottom:1px solid var(--pageborder)}
+.barin{max-width:1180px;margin:0 auto;padding:8px 16px;display:flex;gap:8px;align-items:center}
+.brand{font:400 15px Silkscreen,monospace;letter-spacing:.04em;margin-right:auto}
+.pill{all:unset;box-sizing:border-box;cursor:pointer;min-height:44px;padding:0 16px;display:inline-flex;align-items:center;border:1px solid var(--pageborder);border-radius:999px;font-size:13px;color:var(--pagemuted)}
+.pill:focus-visible{outline:2px solid var(--focus)}
+.wrap{max-width:1180px;margin:0 auto;padding:20px 16px 60px}
+.wrap>h1{font:700 22px Inter;margin:0 0 6px}
+.lead{color:var(--pagemuted);max-width:80ch;margin:0 0 8px}
+.sh{margin:30px 2px 4px}.sh h2{font:600 15px Inter;margin:0}.sh p{margin:2px 0 0;color:var(--pagemuted);font-size:13px;max-width:80ch}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;margin-top:10px}
+.card ul{margin:6px 0;padding-left:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px;margin-top:12px}
+.grid>div{min-width:0}
+h3{font:600 12px Inter;color:var(--pagemuted);margin:0 0 6px}
+.cap{font-size:12px;color:var(--pagemuted);margin:6px 2px 0}
+.tag{display:inline-block;font:600 11px Inter;color:var(--accentText);border:1px solid var(--accent);border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:middle}
+/* ---- Android shade (system style) ---- */
+.shade{background:var(--shade);border-radius:24px;padding:8px;display:flex;flex-direction:column;gap:3px;border:1px solid var(--border)}
+.n{background:var(--n);color:var(--nt);border-radius:4px;padding:10px 14px;font:400 14px/1.35 Roboto,Inter,system-ui,sans-serif;overflow:hidden;min-width:0;overflow-wrap:anywhere}
+.shade>.n:first-of-type{border-radius:20px 20px 4px 4px}.shade>.n:last-of-type{border-radius:4px 4px 20px 20px}.shade>.n:only-of-type{border-radius:20px}
+.hd{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ns);margin-bottom:4px}
+.hd .app{color:var(--accentText);font-weight:500}
+.si{width:18px;height:18px;flex:none;display:block;color:var(--accentText)}
+.si.bad{color:var(--danger)}
+.sp{flex:1}.chev{width:22px;height:22px;border-radius:11px;background:var(--chip);display:grid;place-items:center}
+.chev svg{width:14px;height:14px;fill:var(--ns)}
+.t{font-weight:600;font-size:14px}.s{color:var(--ns)}
+.rw{display:flex;justify-content:space-between;gap:8px;color:var(--ns)}
+.rw span:first-child{min-width:0}
+.acts{display:flex;gap:18px;margin-top:8px;flex-wrap:wrap}.acts span{color:var(--accentText);font-weight:500;font-size:13px}
+/* bars: Android 16 segments (Maglev kind colours as on the Stats wagons) and the older plain bar */
+.segs{display:flex;gap:4px;margin:8px 0 2px}
+.sg{flex:1;height:8px;border-radius:4px;background:var(--track);overflow:hidden;position:relative}
+.sg b{position:absolute;left:0;top:0;bottom:0;border-radius:4px}
+.k-torrent{background:var(--dl)}
+.k-video{background:repeating-linear-gradient(90deg,var(--dl) 0 3px,color-mix(in srgb,var(--dl) 45%,var(--n)) 3px 6px)}
+.k-link{background:color-mix(in srgb,var(--dl) 45%,var(--n))}
+.sg.ind b{width:40%;background:var(--ns);opacity:.5}
+.pb{height:6px;border-radius:3px;background:var(--track);margin:8px 0 2px;overflow:hidden}
+.pb b{display:block;height:100%;background:var(--accentText);border-radius:3px}
+.key{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--pagemuted);margin-top:8px}
+.key i{display:inline-block;width:14px;height:8px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.key .k-video,.key .k-link,.key .k-torrent{--n:var(--surface)}
+/* ---- lock screen ---- */
+.lock{background:linear-gradient(160deg,var(--lockA),var(--lockB));border-radius:24px;padding:18px 8px 8px;border:1px solid var(--border);color:var(--nt)}
+.lock .clk{text-align:center;font:300 44px/1.1 Roboto,Inter,sans-serif}.lock .dt{text-align:center;font-size:13px;opacity:.8;margin-bottom:14px}
+/* ---- Maglev-drawn menu: the app's ListRow ---- */
+.menu{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:4px;max-width:340px}
+.lr{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 16px;border-radius:10px;color:var(--text);font-size:15px}
+.lr+.lr{border-top:1px solid var(--border);border-radius:0}
+.lr .tile{width:32px;height:32px;border-radius:10px;background:var(--raised);display:grid;place-items:center;flex:none}
+.lr .tile svg{width:16px;height:16px;fill:var(--muted)}
+.lr .tx{flex:1;min-width:0}.lr .tx small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.lr .ch{width:16px;height:16px;fill:var(--faint);flex:none}
+.lr.hot{background:var(--raised)}.lr.hot .tile svg{fill:var(--accent)}
+.lr.t44{min-height:44px;padding-top:0;padding-bottom:0}
+/* ---- custom layout (DecoratedCustomViewStyle) ---- */
+.cv{display:flex;align-items:center;gap:10px;margin-top:2px}
+.cv .num{font:700 26px/1 'Space Mono',monospace;font-variant-numeric:tabular-nums;color:var(--nt)}
+.cv .num small{font-size:13px;font-weight:400;color:var(--ns);margin-left:2px}
+.px{display:flex;gap:6px;margin:8px 0 4px}
+.px .g{flex:1;display:flex;gap:2px}.px .g i{flex:1;height:10px;background:var(--track)}
+.px .g i.f{background:var(--dl)}.px .g i.v{background:repeating-linear-gradient(90deg,var(--dl) 0 2px,color-mix(in srgb,var(--dl) 45%,var(--n)) 2px 4px)}.px .g i.l{background:color-mix(in srgb,var(--dl) 45%,var(--n))}
+.train{display:flex;align-items:flex-end;gap:2px;height:16px;margin-left:auto}
+.train svg{display:block}
+.cvt{font:400 12px 'Space Mono',monospace;color:var(--ns);font-variant-numeric:tabular-nums}
+</style></head><body>
+<div class="bar0"><div class="barin"><span class="brand">MAGLEV</span><button class="pill" id="tg" type="button" aria-pressed="false">Light</button></div></div>
+<div class="wrap">
+<h1>Download notifications</h1>
+<p class="lead">Mockup on Android 16 with sample data. The shade is Android's. Only what Android lets an app brand is Maglev: the small icon, the accent colour, the segment colours, the words and the action order. The menu in section 2 is drawn by the app.</p>
+
+<div class="sh"><h2>What Maglev brands</h2></div>
+<div class="card"><ul>
+<li><b>Small icon:</b> the real Maglev mark (assets/brand/maglev-mark-mono.svg) as a single-colour silhouette.</li>
+<li><b>Accent colour (setColor):</b> the lime. It tints the icon, the app name and the action labels. Light theme uses the app's darker lime so it stays readable.</li>
+<li><b>Android 16 bar:</b> one segment per download, in the Stats wagon kinds. <span class="key" style="display:inline-flex;margin:0"><span><i class="k-torrent"></i>Torrent</span><span><i class="k-video"></i>Video</span><span><i class="k-link"></i>Link</span></span> On Android 15 and older it is one plain bar in the accent.</li>
+<li><b>Limits:</b> about 50 notifications per app, and no more than about 5 updates a second, so progress updates about once a second. One notification stays far under both.</li></ul></div>
+
+<div class="sh"><h2>1. Default: one calm notification</h2><p>Pause all and Open Maglev. No buttons per row.</p></div>
+<div class="grid" id="g1"></div>
+
+<div class="sh"><h2>Failure: its own notification</h2><p>Problems channel, as today. It stays until tapped or swiped.</p></div>
+<div class="grid" id="g1f"></div>
+
+<div class="sh"><h2>2. Followed download</h2><p>Opt-in. The batch line <b>leaves out</b> a followed download, so nothing shows twice: with one followed and two others, the batch says "2 on the way".</p></div>
+<div class="grid" id="g2"></div>
+
+<div class="sh"><h2>3. Custom layout, one extra variant</h2><p>Same content, drawn two ways, side by side.</p></div>
+<div class="grid" id="g4"></div>
+
+<div class="sh"><h2>4. What you see</h2></div>
+<div class="grid" id="g3"></div>
+
+<div class="sh"><h2>What changes from today</h2></div>
+<div class="card"><ul>
+<li>Today: one notification with Pause all, Resume all and Shut down. New: the same single notification, with the segmented bar, up to 3 rows when expanded, and Open Maglev next to Pause all. Resume all only shows while paused. Shut down leaves the shade and needs a home in the app (open question).</li>
+<li>Finishing no longer posts a notification per file. The line says "2 saved · Open", with one sound per batch.</li>
+<li>Settings: no switch needed. One optional switch, "Follow big downloads automatically (over 1 GB)", is a proposal.</li>
+<li>The custom layout is optional and is the owner's call.</li></ul></div>
+</div>
+<script>
+const MARK=`<path fill-rule="evenodd" d="M40 45 H79 H80 V45.75 H81 V46.5 H82 V47.25 H83 V48 H84 V48.75 H85 V49.5 H86 V50.25 H87 V51 H88 V51.75 H89 V52.5 H90 V53.25 H91 V54 H92 V54.75 H93 V55.5 H94 V56.25 H95 V57 H96 V57.75 H97 V58.5 H98 V59.25 H99 V60 H100 V60.75 H101 V61.5 H102 V62.25 H103 V63 H104 V63.75 H105 V64.5 H106 V65.25 H107 V66 H108 V66.75 H109 V67.5 H110 V68.25 H111 V69 H112 V69.75 H113 V70.5 H114 V71.25 H115 V72 V74.5 H114.25 V75.5 H113.5 V76 H28 V70.5 H36 V66 H63.4 V65.25 H62.8 V64.5 H62.2 V63.75 H61.6 V63 H61 V62.25 H60.4 V61.5 H59.8 V60.75 H59.2 V60 H58.6 V59.25 H58 V58.5 H36 V54 H55 V53.25 H54.4 V52.5 H53.8 V51.75 H53.2 V51 H52.6 V50.25 H52 V49.5 H40 Z M69.6 49.5 H82.2 V49.875 H83.4 V50.25 H84.35 V50.625 H85.05 V51 H85.6 V51.375 H86 V51.75 H86.4 V52.125 H86.8 V52.5 H87.2 V52.875 H87.6 V53.25 H88 V53.625 H88.4 V54 H88.8 V54.375 H89.2 V54.75 H89.6 V55.125 H90 V55.5 H90.4 V55.875 H90.8 V56.25 H91.2 V56.625 H91.6 V57 H92 V57.375 H92.4 V57.75 H92.8 V58.125 H93.2 V58.5 H93.6 V58.875 H94 V59.25 H94.4 V59.625 H94.8 V60 H95.2 V60.375 H95.6 V60.75 H96 V61.125 H96.4 V61.5 H96.8 V61.875 H97.2 V62.25 H97.6 V62.625 H98 V63 H98.4 V63.375 H98.8 V63.75 H99.2 V64.125 H99.5 V64.5 H99.6 V64.875 H99.55 V65.25 H99.3 V65.625 H98.8 V66 H81.7 V65.625 H80.6 V65.25 H79.75 V64.875 H79.15 V64.5 H78.7 V64.125 H78.4 V63.75 H78.1 V63.375 H77.8 V63 H77.5 V62.625 H77.2 V62.25 H76.9 V61.875 H76.6 V61.5 H76.3 V61.125 H76 V60.75 H75.7 V60.375 H75.4 V60 H75.1 V59.625 H74.8 V59.25 H74.5 V58.875 H74.2 V58.5 H73.9 V58.125 H73.6 V57.75 H73.3 V57.375 H73 V57 H72.7 V56.625 H72.4 V56.25 H72.1 V55.875 H71.8 V55.5 H71.5 V55.125 H71.2 V54.75 H70.9 V54.375 H70.6 V54 H70.3 V53.625 H70 V53.25 H69.7 V52.875 H69.4 V52.5 H69.1 V52.125 H68.8 V51.75 H68.5 V51.375 H68.45 V51 H68.5 V50.625 H68.65 V50.25 H69 V49.875 H69.6 V49.5 Z"/><path d="M20 79.5 H29 V80.75 H20 Z M34 79.5 H67 V80.75 H68.5 V82 H70 V83.25 H40.5 V82 H36 V80.75 H34 Z M71 79.5 H112.5 V80.75 H111 V82 H108.5 V83.25 H74.5 V82 H72.5 V80.75 H71 Z"/>`;
+const mark=(cls)=>`<svg class="${cls}" viewBox="10 42 107 44" preserveAspectRatio="xMidYMid meet" aria-label="Maglev"><g fill="currentColor">${MARK}</g></svg>`;
+const IC={
+ chevd:'<path d="M8 7h2v2H8zm2 2h2v2h-2zm2 2h2v2h-2zm2-2h2v2h-2zm2-2h2v2h-2zm-6 2h2v2h-2z"/>'.replace(/.*/,'<path d="M6 8h2v2H6zm2 2h2v2H8zm2 2h2v2h-2zm2-2h2v2h-2zm2-2h2v2h-2zm2-2h2v2h-2z"/>'),
+ chevu:'<path d="M6 14h2v-2H6zm2-2h2v-2H8zm2-2h2V8h-2zm2 2h2v-2h-2zm2 2h2v-2h-2zm2 2h2v-2h-2z" transform="translate(0 0)"/>',
+ bell:'<path d="M9 2h6v2H9zM7 4h2v2H7zm8 0h2v2h-2zM5 6h2v7H5zm12 0h2v7h-2zM3 13h2v4H3zm16 0h2v4h-2z"/><path d="M3 15h18v2H3zm5 3h2v2H8zm6 0h2v2h-2zm-4 2h4v2h-4z"/>',
+ pause:'<path d="M10 20H4V4h6v16Zm8-16v16h-6V4h6Zm-4 2v12h2V6h-2ZM6 18h2V6H6v12Z"/>',
+ link:'<path d="M4 6h7v2H4zm0 10h7v2H4zM2 8h2v8H2zm18-2h-7v2h7zm0 10h-7v2h7zm2-8h-2v8h2zM7 11h10v2H7z"/>',
+ trash:'<path d="M18 22H6V20H18V22ZM9 6H15V4H17V6H22V8H20V20H18V8H6V20H4V8H2V6H7V4H9V6ZM15 4H9V2H15V4Z"/>',
+ chevr:'<path d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/>'};
+const svgi=(n,c)=>`<svg viewBox="0 0 24 24" class="${c||''}" aria-hidden="true" shape-rendering="crispEdges">${IC[n]}</svg>`;
+const chev=u=>`<span class="chev"><svg viewBox="0 0 24 24" aria-hidden="true" shape-rendering="crispEdges">${u?IC.chevu:IC.chevd}</svg></span>`;
+const hd=(ch,bad,ex='')=>`<div class="hd">${bad?'<svg class="si bad" viewBox="0 0 24 24"><path d="M11 3h2v2h-2zM9 5h6v2H9zM7 9h10v10H7zM5 7h2v2H5zm12 0h2v2h-2zM5 19h14v2H5z" fill="currentColor"/></svg>':mark('si')}<span class="app">Maglev</span><span>·</span><span>${ch}</span><span>·</span><span>now</span><span class="sp"></span>${ex}</div>`;
+const plain=p=>`<div class="pb"><b style="width:${p}%"></b></div>`;
+const seg=a=>`<div class="segs">${a.map(x=>x[0]==='r'?`<div class="sg ind"><b></b></div>`:`<div class="sg"><b class="k-${x[0]}" style="width:${x[1]}%"></b></div>`).join('')}</div>`;
+const acts=a=>`<div class="acts">${a.map(x=>`<span>${x}</span>`).join('')}</div>`;
+const rows=r=>r.map(x=>`<div class="rw"><span>${x[0]}</span><span class="mono">${x[1]}</span></div>`).join('');
+const n=o=>`<div class="n">${hd('Transfers',0,chev(o.x))}<div class="t">${o.t}</div>${o.s?`<div class="s">${o.s}</div>`:''}${o.x&&o.r?rows(o.r):''}${o.x&&o.more?`<div class="s">${o.more}</div>`:''}${o.b||''}${o.a?acts(o.a):''}</div>`;
+const sh=(l,inner,cap)=>`<div><h3>${l}</h3><div class="shade">${inner}</div>${cap?`<p class="cap">${cap}</p>`:''}</div>`;
+const ACT=['Pause all','Open Maglev'];
+const both=(l,fn,cap)=>sh(l+' · Android 16',fn(1),cap)+sh(l+' · Android 15 and older',fn(0));
+const bar=(s,sg,p)=>s?seg(sg):plain(p);
+const SEG3=[['torrent',45],['video',72],['link',12]];
+const R3=[['Ubuntu-24.04.iso','45%'],['Holiday-clip.mp4','72%'],['Album-lossless.zip','12%']];
+const T3='3 on the way · 12.4 MB/s · about 4 min left';
+let g=''
+g+=both('One download',s=>n({t:'Ubuntu-24.04.iso',s:'45% · 2.1 MB/s · 3 min left',b:bar(s,[['torrent',45]],45),a:ACT}),'Same text as today for a single download.');
+g+=both('Three, collapsed',s=>n({t:T3,b:bar(s,SEG3,43),a:ACT}),'The slow third segment is easy to spot.');
+g+=both('Three, expanded',s=>n({x:1,t:T3,r:R3,more:'+2 more',b:bar(s,SEG3,43),a:ACT}),'Up to 3 rows, then "+2 more". A row opens that download. No buttons per row.');
+g+=both('Mixed: download, seeding, video, link',s=>n({x:1,t:'1 on the way · 1 seeding · 1 reading',s:'2.1 MB/s down · 180 KB/s up',r:[['Ubuntu-24.04.iso','45%'],['Linux-mint.iso','Seeding ↑ 180 KB/s'],['youtube.com/watch?v=…','Reading…'],['example.com/file.zip','Link added']],b:bar(s,[['torrent',45],['torrent',100],['r'],['link',100]],45),a:ACT}),'A video that is still being read is an empty segment with no number.');
+g+=both('Part finished',s=>n({t:'2 on the way · 1 saved',s:'9.1 MB/s · about 3 min left',b:bar(s,[['torrent',100],['video',45],['link',72]],72),a:['Pause all','Open']}),'Finishing posts nothing new. The line changes quietly.');
+g+=both('Everything finished',s=>`<div class="n">${hd('Completed',0)}<div class="t">All saved · 3 files</div><div class="s">One sound for the whole batch</div>${acts(['Open'])}</div>`,'Cancels itself on tap or Open.');
+g+=both('Paused: no network',s=>`<div class="n">${hd('Transfers',0)}<div class="t">Paused: waiting for Wi-Fi</div><div class="s">3 downloads will go on by themselves</div>${acts(['Resume all','Open Maglev'])}</div>`);
+g+=both('Paused: VPN only',s=>`<div class="n">${hd('Transfers',0)}<div class="t">Paused: waiting for VPN</div><div class="s">Turn on your VPN to go on</div>${acts(['Open Maglev'])}</div>`);
+document.getElementById('g1').innerHTML=g;
+const failN=`<div class="n">${hd('Problems',1)}<div class="t">Album-lossless.zip stopped</div><div class="s">The server stopped answering. Your progress is kept.</div>${acts(['Try again','Open'])}</div>`;
+document.getElementById('g1f').innerHTML=sh('Failed',failN,'One per failure, so it is never buried in the batch line.')+sh('Failed, batch still running',`<div class="n">${hd('Transfers',0,chev(0))}<div class="t">2 on the way · 10.5 MB/s</div>${seg([['torrent',45],['video',72]])}${acts(ACT)}</div>`+failN);
+const lr=(ic,t,sub,cls)=>`<div class="lr ${cls||''}"><span class="tile">${svgi(ic)}</span><span class="tx">${t}${sub?`<small>${sub}</small>`:''}</span><svg class="ch" viewBox="0 0 24 24">${IC.chevr}</svg></div>`;
+document.getElementById('g2').innerHTML=`<div><h3>Download menu in Maglev</h3><div class="menu">${lr('pause','Pause')}${lr('bell','Show in notifications','Gets its own line in the shade','hot')}${lr('link','Change link')}${lr('trash','Remove')}</div><p class="cap">The app's ListRow: 32 px icon tile with a 16 px Pixelarticon (bell, pause, link, trash), 15 px label, divider, 56 px row. Chevrons are Pixelarticons too.</p></div>`+
+sh('Followed notification',`<div class="n">${hd('Transfers',0)}<div class="t">Ubuntu-24.04.iso</div><div class="s">45% · 2.1 MB/s · 3 min left</div>${seg([['torrent',45]])}${acts(['Pause','Cancel'])}</div><div class="n">${hd('Transfers',0,chev(0))}<div class="t">2 on the way · 10.3 MB/s · about 2 min left</div>${seg([['video',72],['link',12]])}${acts(ACT)}</div>`,'Silent, its own bar, and it goes away when done (then the batch line says "1 saved").')+
+`<div><h3>Possible setting <span class="tag">Proposal</span></h3><div class="menu"><div class="lr t44" style="min-height:56px"><span class="tx">Follow big downloads automatically<small>Anything over 1 GB gets its own line</small></span></div></div><p class="cap">Optional. Not needed for the default.</p></div>`;
+// custom layout
+const pxg=(k,n,f)=>`<div class="g">${Array.from({length:n},(_,i)=>`<i class="${i<f?k:''}"></i>`).join('')}</div>`;
+const tiny=`<span class="train"><svg width="${Math.round(14*107/44)}" height="14" viewBox="10 42 107 44" fill="currentColor" style="color:var(--accentText)"><g>${MARK}</g></svg><svg width="12" height="12" viewBox="0 0 12 12" style="margin-left:2px"><rect x="0" y="9" width="12" height="2" fill="var(--strong,#888)"/><rect x="1" y="1" width="10" height="2" fill="var(--accentText)"/><rect x="1" y="1" width="2" height="8" fill="var(--accentText)"/><rect x="9" y="1" width="2" height="8" fill="var(--accentText)"/><rect x="1" y="5" width="10" height="2" fill="var(--accentText)"/></svg></span>`;
+const custom=`<div class="n">${hd('Transfers',0)}<div class="cv"><span class="num">3<small>on the way</small></span>${tiny}</div><div class="px">${pxg('f',10,5)}${pxg('v',10,7)}${pxg('l',10,1)}</div><div class="cvt">12.4 MB/s · about 4 min left</div>${acts(ACT)}</div>`;
+document.getElementById('g4').innerHTML=sh('Standard · segmented bar',n({t:T3,b:seg(SEG3),a:ACT}),'System fonts and bar. Looks like every other app. Safest.')+
+sh('Custom layout <span class="tag">Option</span>',custom,'Custom layout: more Maglev, but Android 12+ limits its height and it can look out of place next to other apps.');
+const lock=i=>`<div class="lock"><div class="clk">9:41</div><div class="dt">Saturday, 5 December</div><div class="shade" style="border:0;background:none;padding:0">${i}</div></div>`;
+document.getElementById('g3').innerHTML=sh('Collapsed shade',n({t:T3,b:seg(SEG3),a:ACT}))+sh('Expanded shade',n({x:1,t:T3,r:R3,more:'+2 more',b:seg(SEG3),a:ACT}))+
+`<div><h3>Lock screen, names shown</h3>${lock(n({t:T3,b:seg(SEG3)}))}<p class="cap">Privacy setting shows all content.</p></div>`+
+`<div><h3>Lock screen, names hidden</h3>${lock(`<div class="n">${hd('Transfers',0)}<div class="t">3 on the way · 12.4 MB/s</div><div class="s">Unlock to see more</div></div>`)}<p class="cap">The public version has counts and speed only: no file names, rows or buttons.</p></div>`;
+const b=document.getElementById('tg'),set=l=>{document.body.classList.toggle('light',l);b.textContent=l?'Dark':'Light';b.setAttribute('aria-pressed',l)};
+set(new URLSearchParams(location.search).get('t')==='light');
+b.onclick=()=>set(!document.body.classList.contains('light'));
+</script></body></html>

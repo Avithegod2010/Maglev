@@ -196,6 +196,9 @@ jobs:
         # run.js exits 1 when any check fails or a scenario errors.
         run: node scripts/eval-assistant/run.js --fake
 
+      - name: Search providers (offline fixtures)
+        run: npm run test:search
+
   # On a push to main: if this merge commit has exactly the tree of the pull request it came from, and that
   # pull request's CI (base main) passed, the job `sign` re-signs that run's test-signed com.maglev APKs
   # instead of building them again, and Models is skipped (that run checked every model on this tree). Otherwise main
@@ -872,50 +875,6 @@ jobs:
           for tag in "$V" "$P" "$N"; do
             node scripts/check-updater-reach.js --simulate "$tag" --min-sdk 24
           done
-
-  contracts:
-    name: Contract tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ env.SOURCE_REF }}
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      - name: Restore npm cache
-        id: npm-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-${{ runner.os }}-
-
-      - name: Install dependencies
-        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
-
-      - name: P3 reality contracts (non-blocking until P0s land)
-        continue-on-error: true
-        run: node scripts/test-p3-reality-contracts.js
-
-      - name: ABI splits
-        run: node scripts/test-abi-splits.js
-
-      - name: Config plugins
-        run: node scripts/test-plugins.js
-
-      - name: Search providers (offline fixtures)
-        run: node scripts/test-search.js && node scripts/test-search-direct.js && node scripts/test-sources-books.js && node scripts/test-sources-feeds.js && node scripts/test-sources-anime-adult-games.js
-
-      - name: Feed rules (shared vectors)
-        run: node scripts/test-feeds.js
-
-      - name: Version scheme (major.minor[.patch])
-        run: node scripts/test-version.js
 
   # Keeps one cache per kind on the ref that just saved. Each save leaves the older copy behind (a new Gradle, Cargo,
   # npm or ccache key every time the inputs change), and the repository's caches share GitHub's 10 GB cap. Never

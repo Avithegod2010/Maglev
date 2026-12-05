@@ -322,7 +322,7 @@ object FilterStore {
         return synchronized(lock) { pendingNext == null && canOpenLocked() }
     }
 
-    /** One request against the engine in use: 1 block, 0 allow, -1 no engine, -2 an address it can't read. */
+    /** One request against the engine in use: 1 block, 0 allow, 2 a block overridden by an exception, -1 no engine, -2 an address it can't read. */
     fun check(url: String, sourceUrl: String, type: String, method: String): Int {
         if (!NativeCore.loaded) return -1
         return try {
@@ -721,8 +721,25 @@ object FilterStore {
     private fun afterLiveLocked() {
         val a = active ?: return
         // A list that already failed to download waits for the daily update instead of being fetched at every start.
-        val missing = enabled - a.have - failedFirst.keys
+        // A list only the APK carries whose copy in use differs from the APK's (the app was updated) is taken again now.
+        val outdated = enabled.filter { id ->
+            val l = FilterCatalog.builtIn(id)
+            val m = a.lists[id]
+            l != null && l.bundled && !l.refresh && m != null && apkShaLocked(id)?.let { it != m.sha } == true
+        }
+        val missing = enabled - a.have - failedFirst.keys + outdated
         if (missing.isNotEmpty()) startFetchLocked("download", missing, user = false) else idleLocked()
+    }
+
+    /** The hash of the APK's copy of a list, read once per process: the APK can't change while it runs. */
+    private val apkShas = HashMap<String, String?>()
+
+    private fun apkShaLocked(id: String): String? = apkShas.getOrPut(id) {
+        try {
+            app?.assets?.open("$ASSETS/$id.txt")?.use { sha256(it.readBytes().toString(Charsets.UTF_8)) }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** A compile failed, was refused by a canary, or ran over its budget (RebuildFails, CanaryFails). */
@@ -821,16 +838,21 @@ object FilterStore {
     }
 
     /** A first download of lists switched on that aren't on the phone, on its own thread. */
-    private fun startFetchLocked(kind: String, ids: Set<String>, user: Boolean) {
+    private fun startFetchLocked(kind: String, all: Set<String>, user: Boolean) {
         // A download obeys the network rules like an update does. One nobody tapped (a list that came with the
         // migration, say) also waits for "Update lists automatically". The list stays switched on and is fetched by
-        // the next daily update or Update now.
+        // the next daily update or Update now. A bundled list the phone has no copy of comes from the APK, which needs
+        // no network, so it never waits.
+        val local = all.filter { id -> listDef(id)?.let { fromApk(it, null) } == true }.toSet()
         val held = kind == "download" && app?.let { BrowserGovernance.blockedReason(it) != null || (!user && !ListsUpdater.autoOn(it)) } != false
+        val ids = if (held) local else all
         if (held) {
-            Log.i(TAG, "download of $ids waits for the network rules")
-            waiting = waiting + ids
-            idleLocked()
-            return
+            Log.i(TAG, "download of ${all - local} waits for the network rules")
+            waiting = waiting + (all - local)
+            if (ids.isEmpty()) {
+                idleLocked()
+                return
+            }
         }
         waiting = waiting - ids
         val e = epoch
@@ -838,7 +860,9 @@ object FilterStore {
         jobKind = kind
         jobFloor = false
         want = emptySet()
-        downloading = downloading + ids
+        // Taking a list from the APK is no download: its row doesn't say "Downloading".
+        val remote = ids - local
+        downloading = downloading + remote
         pool.execute {
             try {
                 runFetch(e, ids, kind, user)
@@ -846,7 +870,7 @@ object FilterStore {
                 abortFetch(e, t)
             }
             synchronized(lock) {
-                downloading = downloading - ids
+                downloading = downloading - remote
                 lock.notifyAll()
             }
             emit()
@@ -884,6 +908,18 @@ object FilterStore {
             val list = listDef(id) ?: continue
             val old = base?.lists?.get(id)
             val oldFile = base?.text(id)?.takeIf { old != null && it.isFile }
+            if (fromApk(list, old)) {
+                // The APK's copy, which CI compiled and ran the canaries on: no network, no download error, no checks.
+                val target = File(File(staging, "lists"), "$id.txt")
+                val m = copyAsset(c, id, target)
+                if (m == null || (old != null && m.sha == old.sha)) {
+                    target.delete()
+                    if (m == null) Log.w(TAG, "$id: the APK has no readable copy")
+                    continue
+                }
+                staged[id] = Staged(m)
+                continue
+            }
             try {
                 val hasIncludes = oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
                 val v = if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
@@ -971,6 +1007,13 @@ object FilterStore {
         }
         return o
     }
+
+    /**
+     * Whether [list]'s text comes from the APK instead of the network: always for a list only the APK carries, and for
+     * any bundled list the phone has no copy of yet (one added by an app update, whose stored texts predate it). Such a
+     * list is on the phone as soon as it is compiled, and its row never shows a download error.
+     */
+    private fun fromApk(list: FilterList, old: Meta?): Boolean = list.bundled && (!list.refresh || old == null)
 
     /** A tapped switch whose first download failed goes back off, and the saved switches follow. */
     private fun switchOffLocked(ids: Set<String>) {
