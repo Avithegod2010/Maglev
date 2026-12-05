@@ -1021,7 +1021,8 @@ export function videoItemsOf(r: Record<string, unknown>): VideoSitePostVideo[] {
 /** The file type a photo link names (`jpg` for `.jpeg`), `jpg` when it names none. As `VideoSiteInfo.photoExtOf` in Kotlin. */
 export function photoExtOf(url: string): string {
   const path = (url ?? '').split('#')[0].split('?')[0];
-  const m = /\.(jpe?g|png|webp|heic|heif|avif)$/i.exec(path);
+  // X names the type in its query (`?format=png&name=orig`) and a Bluesky original in its fragment (`#format=png`), instead of the path.
+  const m = /\.(jpe?g|png|webp|heic|heif|avif)$/i.exec(path) ?? /[?&#]format=(jpe?g|png|webp)(?:&|#|$)/i.exec(url ?? '');
   if (!m) return 'jpg';
   const ext = m[1].toLowerCase();
   return ext === 'jpeg' ? 'jpg' : ext;
@@ -1064,6 +1065,13 @@ export function photosOf(r: Record<string, unknown>): VideoSitePhoto[] {
 }
 
 const IMG_INDEX = /([?&])img_index=([^&#]*)&?/;
+/** X's own link to one item of a post: `/status/<id>/photo/N` (or `/video/N`). As `VideoHosts.X_ITEM`. */
+const X_ITEM = /(\/status(?:es)?\/\d+)\/(?:photo|video)\/(\d+)\/?(?=$|[?#])/;
+
+function isXLink(url: string): boolean {
+  const h = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(url.trim())?.[1]?.toLowerCase() ?? '';
+  return h === 'x.com' || h.endsWith('.x.com') || h === 'twitter.com' || h.endsWith('.twitter.com');
+}
 
 /**
  * A photo's place in its post (1-based), from Instagram's own `img_index` on the link, or null when it has none. Each
@@ -1071,7 +1079,8 @@ const IMG_INDEX = /([?&])img_index=([^&#]*)&?/;
  * As `VideoHosts.photoPosition` in Kotlin.
  */
 export function photoPosition(url: string | null | undefined): number | null {
-  const m = IMG_INDEX.exec((url ?? '').split('#')[0]);
+  const u = url ?? '';
+  const m = (isXLink(u) ? X_ITEM.exec(u.split('#')[0].split('?')[0]) : null) ?? IMG_INDEX.exec(u.split('#')[0]);
   if (!m) return null;
   const n = Number(m[2]);
   return Number.isInteger(n) && n >= 1 && n <= 99 ? n : null;
@@ -1082,7 +1091,8 @@ export function postLink(url: string): string {
   const hash = url.indexOf('#');
   const body = hash >= 0 ? url.slice(0, hash) : url;
   const tail = hash >= 0 ? url.slice(hash) : '';
-  const cut = body.replace(IMG_INDEX, (whole, sep: string) => (whole.endsWith('&') ? sep : ''));
+  const cut0 = body.replace(IMG_INDEX, (whole, sep: string) => (whole.endsWith('&') ? sep : ''));
+  const cut = isXLink(url) ? cut0.replace(X_ITEM, (_w, status: string) => status) : cut0;
   return cut.replace(/[?&]$/, '') + tail;
 }
 
@@ -1091,6 +1101,12 @@ export function photoLink(url: string, position: number): string {
   const post = postLink(url);
   const hash = post.indexOf('#');
   const body = hash >= 0 ? post.slice(0, hash) : post;
+  // On X the place is in the path, where yt-dlp reads it too (a video picked this way is read alone).
+  if (isXLink(url)) {
+    const q = body.indexOf('?');
+    const path = (q >= 0 ? body.slice(0, q) : body).replace(/\/+$/, '');
+    return `${path}/photo/${position}${q >= 0 ? body.slice(q) : ''}`;
+  }
   return `${body}${body.includes('?') ? '&' : '?'}img_index=${position}`;
 }
 
