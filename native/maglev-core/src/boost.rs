@@ -365,6 +365,9 @@ struct Count {
     used: u64,
     /// The last write failed: nothing more is handed out until a write works.
     broken: bool,
+    /// Bumped whenever the count starts again from 0 (a new period, or Reset count), so a read granted before
+    /// that cannot give its unread bytes back into the new count.
+    epoch: u64,
 }
 
 static COUNT: LazyLock<Mutex<Count>> = LazyLock::new(|| {
@@ -378,6 +381,7 @@ static COUNT: LazyLock<Mutex<Count>> = LazyLock::new(|| {
         lease: 0,
         used: 0,
         broken: false,
+        epoch: 0,
     })
 });
 
@@ -472,6 +476,7 @@ impl Count {
             self.saved = 0;
             self.lease = 0;
             self.used = 0;
+            self.epoch += 1;
         }
         let s = self.saved;
         self.write(s);
@@ -552,6 +557,7 @@ pub fn reset_count() {
     c.saved = 0;
     c.lease = 0;
     c.used = 0;
+    c.epoch += 1;
     if c.dir.is_some() {
         c.key = period_key(c.period, c.month_start, today());
         c.write(0);
@@ -571,30 +577,43 @@ fn with_overhead(n: u64) -> u64 {
 }
 
 /// Takes up to `want` payload bytes from the lease, writing a new lease down first when none is left. Returns how
-/// many may be moved; 0 means the limit is reached. Unused bytes go back with `give_back`.
-fn take(want: u64) -> u64 {
+/// many may be moved (`bytes`); 0 means the limit is reached. Unused bytes go back with `give_back`.
+fn take(want: u64) -> Grant {
     let mut c = COUNT.lock();
+    let none = Grant { bytes: 0, epoch: c.epoch };
     if c.dir.is_none() {
-        return 0;
+        return none;
     }
     c.roll();
     c.reserve();
     if c.lease == 0 {
-        return 0;
+        return Grant { epoch: c.epoch, ..none };
     }
     let cost = with_overhead(want).min(c.lease);
     c.lease -= cost;
     c.used += cost;
     // The payload this cost allows; at least 1 so a tiny lease left still moves a byte.
-    (cost * 100 / (100 + OVERHEAD_PCT)).clamp(1, want)
+    Grant { bytes: (cost * 100 / (100 + OVERHEAD_PCT)).clamp(1, want), epoch: c.epoch }
 }
 
-fn give_back(granted: u64, moved: u64) {
+/// Bytes `take` allowed, and which count they were charged to.
+#[derive(Clone, Copy)]
+struct Grant {
+    bytes: u64,
+    epoch: u64,
+}
+
+fn give_back(grant: Grant, moved: u64) {
+    let granted = grant.bytes;
     if moved >= granted {
         return;
     }
     let back = with_overhead(granted) - with_overhead(moved);
     let mut c = COUNT.lock();
+    // The count started again since this grant: its bytes were never in this count, so nothing comes back.
+    if c.epoch != grant.epoch {
+        return;
+    }
     let back = back.min(c.used);
     c.used -= back;
     // Only into the lease that is on disk already, never past it, and never past a limit lowered since the grant.
@@ -853,10 +872,10 @@ where
     let mut buf = vec![0u8; PIPE_BUF];
     loop {
         let granted = take(PIPE_BUF as u64);
-        if granted == 0 {
+        if granted.bytes == 0 {
             break;
         }
-        let n = match r.read(&mut buf[..granted as usize]).await {
+        let n = match r.read(&mut buf[..granted.bytes as usize]).await {
             Ok(n) => n,
             Err(_) => {
                 give_back(granted, 0);
@@ -942,7 +961,7 @@ mod tests {
         let _g = test_lock();
         let d = tmpdir("lease");
         fresh(&d, 100 * 1024 * 1024);
-        let got = take(1000);
+        let got = take(1000).bytes;
         assert_eq!(got, 1000);
         // The whole lease is written down, more than what was spent.
         assert_eq!(on_disk(&d), LEASE_BYTES);
@@ -956,7 +975,7 @@ mod tests {
         fresh(&d, 50_000);
         let mut moved = 0u64;
         loop {
-            let g = take(4096);
+            let g = take(4096).bytes;
             if g == 0 {
                 break;
             }
@@ -968,7 +987,7 @@ mod tests {
         COUNT.lock().dir = None;
         init(&d);
         assert!(cap_hit());
-        assert_eq!(take(10), 0);
+        assert_eq!(take(10).bytes, 0);
     }
 
     #[test]
@@ -976,19 +995,27 @@ mod tests {
         let _g = test_lock();
         let d = tmpdir("lower");
         fresh(&d, 100 * 1024 * 1024);
-        assert!(take(1_000_000) > 0);
+        assert!(take(1_000_000).bytes > 0);
         // A second grant is still being read when the limit drops below what the first one spent.
         let pending = take(1_000_000);
-        assert!(pending > 0);
+        assert!(pending.bytes > 0);
         set_limit(500_000, Period::Day, 1);
         assert!(cap_hit());
-        assert_eq!(take(10), 0);
+        assert_eq!(take(10).bytes, 0);
         // Its unread bytes come back afterwards: what was spent is still past the new limit, so nothing reopens.
         give_back(pending, 0);
         assert!(cap_hit());
-        assert_eq!(take(10), 0);
+        assert_eq!(take(10).bytes, 0);
         reset_count();
         assert!(!cap_hit());
+        // A read granted before the reset gives back into the old count only: the new one keeps what it spent.
+        let stale = take(1_000_000);
+        assert!(stale.bytes > 0);
+        reset_count();
+        assert!(take(4096).bytes > 0);
+        let used = COUNT.lock().used;
+        give_back(stale, 0);
+        assert_eq!(COUNT.lock().used, used);
     }
 
     #[test]
