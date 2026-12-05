@@ -62,6 +62,8 @@ pub mod limits;
 mod listen;
 /// MAGLEV PATCH: per-torrent reachability counters.
 pub mod maglev_diag;
+/// MAGLEV PATCH: extra download-only peers over mobile data (Boost).
+pub mod maglev_mobile;
 mod merge_streams;
 mod peer_connection;
 mod peer_info_reader;

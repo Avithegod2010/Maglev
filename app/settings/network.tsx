@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { useSettings } from '../../context/SettingsContext';
 import { IconButton, ListRow, Toggle } from '../../components/ui';
-import { Caption, Card, InputSheet, SettingsPage } from '../../components/settings/SettingsParts';
+import { Caption, Card, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { NetworkRestartBanner, useNetworkStatus } from '../../components/settings/NetworkRestartBanner';
-import { networkAdvancedCopy as advanced } from '../../constants/copy';
+import { BoostCard } from '../../components/settings/BoostCard';
+import { networkAdvancedCopy as advanced, networkCopy } from '../../constants/copy';
 
 type Field = 'ssid';
 
@@ -68,6 +69,10 @@ export default function NetworkSettings() {
       </Card>
       {n.ssidWhitelistEnabled ? <Caption tone="warning">Needs location permission to work</Caption> : null}
 
+      <Section title={networkCopy.boost.header}>
+        <BoostCard />
+      </Section>
+
       <Card>
         <ListRow
           title={advanced.rowTitle}
@@ -83,7 +88,7 @@ export default function NetworkSettings() {
         validate={(r) =>
           !r ? 'Enter a network name.' : n.allowedSsids.includes(r) ? 'That network is already in the list.' : null
         }
-        submitLabel="Add"
+        submitLabel={advanced.addNetworkSubmit}
         onClose={() => setField(null)}
         onSubmit={(r) => {
           set({ allowedSsids: [...n.allowedSsids, r] });

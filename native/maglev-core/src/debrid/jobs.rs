@@ -56,7 +56,7 @@ pub enum ChildState {
 /// tests implement it with a fake.
 pub trait Host: Send + Sync {
     /// Start a link download for one file, marked secret. Returns the download's id.
-    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str) -> Result<String, EngineError>;
+    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, service: &str) -> Result<String, EngineError>;
     fn refresh_child<'a>(&'a self, download_id: &'a str, url: &'a str) -> BoxFut<'a, Result<(), EngineError>>;
     fn child_state(&self, download_id: &str) -> ChildState;
     /// Run a child that stopped on a network or stall error again, on the same link.
@@ -1487,7 +1487,7 @@ impl DebridJobs {
                 // Reserve, start, confirm: the host call cannot run under `inner`, so the job is checked again in the
                 // same lock section that registers the download. A cancel or disconnect that landed during the start
                 // is seen here, and the download is removed rather than left running for a job that is over.
-                match self.host.start_child(&url, &job.id, &f.key, &name, &folder.to_string_lossy()) {
+                match self.host.start_child(&url, &job.id, &f.key, &name, &folder.to_string_lossy(), job.service.display()) {
                     Ok(did) => {
                         let registered = self
                             .with(&job.id, |j, _| {
@@ -1796,7 +1796,7 @@ mod tests {
     }
 
     impl Host for FakeHost {
-        fn start_child(&self, url: &str, job_id: &str, file_key: &str, _name: &str, _folder: &str) -> Result<String, EngineError> {
+        fn start_child(&self, url: &str, job_id: &str, file_key: &str, _name: &str, _folder: &str, _service: &str) -> Result<String, EngineError> {
             let id = format!("dl_{}", self.children.lock().len() + 1);
             self.children.lock().insert(id.clone(), ChildState::Running);
             self.started.lock().push((url.to_string(), job_id.to_string(), file_key.to_string()));

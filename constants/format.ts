@@ -14,6 +14,24 @@ export function formatBytes(bytes: number): string {
   return `${val.toFixed(i === 0 || val >= 99.95 ? 0 : 1)} ${BYTE_UNITS[i]}`;
 }
 
+const DECIMAL_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
+
+/**
+ * Bytes in decimal units (1 GB = 1000 MB), the way a mobile data plan counts: "312 MB", "1 GB", "4.6 GB".
+ * Used for Boost, whose limit is 1000 MB to the GB; `formatBytes` counts in 1024s and would show 1 GB as "954 MB".
+ */
+export function formatDecimalBytes(bytes: number): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 1) return '0 B';
+  let i = Math.min(Math.floor(Math.log10(bytes) / 3), DECIMAL_UNITS.length - 1);
+  let val = bytes / Math.pow(1000, i);
+  if (val >= 999.5 && i < DECIMAL_UNITS.length - 1) {
+    i += 1;
+    val /= 1000;
+  }
+  const digits = i === 0 || val >= 99.95 ? 0 : 1;
+  return `${val.toFixed(digits).replace(/\.0$/, '')} ${DECIMAL_UNITS[i]}`;
+}
+
 /**
  * A media size as people read it: "82 MB" when the size is exact (the site gave the file's real length), "~82 MB" when
  * it is an estimate (the site's rough figure, or bitrate times length, or a lossy conversion).

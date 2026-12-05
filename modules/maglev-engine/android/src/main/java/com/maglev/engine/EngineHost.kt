@@ -19,6 +19,8 @@ import com.maglev.engine.service.TileModel
 import com.maglev.engine.debrid.DebridAccounts
 import com.maglev.engine.debrid.DebridAlerts
 import com.maglev.engine.debrid.DebridWait
+import com.maglev.engine.network.BoostController
+import com.maglev.engine.network.BoostPrefs
 import com.maglev.engine.network.NetworkGovernanceManager
 import com.maglev.engine.storage.Admission
 import com.maglev.engine.storage.DownloadFileCheck
@@ -78,6 +80,8 @@ data class Governance(
     val vpnOnly: Boolean = false,
     /** Seeding torrents keep going on mobile data. Off by default. */
     val seedOnMobileData: Boolean = false,
+    /** Wi-Fi and mobile data together. Saved here so a headless restart knows it. */
+    val boost: BoostPrefs = BoostPrefs(),
 )
 
 /**
@@ -236,6 +240,7 @@ object EngineHost {
     /** Re-tries a session start that failed after a cycle. Touched only under [lifecycleLock] (and cancelled by shutdown). */
     private var engineRetryJob: Job? = null
     private var power: PowerGovernanceManager? = null
+    private var boost: BoostController? = null
 
     @Volatile private var holdForPaused = false
 
@@ -289,6 +294,14 @@ object EngineHost {
             autoExitOnComplete = p.getBoolean("autoExitOnComplete", false),
             vpnOnly = p.getBoolean("vpnOnly", false),
             seedOnMobileData = p.getBoolean("seedOnMobileData", false),
+            boost = BoostPrefs(
+                enabled = p.getBoolean("boostEnabled", false),
+                limitMb = p.getInt("boostLimitMb", 1000),
+                period = if (p.getString("boostPeriod", "day") == "month") "month" else "day",
+                monthStartDay = p.getInt("boostMonthStartDay", 1),
+                chargingOnly = p.getBoolean("boostChargingOnly", false),
+                proxySet = p.getBoolean("boostProxySet", false),
+            ),
         )
     }
 
@@ -301,6 +314,12 @@ object EngineHost {
             .putBoolean("autoExitOnComplete", g.autoExitOnComplete)
             .putBoolean("vpnOnly", g.vpnOnly)
             .putBoolean("seedOnMobileData", g.seedOnMobileData)
+            .putBoolean("boostEnabled", g.boost.enabled)
+            .putInt("boostLimitMb", g.boost.limitMb)
+            .putString("boostPeriod", g.boost.period)
+            .putInt("boostMonthStartDay", g.boost.monthStartDay)
+            .putBoolean("boostChargingOnly", g.boost.chargingOnly)
+            .putBoolean("boostProxySet", g.boost.proxySet)
             .apply()
     }
 
@@ -378,6 +397,8 @@ object EngineHost {
 
         startWarning = (res["config_warning"] as? String)?.takeIf { it.isNotEmpty() }
         initialized = true
+        // Boost pushes its limit and handle again: the session is new.
+        boost?.engineStarted()
         // "Hide from gallery": make sure the .nomedia in the active folder matches the setting.
         ioScope.launch { GalleryHide.apply(c) }
         liftFgsTimeoutBlock(c)
@@ -694,6 +715,8 @@ object EngineHost {
         networkOffJob = null
         engineRetryJob?.cancel()
         engineRetryJob = null
+        // Mobile data goes back before the engine stops.
+        boost?.shutdown(); boost = null
         net?.stop(); net = null
         power?.stop(); power = null
         holdForPaused = false
@@ -828,6 +851,7 @@ object EngineHost {
         lastPollAt = SystemClock.elapsedRealtime()
         NoticePoster.onGoodPoll()
         ctx?.let { heartbeat(it) }
+        boost?.poll()
         ctx?.let { DebridAccounts.syncBadMarks(it, res) }
         val torrents = Json.list(res["torrents"])
         val downloads = Json.list(res["downloads"])
@@ -1052,6 +1076,8 @@ object EngineHost {
             pausedBySchedule = bySchedule,
             scheduleResumeAt = if (bySchedule > 0) ctx?.let { ScheduleManager.nextBoundaryLabel(it) } else null,
             streaming = streaming,
+            boostText = boost?.notice(),
+            boostStoppable = boost?.stoppable() == true,
         )
     }
 
@@ -1720,6 +1746,7 @@ object EngineHost {
         val c = ctx
         if (c != null) {
             saveGovernance(c, g)
+            boost?.setPrefs(g.boost)
             FeedScheduler.apply(c) // the Wi-Fi-only setting changes the work constraint
         }
         if (initialized && c != null) startGovernanceWatchers(c)
@@ -1744,6 +1771,35 @@ object EngineHost {
         }
     }
 
+    /** What the Boost setting shows and does: see [BoostController.status]. */
+    fun boostStatus(): Map<String, Any?> {
+        val b = boost
+        if (b != null) return b.status()
+        val p = governance.boost
+        return linkedMapOf(
+            "state" to if (p.enabled) "idle" else "off",
+            "downloading" to false,
+            "mobileBps" to 0.0,
+            "usedBytes" to 0.0,
+            "limitBytes" to p.limitBytes.toDouble(),
+            "period" to p.period,
+            "mobileConnections" to 0.0,
+        )
+    }
+
+    /** Stop boost, from the notification or the app. */
+    fun boostStop(): Map<String, Any?> {
+        val b = boost ?: return Json.failure("ENGINE_UNAVAILABLE", "Boost is not running")
+        b.stop()
+        pollNow()
+        return linkedMapOf("ok" to true)
+    }
+
+    fun resetBoostCount(): Map<String, Any?> {
+        val b = boost ?: return Json.failure("ENGINE_UNAVAILABLE", "Boost is not running")
+        return b.resetCount()
+    }
+
     private fun startGovernanceWatchers(c: Context) {
         if (net == null) {
             net = NetworkGovernanceManager(
@@ -1754,6 +1810,7 @@ object EngineHost {
             ).also { it.start() }
         }
         if (power == null) power = PowerGovernanceManager(c) { scope.launch { evaluateGovernance(false) } }.also { it.start() }
+        if (boost == null) boost = BoostController(c, governance.boost) { pollNow() }.also { it.start() }
     }
 
     @Synchronized
@@ -1762,6 +1819,14 @@ object EngineHost {
         val g = governance
         val n = net
         val p = power
+        // Boost reads the same inputs as the rules below, so every change reaches it in the same pass.
+        boost?.setInputs(
+            wifiOrEthernet = n != null && n.monitoring && n.connected && n.wifiOrEthernet,
+            vpn = n != null && n.connected && n.vpn,
+            charging = p?.charging ?: true,
+            wifiOnly = g.wifiOnly,
+            vpnOnly = g.vpnOnly,
+        )
 
         var wifiBlocked = false
         // Why wifi_only is on. "metered" is mobile data, "ssid" is a Wi-Fi not in the list.

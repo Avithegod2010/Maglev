@@ -157,6 +157,17 @@ class DownloadNoticeModelTest {
 
     private fun three() = listOf(item("a"), item("b"), item("c"))
 
+    @Test fun boostLineAndStopReachTheSummaryInEveryState() {
+        val boost = TransferSummary(downloading = 3, boostText = "Boost on", boostStoppable = true)
+        val n = build(three(), boost)
+        assertEquals("Boost on", n.boostText)
+        assertTrue(n.boostStoppable)
+        val waiting = build(emptyList(), TransferSummary(pausedByRules = 1, ruleReason = "wifi_only", boostText = "Boost on", boostStoppable = true))
+        assertEquals("Boost on", waiting.boostText)
+        assertTrue(waiting.boostStoppable)
+        assertEquals(null, build(three(), summary(downloading = 3)).boostText)
+    }
+
     // region counts, ETA, copy
 
     @Test fun threeDownloadsHaveOneLineWithEta() {

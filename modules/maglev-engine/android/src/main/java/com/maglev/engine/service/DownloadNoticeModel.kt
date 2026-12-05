@@ -65,6 +65,10 @@ object DownloadNoticeModel {
         val tapKey: String?,
         /** A route of its own (`free-space`), or null. */
         val tapRoute: String?,
+        /** Boost's line for the header, or null. */
+        val boostText: String? = null,
+        /** Boost is running or waiting for mobile data, so Stop boost is offered when an action slot is free. */
+        val boostStoppable: Boolean = false,
     ) {
         /** The text of the expanded view: the line under the title, then the rows. */
         val expandedText: String get() = (listOf(text).filter { it.isNotEmpty() } + rows).joinToString("\n")
@@ -291,6 +295,7 @@ object DownloadNoticeModel {
         fun state(title: String, text: String, tapKey: String? = null) = Notice(
             title, text, emptyList(), false, emptyList(), false, -1, null, false,
             title, "", pauseAll, resumeAll, DownloadNoticeText.OPEN_MAGLEV, tapKey, route,
+            boostText = s.boostText, boostStoppable = s.boostStoppable,
         )
 
         if (onWay.isEmpty()) {
@@ -383,6 +388,8 @@ object DownloadNoticeModel {
             openLabel = if (saved.isNotEmpty()) DownloadNoticeText.OPEN else DownloadNoticeText.OPEN_MAGLEV,
             tapKey = tapKey,
             tapRoute = route,
+            boostText = s.boostText,
+            boostStoppable = s.boostStoppable,
         )
     }
 }
