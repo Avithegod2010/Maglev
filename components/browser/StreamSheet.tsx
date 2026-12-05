@@ -41,7 +41,8 @@ interface Props {
   onClose: () => void;
   /** Called instead of onClose after a download started (or was a duplicate). Defaults to onClose. */
   onStarted?: () => void;
-  onCopyLink: (url: string) => void;
+  /** Resolves true once the link is on the clipboard: the check shows only then. */
+  onCopyLink: (url: string) => Promise<boolean>;
 }
 
 /** Pick a quality (and audio language) of an HLS or DASH stream, then Start. */
@@ -269,8 +270,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
             icon={copiedNow ? 'check' : 'copy'}
             variant="ghost"
             onPress={() => {
-              onCopyLink(it.url);
-              flashCopied(copiedCopy.link);
+              void onCopyLink(it.url).then((ok) => ok && flashCopied(copiedCopy.link));
             }}
             disabled={adding}
           />

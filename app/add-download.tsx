@@ -856,7 +856,7 @@ export default function AddDownloadScreen() {
 
   // ---------- Input ----------
   const canSubmit = text.trim().length > 0;
-  const recognised = useMemo(() => recognisedLink(text), [text]);
+  const recognised = recognisedLink(text);
   return (
     <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
       <TextField
@@ -879,7 +879,7 @@ export default function AddDownloadScreen() {
       <View style={styles.gap}>
         <Button label="Get info" size="lg" fullWidth disabled={!canSubmit} onPress={() => void submit(text)} />
       </View>
-      <StreamSheet item={streamItem} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => { void Clipboard.setStringAsync(u); }} />
+      <StreamSheet item={streamItem} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
     </Screen>
   );
 }

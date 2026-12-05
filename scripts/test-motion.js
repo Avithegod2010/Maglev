@@ -125,9 +125,12 @@ async function main() {
   const row = srcOf('components/add/AddFileRow.tsx');
   check('file rows: stagger only while arriving, reads reduce motion', /fileStaggerDelay\(arrivalIndex\)/.test(row) && /m\.disabled/.test(row) && /arrivalIndex=\{fresh \? index : undefined\}/.test(srcOf('app/add-torrent.tsx')));
   const stats = srcOf('app/stats.tsx');
-  check('Stats: totals count up inside one provider, hero and tiles', /<CountUpProvider>/.test(stats) && /useCountUp\(fmtSize/.test(stats) && /useCountUp/.test(srcOf('components/stats/StatCard.tsx')));
+  check('Stats: totals count up inside one provider, hero and tiles', /<CountUpProvider>/.test(stats) && /useCountUp\(sentence \? sentence\.lead : fmtSize/.test(stats) && /<Text style=\{s\.big\}>\{heroTotal\}<\/Text>\s*\{sentence\.rest\}/.test(stats) && /useCountUp/.test(srcOf('components/stats/StatCard.tsx')));
   const copiedSites = ['components/browser/HistorySuggestions.tsx', 'components/browser/StreamSheet.tsx', 'components/settings/DebridAccountSheet.tsx', 'components/transfers/ChangeLinkSheet.tsx'];
   check('copy buttons turn into a check and announce, no toast', copiedSites.every((f) => /useCopied\(\)/.test(srcOf(f)) && /'check' : 'copy'/.test(srcOf(f))));
+  check('copy: the check shows only once the clipboard write succeeded', ['components/browser/HistorySuggestions.tsx', 'components/browser/StreamSheet.tsx'].every((f) => /\.then\(\(ok\) => ok && flashCopied/.test(srcOf(f))));
+  check('add link: the recognised-link line is no hook below the early returns', /const recognised = recognisedLink\(text\);/.test(srcOf('app/add-download.tsx')));
+  check('morph button: the resting height grows with the label', /rest\.value = Math\.max\(BUTTON_H/.test(srcOf('components/ui/MorphButton.tsx')));
   check('copy: the announcement goes to screen readers', /announceForAccessibility/.test(srcOf('components/motion/useCopied.ts')));
 
   console.log(`\n${passed} passed, ${failed} failed`);

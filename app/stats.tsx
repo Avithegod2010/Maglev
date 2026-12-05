@@ -217,7 +217,8 @@ function StatsBody() {
     setSel(Math.max(minIndex, Math.min(buckets.length - 1, cur + d)));
   };
 
-  const heroTotal = useCountUp(fmtSize(stats.downloaded));
+  // The sentence's lead is this same size, so the counted text stands in for it (the spoken label keeps the real one).
+  const heroTotal = useCountUp(sentence ? sentence.lead : fmtSize(stats.downloaded));
   return (
     <Screen title="Stats" onBack={() => router.back()} edges={['top', 'left', 'right', 'bottom']}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -254,7 +255,7 @@ function StatsBody() {
           <View style={s.hero}>
             {sentence ? (
               <Text style={s.sentence} accessibilityLabel={`${sentence.lead}${sentence.rest}`}>
-                <Text style={s.big}>{sentence.lead}</Text>
+                <Text style={s.big}>{heroTotal}</Text>
                 {sentence.rest}
               </Text>
             ) : (

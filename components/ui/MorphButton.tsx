@@ -19,6 +19,8 @@ export interface MorphButtonProps {
 
 const BUTTON_H = 52;
 const BAR_H = 6;
+/** Space above and below the label together, so a label of normal size lands on BUTTON_H. */
+const LABEL_PAD = 28;
 
 /**
  * A large primary button that becomes the progress bar of the thing it started. The pressed button is what
@@ -31,6 +33,8 @@ export function MorphButton({ label, onPress, morphed, disabled = false, testID 
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const m = useMotion();
   const t = useSharedValue(morphed ? 1 : 0);
+  // The resting height grows with the label, so a large system font is never clipped; the squeeze starts from it.
+  const rest = useSharedValue(BUTTON_H);
   useEffect(() => {
     t.value = m.disabled ? (morphed ? 1 : 0) : withTiming(morphed ? 1 : 0, { duration: MORPH_MS, easing: Easing.linear });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -38,8 +42,8 @@ export function MorphButton({ label, onPress, morphed, disabled = false, testID 
   // One stepped clock drives height and radius together, so the squeeze reads as pixel frames.
   const box = useAnimatedStyle(() => {
     const k = stepped(t.value, MORPH_STEPS);
-    const h = BUTTON_H + (BAR_H - BUTTON_H) * k;
-    return { height: h, borderRadius: radius.md + (BAR_H / 2 - radius.md) * k, marginVertical: ((BUTTON_H - BAR_H) / 2) * k };
+    const h = rest.value + (BAR_H - rest.value) * k;
+    return { height: h, borderRadius: radius.md + (BAR_H / 2 - radius.md) * k, marginVertical: ((rest.value - BAR_H) / 2) * k };
   });
   const labelStyle = useAnimatedStyle(() => ({ opacity: stepped(t.value, MORPH_STEPS) < 0.5 ? 1 : 0 }));
   const barStyle = useAnimatedStyle(() => ({ opacity: stepped(t.value, MORPH_STEPS) >= 0.5 ? 1 : 0 }));
@@ -54,7 +58,7 @@ export function MorphButton({ label, onPress, morphed, disabled = false, testID 
       style={styles.press}
     >
       <Animated.View style={[styles.box, box, disabled && !morphed && styles.disabled]}>
-        <Animated.View style={labelStyle}>
+        <Animated.View style={labelStyle} onLayout={(e) => { rest.value = Math.max(BUTTON_H, e.nativeEvent.layout.height + LABEL_PAD); }}>
           <Text style={styles.label}>{label}</Text>
         </Animated.View>
         <Animated.View style={[StyleSheet.absoluteFill, styles.bar, barStyle]} pointerEvents="none">

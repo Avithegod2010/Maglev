@@ -45,7 +45,8 @@ export interface HistorySuggestionsProps {
   onPick: (value: string) => void;
   /** Put an address in the field without opening it. */
   onFill: (url: string) => void;
-  onCopy: (url: string) => void;
+  /** Resolves true once the link is on the clipboard: the check shows only then. */
+  onCopy: (url: string) => Promise<boolean>;
   onShare: (url: string) => void;
   /** Put the page address in the field with the caret at the end. */
   onEdit: () => void;
@@ -218,8 +219,7 @@ export function HistorySuggestions({ text, skip, pageTitle, pageUrl, copied, onP
                 color={copiedNow ? colors.accentText : undefined}
                 accessibilityLabel={addressCopy.copyLink}
                 onPress={() => {
-                  onCopy(pageUrl);
-                  flashCopied(copiedCopy.link);
+                  void onCopy(pageUrl).then((ok) => ok && flashCopied(copiedCopy.link));
                 }}
               />
               <IconButton icon="share" accessibilityLabel={addressCopy.share} onPress={() => onShare(pageUrl)} />
