@@ -173,7 +173,16 @@ const MP3_RATES = new Set([320, 256, 192, 128, 96]);
 /** The most entries one queue takes. */
 const QUEUE_LIMIT = 500;
 
-/** Groups video downloads that share one quality, sound choice and folder: a queue holds one of each. */
+/** The site a page link belongs to: a queue stops reading the rest of its entries when one site rate-limits, so sites never share one. */
+function siteOf(page: string): string {
+  try {
+    return new URL(page).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+/** Groups video downloads that share one site, quality, sound choice and folder: a queue holds one of each. */
 function videoGroups(items: readonly DownloadPlanItem[], defaultQuality: VideoQueueQuality): Pick<VideoQueueRequest, 'quality' | 'audio' | 'folder' | 'entries'>[] {
   const groups = new Map<string, Pick<VideoQueueRequest, 'quality' | 'audio' | 'folder' | 'entries'>>();
   items.forEach(({ entry, folder }, i) => {
@@ -184,7 +193,7 @@ function videoGroups(items: readonly DownloadPlanItem[], defaultQuality: VideoQu
     const sound: Record<string, string> | null = audio
       ? { audioFormat: audio.format, ...(audio.format === 'mp3' ? { mp3Bitrate: audio.mp3Bitrate && MP3_RATES.has(audio.mp3Bitrate) ? String(audio.mp3Bitrate) : 'variable' } : {}) }
       : null;
-    const key = JSON.stringify([quality, sound, folder]);
+    const key = JSON.stringify([siteOf(v.page as string), quality, sound, folder]);
     let g = groups.get(key);
     if (!g) {
       g = { quality, ...(sound ? { audio: sound as unknown as VideoQueueRequest['audio'] } : {}), ...(folder ? { folder } : {}), entries: [] };

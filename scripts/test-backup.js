@@ -246,6 +246,10 @@ async function main() {
   queues.length = 0;
   const rb = await I.restoreBackup(both.backup, new Set(['downloads']), mk({ engine: vEngine, existingUrls: [], existingPageUrls: [] }));
   check('restore: a video and its sound from one page are both queued', rb.downloadsQueued === 2 && rb.downloadsSkipped === 0 && queues.length === 2);
+  queues.length = 0;
+  const twoSites = M.parseBackup(E.serializeBackup(await E.buildBackup({ ...deps, downloads: [vid({ pageUrl: 'https://video.example/watch?v=s1' }), vid({ pageUrl: 'https://www.video.example/watch?v=s2' }), vid({ pageUrl: 'https://other.example/watch?v=s3' })] })));
+  await I.restoreBackup(twoSites.backup, new Set(['downloads']), mk({ engine: vEngine, existingUrls: [], existingPageUrls: [] }));
+  check('restore: videos from different sites go in separate queues (one site rate-limiting cannot stop the other)', queues.length === 2 && queues.some((q) => q.entries.length === 2) && queues.some((q) => q.entries.length === 1 && q.entries[0].url.includes('other.example')));
   const rv3 = await I.restoreBackup(vb, new Set(['downloads']), mk({ engine: { ...engine, videoQueueStart: async () => ({ ok: false, code: 'X', message: '' }) }, existingUrls: [] }));
   check('restore: a queue that cannot start counts as failed', rv3.downloadsFailed === 2);
   const oldV1 = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, downloads: [{ url: 'https://host.example/old.zip', name: 'old.zip' }] }));
