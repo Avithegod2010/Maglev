@@ -1,0 +1,9 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+app/torrent/[id].tsx
+components/TransferCard.tsx
+components/transfers/resumeRules.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt
+native/maglev-core/src/debrid/jobs.rs
+native/maglev-core/src/engine.rs
+native/maglev-core/src/types.rs

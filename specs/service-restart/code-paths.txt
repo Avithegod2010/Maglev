@@ -1,0 +1,10 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+modules/maglev-engine/android/src/main/java/com/maglev/engine/BootReceiver.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/RestartPolicy.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/schedule/ScheduleReceiver.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/service/MaglevTileService.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/service/MaglevTorrentService.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/service/StorageHealthDriver.kt
+native/maglev-core/src/scheduler.rs

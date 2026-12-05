@@ -1,0 +1,6 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+native/maglev-core/src/debrid/jobs.rs
+native/maglev-core/src/debrid/machine.rs
+native/maglev-core/src/http_dl/driver.rs
+native/maglev-core/src/http_dl/machine.rs

@@ -1,0 +1,10 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+modules/maglev-engine/android/src/main/java/com/maglev/engine/update/UpdateKeys.kt
+scripts/check-updater-reach.js
+scripts/lib/releases.js
+scripts/lib/stone-manifest.js
+scripts/update-manifest.js
+utils/update/check.ts
+utils/update/index.ts
+utils/update/rules.ts

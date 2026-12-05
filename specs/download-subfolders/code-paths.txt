@@ -1,0 +1,11 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+app/add-download.tsx
+app/add-torrent.tsx
+app/settings/storage.tsx
+components/browser/BatchSheet.tsx
+components/browser/FoundDownload.tsx
+components/browser/StreamSheet.tsx
+native/maglev-core/src/engine.rs
+native/maglev-core/src/http_dl/driver.rs
+utils/subtitles/naming.ts
