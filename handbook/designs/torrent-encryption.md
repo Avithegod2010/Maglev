@@ -25,7 +25,7 @@ Line numbers point at `origin/dev` as of this page (librqbit 9.1.0 vendored at `
 17. [Ways it breaks](#ways-it-breaks)
 18. [Build units](#build-units)
 19. [Phone checks](#phone-checks)
-20. [Open questions](#open-questions)
+20. [Owner answers](#owner-answers-2026-12-05)
 21. [Sources](#sources)
 
 ## The problem
@@ -150,7 +150,7 @@ Dependencies: `rc4` 0.2 and `crypto-bigint` 0.7 (both MIT OR Apache-2.0, RustCry
 Outside the vendored crate:
 
 - `native/maglev-core/src/config.rs`: `impl From<Encryption> for librqbit::mse::Policy` next to the enum (`:32-36`); the comment at `:51` replaced; `restart_required` extended.
-- `native/maglev-core/src/engine.rs:647-654`: one line in the `ConnectionOptions` literal, `maglev_encryption: cfg.encryption.into(),`. That literal names every field without `..Default`, so it will not compile without this line. Plus the torrent-page count, see [Open questions](#open-questions).
+- `native/maglev-core/src/engine.rs:647-654`: one line in the `ConnectionOptions` literal, `maglev_encryption: cfg.encryption.into(),`. That literal names every field without `..Default`, so it will not compile without this line. Plus the torrent-page count, see [Owner answers](#owner-answers-2026-12-05).
 - App: `app/settings/network-advanced.tsx`, `constants/copy.ts`, `utils/settingsIndex.ts`, the torrent page peers line, `modules/maglev-engine/src/MaglevEngine.types.ts`, the mock engine.
 
 ### Collisions with Boost (M1–M8)
@@ -378,7 +378,7 @@ One pull request per unit into `dev`, in this order. Unit 4 can start in paralle
 |---|---|---|---|
 | 1. The module | Port `mse/{mod,dh768,stream,tests}.rs` from #633 at `9b7877cb`; fix the writer's retry path; buffered scans; write `mse/policy.rs` (Policy, MseContext with memory, limiter and counters, `connect_outgoing`, `accept_incoming`); tests 2–11 that need no session; E1, E2. Measure key exchange and RC4 speed in a release build on the phone. | `vendor/librqbit/src/mse/*.rs` (new), `vendor/librqbit/src/lib.rs`, `vendor/librqbit/Cargo.toml`, `native/maglev-core/Cargo.lock`, `vendor/librqbit/MAGLEV_PATCH.md` | 2 days (Sonnet) |
 | 2. The hooks | E3–E13; `maglev_diag.rs` changes; `MAGLEV_PATCH.md` section with patched line numbers; e2e matrix; interop variable. | `vendor/librqbit/src/{error,stream_connect,peer_connection,session,maglev_diag}.rs`, `vendor/librqbit/src/torrent_state/live/{mod.rs,peer/mod.rs,peers/stats/mod.rs}`, `vendor/librqbit/src/tests/{e2e,e2e_another_local_client}.rs`, `vendor/librqbit/MAGLEV_PATCH.md` | 1.5 days (Sonnet) |
-| 3. Maglev core | `From<Encryption>` and `restart_required` in `config.rs`; comment at `:51`; the one-line mapping at `engine.rs:647-654`; the torrent count (see open question 1); `peer_diag.rs` hints; tests. | `native/maglev-core/src/{config,engine,peer_diag,types}.rs` | 0.5 day (Sonnet) |
+| 3. Maglev core | `From<Encryption>` and `restart_required` in `config.rs`; comment at `:51`; the one-line mapping at `engine.rs:647-654`; the torrent count (owner answer 1); `peer_diag.rs` hints; tests. | `native/maglev-core/src/{config,engine,peer_diag,types}.rs` | 0.5 day (Sonnet) |
 | 4. The app | Settings row, three choices with their lines and the note; copy; settings index; peers line on the torrent page; snapshot type; mock engine. | `app/settings/network-advanced.tsx`, `constants/copy.ts`, `utils/settingsIndex.ts`, the torrent page peers line, `modules/maglev-engine/src/{MaglevEngine.types.ts,MaglevMockEngine.ts}` | 0.5 day (Sonnet) |
 | 5. Phone checks | Below. | — | 0.5 day (Sonnet sub-agent with the phone rules) |
 
@@ -396,12 +396,12 @@ Android 16, a PR build (`com.maglev.pr`), Wi-Fi, no VPN unless stated. A well-se
 6. **Boost (after #538).** Boost on, weak Wi-Fi, "Always": mobile peers appear and are counted as encrypted.
 7. **Restart banner.** Changing the setting shows the existing banner; after restart the peers line follows the new choice.
 
-## Open questions
+## Owner answers (2026-12-05)
 
-1. **The torrent page count needs about two lines in `engine.rs`** (the field copy at `:1126-1132` and the snapshot field, which lives in `types.rs`). The rule for this feature is no new engine.rs code beyond the mapping. Allow those two lines, or ship without the count and add it with the per-peer list later?
-2. **"Always" drops plain-only peers.** The copy warns. Should the torrent page also say why the count is low when the `encryption_refused` hint fires (one line from the diag)?
-3. **Upstream.** #633 is open with changes requested. Offer the writer fix, the buffered scans and the memory back on that PR after this ships? Nothing is posted without the owner.
-4. **Header-only.** We never offer or select it. If phone check 1 shows "Always" losing many peers that only do header-only, revisit.
+1. **Torrent page count.** Yes: allow about two lines in `engine.rs` (the field copy at `:1126-1132`, with the snapshot field in `types.rs`) so the torrent page shows "N encrypted peers".
+2. **Low peer count under "Always".** Yes: one short line, shown when the `encryption_refused` hint fires: "Always skips peers that don't support it. Choose When possible for more peers."
+3. **Upstream.** Offer our fixes (the writer fix, the buffered scans, the memory) back on rqbit #633 later, after this ships. The owner approves the text first; nothing is posted upstream without that approval.
+4. **Header-only.** Never offered. Revisit only if "Always" loses many peers (phone check 1).
 
 ## Sources
 
