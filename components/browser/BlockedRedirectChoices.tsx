@@ -26,7 +26,7 @@ export function BlockedRedirectChoices({ attempts, onOpen }: BlockedRedirectChoi
         {redirectRows(attempts, copy.redirectApp).map(({ attempt, key, title, detail, source }) => {
           const isSelected = attempt === selected;
           const canOpen = attempt.canOpenOnce;
-          const subtitle = [detail, source && copy.redirectFrom(source), !canOpen && copy.redirectUnavailable]
+          const subtitle = [detail, source && copy.redirectFrom.replace('{host}', () => source), !canOpen && copy.redirectUnavailable]
             .filter(Boolean).join(' · ');
           return (
             <View key={key}>
