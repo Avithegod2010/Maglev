@@ -92,6 +92,17 @@ details div{color:var(--muted);font-size:13px;line-height:18px;padding:0 0 12px}
 .sum{font:13px/18px "Space Mono",monospace;display:flex;justify-content:space-between}
 .part{display:flex;align-items:center;gap:10px;min-height:44px;border-bottom:1px solid var(--border);font-size:14px}
 .part .grow{flex:1}
+.counts{font:13px/18px "Space Mono",monospace;color:var(--muted)}
+.sgrid{display:grid;gap:6px}
+.st{position:relative;overflow:hidden;min-height:56px;border-radius:10px;border:1px solid var(--border);background:var(--surface);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:6px 4px;color:var(--text)}
+.st .sl{position:relative;font:12px/16px "Space Mono",monospace;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st svg{position:relative}
+.st.ok{background:color-mix(in srgb,var(--accent) 14%,var(--surface));border-color:var(--accent);color:var(--accentText)}
+.st.bad{border-color:var(--danger);color:var(--danger)}
+.st.now{border-color:var(--text)}
+.st .sfill{position:absolute;left:0;right:0;bottom:0;background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.st.wait{color:var(--muted)}
+.st.miss{border-style:dashed;color:var(--faint)}
 .picker{position:absolute;inset:0;background:#1b1f24;display:flex;flex-direction:column}
 .picker .top{padding:16px;border-bottom:1px solid #2a2f36;font:500 15px Inter;color:#e3e3e3}
 .picker .crumb{padding:10px 16px;font:13px Inter;color:#a8c7fa}
@@ -194,30 +205,34 @@ svg{flex:none}
  <div class="phone">
   <div class="bar"><span class="t">Checking files</span></div>
   <div class="content">
-   <div class="big">
-    <div class="stat"><div class="v acc">2</div><div class="k"><svg width="16" height="16" class="acc"><use href="#i-check"/></svg>ready</div></div>
-    <div class="stat"><div class="v dang">1</div><div class="k"><svg width="16" height="16" class="dang"><use href="#i-close"/></svg>different</div></div>
-    <div class="stat"><div class="v">9</div><div class="k"><svg width="16" height="16"><use href="#i-down"/></svg>to download</div></div>
-   </div>
-   <div class="tiles" aria-label="12 files">
-    <div class="tile ok"><svg width="16" height="16"><use href="#i-check"/></svg></div>
-    <div class="tile ok"><svg width="16" height="16"><use href="#i-check"/></svg></div>
-    <div class="tile bad"><svg width="16" height="16"><use href="#i-close"/></svg></div>
-    <div class="tile now"><svg width="16" height="16"><use href="#i-hourglass"/></svg></div>
-    <div class="tile"><svg width="16" height="16" class="faint"><use href="#i-minus"/></svg></div>
-    <div class="tile miss"></div><div class="tile miss"></div><div class="tile miss"></div>
-    <div class="tile miss"></div><div class="tile miss"></div><div class="tile miss"></div><div class="tile miss"></div>
-   </div>
-   <div class="legend"><span><svg width="12" height="12" class="acc"><use href="#i-check"/></svg>ready</span><span><svg width="12" height="12" class="dang"><use href="#i-close"/></svg>different</span><span><svg width="12" height="12"><use href="#i-hourglass"/></svg>checking</span><span>▢ not here</span></div>
+   <div class="counts"><span class="acc">2 ready</span> · <span class="dang">1 different</span> · <span>9 to download</span></div>
+   <div class="sgrid" style="grid-template-columns:repeat(4,1fr)"><div class="st ok" aria-label="E01, ready"><svg width="16" height="16"><use href="#i-check"/></svg><span class="sl">E01</span></div><div class="st ok" aria-label="E02, ready"><svg width="16" height="16"><use href="#i-check"/></svg><span class="sl">E02</span></div><div class="st bad" aria-label="E03, different"><svg width="16" height="16"><use href="#i-close"/></svg><span class="sl">E03</span></div><div class="st now" aria-label="E04, checking"><span class="sfill" style="height:45%"></span><svg width="16" height="16"><use href="#i-hourglass"/></svg><span class="sl">E04</span></div><div class="st wait" aria-label="E05, waiting"><svg width="16" height="16"><use href="#i-minus"/></svg><span class="sl">E05</span></div><div class="st miss" aria-label="E06, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E06</span></div><div class="st miss" aria-label="E07, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E07</span></div><div class="st miss" aria-label="E08, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E08</span></div><div class="st miss" aria-label="E09, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E09</span></div><div class="st miss" aria-label="E10, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E10</span></div><div class="st miss" aria-label="E11, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E11</span></div><div class="st miss" aria-label="E12, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E12</span></div></div>
+   <div class="spacer"></div>
    <div>
     <div class="sum"><span>2.6 GB of 4.2 GB checked</span><span class="acc">62%</span></div>
     <div class="prog big"><i style="width:62%;background:var(--accent)"></i></div>
    </div>
-   <div class="spacer"></div>
    <button class="b secondary">Cancel</button>
   </div>
  </div>
- <figcaption><b>3B. Checking: big numbers.</b> One tile per file, the counts on top change as files finish. Tap a tile for its name.</figcaption>
+ <figcaption><b>3B. Checking: season grid.</b> Each tile shows the part of the name that differs (E01…E12): ✓ ready, ✕ different, hourglass filling while checked, dash waiting, ↓ not here.</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">Checking files</span></div>
+  <div class="content">
+   <div class="counts"><span class="acc">1 ready</span> · <span class="dang">0 different</span> · <span>1 to download</span></div>
+   <div class="sgrid" style="grid-template-columns:repeat(3,1fr)"><div class="st now" aria-label="ubuntu-24.04…, checking"><span class="sfill" style="height:30%"></span><svg width="16" height="16"><use href="#i-hourglass"/></svg><span class="sl">ubuntu-24.04…</span></div><div class="st ok" aria-label="README, ready"><svg width="16" height="16"><use href="#i-check"/></svg><span class="sl">README</span></div><div class="st miss" aria-label="checksums, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">checksums</span></div></div>
+   <div class="spacer"></div>
+   <div>
+    <div class="sum"><span>1.4 GB of 4.7 GB checked</span><span class="acc">30%</span></div>
+    <div class="prog big"><i style="width:30%;background:var(--accent)"></i></div>
+   </div>
+   <button class="b secondary">Cancel</button>
+  </div>
+ </div>
+ <figcaption><b>3B with unrelated files.</b> No shared part to strip, so tiles show the short name (extension dropped, cut with … past 12 characters).</figcaption>
 </figure>
 
 <figure>

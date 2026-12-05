@@ -2,7 +2,7 @@
 
 Issue: #525. Not built yet. This page is the design the code will follow. Where it says "must", a pull request that breaks it will not be merged. The screens wait for the owner's approval of the mockups before any UI is built.
 
-Mockups: [continue-existing-files.html](continue-existing-files.html) (open it in a browser; Dark and Light buttons at the top). Screen 3 comes in two variants, A (file list) and B (big numbers); the owner picks one. The owner's decisions are under [Open questions for the owner](#open-questions-for-the-owner), each with the recommended answer, and the work units under [Work split](#work-split).
+Mockups: [continue-existing-files.html](continue-existing-files.html) (open it in a browser; Dark and Light buttons at the top). Screen 3 comes in two variants, A (file list) and B (season grid, shown for a season and for 3 unrelated files); the owner picks one. The owner's decisions are under [Open questions for the owner](#open-questions-for-the-owner), each with the recommended answer, and the work units under [Work split](#work-split).
 
 The torrent half of the check, the swap and process death are modelled in [specs/continue-existing-files/](../../specs/continue-existing-files/README.md). It builds on the Needs your choice hold modelled in [specs/torrent-folder/](../../specs/torrent-folder/README.md); read that README's last two sections first, because they explain why a folder grant alone doesn't help.
 
@@ -101,7 +101,7 @@ For a torrent, the check is librqbit's own initial check for Maglev's files, and
 
 - Card: "Checking · 62%" on the left, "2.6 of 4.2 GB" on the right, and a Cancel button (✕) in the card's action slot.
 - Page, variant A: one bar "2.6 GB of 4.2 GB checked", then one row per file with a Pixelarticons state: ✓ ready, ✕ different, hourglass with its own small bar while it's checked, dash while it waits, ↓ for files not here (folded into one row, "S01E06 – E12 · 7 files"). **Cancel** at the bottom.
-- Page, variant B: three big numbers (ready, different, to download), one tile per file with the same icons, the same bar, **Cancel**.
+- Page, variant B (season grid): one compact line "2 ready · 1 different · 9 to download", then one labelled tile per file with the same icons (the hourglass tile fills as it is checked), then the bar and **Cancel**. A tile's label is the part of the name that differs from the other files (common prefix and suffix stripped, so a season reads E01 … E12); when nothing is shared, the name without its extension, cut with "…" past 12 characters. No tap is needed to know which file is which.
 
 Cancel drops the copy in flight (its temporary file is deleted; the original is untouched) and puts the torrent back in Needs your choice. A swap already past its delete finishes first; that is one rename, so Cancel waits a moment at most. Files already taken over stay Maglev's, holding the same bytes as before.
 
@@ -240,7 +240,7 @@ Each has the recommended answer. Building can start on the recommended answers; 
 | 4 | Which folder to allow in the picker: the torrent's own each time, or `Download/Maglev` once? | `Download/Maglev` once: later cases need no picker. | W3 |
 | 5 | Keep file for another app's file adds no card to Transfers (Maglev can't open it). OK? | Yes, with the notice "Kept the file already there." | W5, W6 |
 | 6 | Playlists: skip videos already downloaded without asking? | Yes, counted on the playlist card. | W6 |
-| 7 | Checking screen: variant A (file list) or B (big numbers)? | A: it names each file, which matters for a season with one bad episode. | W4 |
+| 7 | Checking screen: variant A (file list) or B (season grid)? | B for many files of one kind (a season fits on one screen); A when names share nothing. Recommended: B, falling back to A's list past 24 files or when no labels can be made shorter than the names. | W4 |
 
 ## Work split
 
