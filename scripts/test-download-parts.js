@@ -7,6 +7,7 @@
 process.removeAllListeners('warning');
 
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -99,7 +100,7 @@ async function main() {
   check('the mock engine accepts 32 and refuses 33', /o\.segments > 32/.test(read('modules/maglev-engine/src/MaglevMockDownloads.ts')));
   const idx = await import('../utils/settingsIndex.ts');
   check('Kotlin takes 1 to 32 parts and keeps 8 as the default', /DOWNLOAD_PARTS_RANGE = 1\.\.32/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
-  check('Rust takes 1 to 32 parts', /MAX_PARTS: u32 = 32/.test(read('native/maglev-core/src/http_dl/driver/segments.rs')) && /Use 1 to 32 connections/.test(read('native/maglev-core/src/http_dl/driver.rs')));
+  check('Rust takes 1 to 32 parts', /MAX_PARTS: u32 = 32/.test(read('native/maglev-core/src/http_dl/driver/segments.rs')) && /Use 1 to 32 connections/.test(readRustModule('native/maglev-core/src/http_dl/driver.rs')));
 
   // Video stream chunks: the stream twin of the Parts setting.
   console.log('stream chunks');

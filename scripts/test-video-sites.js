@@ -475,7 +475,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('new hosts: one video page, not a channel', V.isVideoLink('https://clips.twitch.tv/Abc') && !V.isVideoLink('https://www.twitch.tv/somechannel') && V.isVideoLink('https://fb.watch/abc/') && !V.isVideoLink('https://www.linkedin.com/feed/') && V.videoSiteName('https://www.bilibili.com/video/BV1xx411c7mD') === 'Bilibili');
   const gradle = read('modules/maglev-engine/android/build.gradle');
   check('library module only: no ffmpeg, no aria2c', /youtubedl-android:library:\d/.test(gradle) && !/youtubedl-android:(ffmpeg|aria2c)/.test(gradle));
-  const rsOpts = read('native/maglev-core/src/http_dl/driver.rs');
+  const rsOpts = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   check('rust: parts option, mutually exclusive with stream', /pub parts: Option<PartsSpec>/.test(rsOpts) && /opts\.stream\.is_some\(\)/.test(rsOpts));
   const rsStream = read('native/maglev-core/src/http_dl/stream/mod.rs');
   check('rust: parts become a video track and an audio track (mux_needed)', /pub fn parts_resolved/.test(rsStream) && /TrackRole::Video/.test(rsStream) && /fn parts_options_parse/.test(rsStream));
@@ -705,7 +705,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('kotlin: a subtitle language is a plain code before it reaches a file name, and a queue gives every entry its own id', read(`${ktDir}videosites/VideoSites.kt`).includes('SUBTITLE_LANG.matches(lang)') && read(`${ktDir}videosites/VideoSites.kt`).includes('SUBTITLE_LANG.matches(l)') && read(`${ktDir}videosites/PlaylistQueue.kt`).includes('usedIds.add(eid)'));
   check('kotlin: work ids from the bridge never reach a path unless they are ours', read(`${ktDir}videosites/VideoWork.kt`).includes('safeId(id)'));
   check('kotlin: a Quick card that closed while its add ran does not queue more work on its stopped worker', /out\.duplicate -> \{[\s\S]*?if \(isDestroyed\) return[\s\S]*?worker\.execute/.test(read(`${ktDir}share/QuickShareActivity.kt`)));
-  check('rust: the downloads list is saved one writer at a time through a temp file of its own', read('native/maglev-core/src/http_dl/driver.rs').includes('SAVE_LOCK.lock()') && read('native/maglev-core/src/meta.rs').includes('COUNTER.fetch_add'));
+  check('rust: the downloads list is saved one writer at a time through a temp file of its own', readRustModule('native/maglev-core/src/http_dl/driver.rs').includes('SAVE_LOCK.lock()') && read('native/maglev-core/src/meta.rs').includes('COUNTER.fetch_add'));
 
   // ---- the queue screen's Try again keeps the picks, the quality and the account choice
   const PL = await import('../utils/videoPlaylist.ts');
@@ -906,7 +906,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const convKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Converter.kt');
   const routeKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Route.kt');
   check('kotlin: decode fills 0 to 900 and the copy out of app storage reports the rest, one chunk at a time', convKt.includes('const val DECODE_PERMILLE_CAP = 900') && /copyDurably\(work, tmp, isCancelled, onProgress\)/.test(routeKt) && routeKt.includes('SYNC_PERMILLE') && routeKt.includes('onProgress(1000)'));
-  check('rust: an event that leaves a download in Verifying keeps its conversion percent', /if before != State::Verifying \{\s*rec\.mux_progress = None;/.test(read('native/maglev-core/src/http_dl/driver.rs')));
+  check('rust: an event that leaves a download in Verifying keeps its conversion percent', /if before != State::Verifying \{\s*rec\.mux_progress = None;/.test(readRustModule('native/maglev-core/src/http_dl/driver.rs')));
   check('download options: a tap during the re-check waits and then starts, and the old two-tap banner is gone', /refreshingRef\.current\) \{[^}]*startAfterReadRef\.current = true/.test(optsScreen) && optsScreen.includes('startAfterReadRef') && !optsScreen.includes("'updated'") && !/refresh === 'checking';\s*return/.test(optsScreen));
   check('download options: the stale timer and a quiet re-check never start under a running add', /!refreshingRef\.current && !addingRef\.current\) void startRead/.test(optsScreen) && /quiet && addingRef\.current\) return/.test(optsScreen));
 
