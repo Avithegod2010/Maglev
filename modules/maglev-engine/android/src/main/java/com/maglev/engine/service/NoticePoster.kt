@@ -253,10 +253,20 @@ object NoticePoster {
         deferred.clear()
     }
 
-    /** A grouped summary waits until a child of the group is up, so Android never holds a group summary on its own. */
-    private fun waitsForChild(e: Entry): Boolean =
-        e.id == Notifications.ID_ONGOING && e.wanted?.group == true &&
-            entries.values.none { it.prio == Prio.CHILD && it.lastKey != null && it.lastGroup }
+    /**
+     * A grouped summary waits until a child of the group is up, and the group's last child waits to leave it until the
+     * summary is out of the group, so Android never holds a group summary on its own.
+     */
+    private fun waitsForChild(e: Entry): Boolean {
+        val req = e.wanted ?: return false
+        if (e.id == Notifications.ID_ONGOING) {
+            return req.group && entries.values.none { it.prio == Prio.CHILD && it.lastKey != null && it.lastGroup }
+        }
+        // A child leaving the group (One per download switched off while it stays followed) is the group losing a
+        // child: the last one waits, like its cancel, until the summary is posted without the group.
+        return e.prio == Prio.CHILD && summaryGrouped && !req.group && e.lastGroup && e.lastKey != null &&
+            entries.values.none { it !== e && it.prio == Prio.CHILD && it.lastKey != null && it.lastGroup }
+    }
 
     // endregion
 

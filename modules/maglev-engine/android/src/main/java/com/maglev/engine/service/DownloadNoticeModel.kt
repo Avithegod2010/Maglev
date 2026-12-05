@@ -163,7 +163,9 @@ object DownloadNoticeModel {
                 "paused" -> pausedPhase(d["paused_by"])
                 else -> null
             }
-            val errored = state == "error"
+            // A download that needs a new link has stopped as surely as one with an error: the batch counts it as
+            // stopped instead of letting "All saved" hide it.
+            val errored = state == "error" || state == "needs_link"
             if (phase == null && !errored) continue
             val kind = if (d["from_read"] == true || d["site"] != null) Kind.VIDEO else Kind.LINK
             out.add(

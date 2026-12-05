@@ -559,6 +559,16 @@ class DownloadBatchTest {
         assertNotNull(b.observe(listOf(item("t:w", DownloadNoticeModel.Phase.PAUSED)), false, 1))
     }
 
+    @Test fun aDownloadThatNeedsANewLinkCountsAsStopped() {
+        val b = DownloadBatch()
+        val running = DownloadNoticeModel.items(emptyList(), listOf(mapOf<String, Any?>("id" to "x", "state" to "downloading")), emptyList())
+        b.observe(running, false, 0)
+        b.save("t:a")
+        val needsLink = DownloadNoticeModel.items(emptyList(), listOf(mapOf<String, Any?>("id" to "x", "state" to "needs_link")), emptyList())
+        assertTrue(needsLink.single().errored)
+        assertEquals(1, b.observe(needsLink, false, 1)!!.stopped)
+    }
+
     @Test fun aFinishedSeedWaitingOnARuleDoesNotHoldTheBatch() {
         val b = DownloadBatch()
         b.save("t:a")
