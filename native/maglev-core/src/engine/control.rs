@@ -181,6 +181,9 @@ impl MaglevEngine {
             overwrite: true,
             only_files,
             output_folder: Some(folder),
+            // The file's own `url-list`, filtered like at the first add instead of merged back in as it is.
+            web_seeds: Some(super::add::web_seeds_for(&[], &bytes)),
+            replace_web_seeds: true,
             ..Default::default()
         };
         match self

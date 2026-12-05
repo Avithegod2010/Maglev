@@ -52,10 +52,35 @@ fn a_magnet_exact_source_is_never_fetched_from_http_or_the_local_network() {
         "https://192.168.1.1/a.torrent",
         "https://localhost/a.torrent",
         "https://[::1]/a.torrent",
+        "https://127.1/a.torrent",
+        "https://0x7f.0.0.1/a.torrent",
+        "https://198.18.0.1/a.torrent",
         "ftp://example.com/a.torrent",
     ] {
         assert!(rt.block_on(super::add::fetch_exact_source(url, None)).is_err(), "{url} was fetched");
     }
+    // Behind a proxy the name is resolved by the proxy, so the link is skipped rather than fetched unchecked.
+    assert!(rt.block_on(super::add::fetch_exact_source("https://example.com/a.torrent", Some("socks5h://127.0.0.1:9"))).is_err());
+
+    // A .torrent's `url-list` is as untrusted as a magnet's `ws`: local, http and credentialed seeds are dropped, and
+    // the client the seed workers use refuses plain http (an IP literal skips the name resolver, so https only is
+    // what stops it).
+    let list = ["http://192.168.1.1/f", "http://127.0.0.1:8080/", "https://10.0.0.5/", "https://localhost/x",
+        "https://user:pw@mirror.example.org/", "http://mirror.example.org/", "https://[::1]/", "https://198.18.0.1/", "https://[2001:db8::1]/", "https://mirror.example.org/pub/"];
+    let mut bytes = b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:AAAAAAAAAAAAAAAAAAAAe8:url-listl".to_vec();
+    for u in list {
+        bytes.extend_from_slice(format!("{}:{}", u.len(), u).as_bytes());
+    }
+    bytes.extend_from_slice(b"ee");
+    let kept = super::add::web_seeds_for(&["https://magnet.example.org/".to_string(), "https://192.168.1.1/".to_string(), "https://203.0.113.9/".to_string()], &bytes);
+    assert_eq!(kept, vec!["https://magnet.example.org/".to_string(), "https://mirror.example.org/pub/".to_string()]);
+
+    rt.block_on(async {
+        let client = super::add::public_https_client(None, Some(Duration::from_secs(5))).unwrap();
+        for url in ["http://localhost:9/", "http://127.0.0.1:9/", "http://mirror.example.org/"] {
+            assert!(client.get(url).send().await.is_err(), "{url} was requested");
+        }
+    });
 }
 
 #[test]
