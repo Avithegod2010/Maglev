@@ -26,4 +26,8 @@ export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [
   { host: "rumble.com", name: "Rumble", path: "^/(?:v[A-Za-z0-9]+-[^/]*\\.html$|embed/[\\w.-]+)" },
   { host: "bilibili.com", name: "Bilibili", path: "^/video/(?:BV\\w+|av\\d+)" },
   { host: "b23.tv", name: "Bilibili", path: "^/[\\w-]+" },
+  { host: "jiosaavn.com", name: "JioSaavn", path: "^/(?:song|s/song|album|artist|featured|s/playlist)/[^/]+" },
+  { host: "saavn.com", name: "JioSaavn", path: "^/(?:song|s/song|album|artist|featured|s/playlist)/[^/]+" },
+  { host: "snapchat.com", name: "Snapchat", path: "^/(?:(?:@[^/]+/)?spotlight/[\\w-]+|t/[\\w-]+|add/[^/]+|@[^/]+)" },
+  { host: "story.snapchat.com", name: "Snapchat", path: "^/[^/]+" },
 ];

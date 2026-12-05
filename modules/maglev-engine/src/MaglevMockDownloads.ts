@@ -138,6 +138,12 @@ export class MockDownloads {
     return this.hooks.boosting?.() === true && !boostSkipped(i);
   }
 
+  /** Whether any download is running, read straight from the items: the boosting hook asks this, and building snapshots would ask the hook again. */
+  anyRunning(): boolean {
+    for (const i of this.items.values()) if (i.state === 'downloading') return true;
+    return false;
+  }
+
   snapshots(): DownloadSnapshot[] {
     return [...this.items.values()]
       .sort((a, b) => a.addedAt - b.addedAt || (a.id < b.id ? -1 : 1))
@@ -156,7 +162,7 @@ export class MockDownloads {
         downBps: i.state === 'downloading' ? i.downBps : 0,
         eta: i.state === 'downloading' && i.size != null && i.downBps > 0 ? Math.ceil((i.size - i.downloaded) / i.downBps) : -1,
         segmentsActive: i.state === 'downloading' ? (this.boostOn(i) ? BOOST_PARTS : 1) : 0,
-        ...(this.boostOn(i) && i.state === 'downloading' ? { segmentsMobile: BOOST_PARTS_MOBILE } : {}),
+        ...(i.state === 'downloading' && this.boostOn(i) ? { segmentsMobile: BOOST_PARTS_MOBILE } : {}),
         ...(this.hooks.boosting && boostSkipped(i) ? { boostOff: true } : {}),
         downLimitBps: i.limit,
         resumable: i.resumable,

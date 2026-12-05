@@ -491,20 +491,21 @@ impl Downloads {
                 }
             }
         }
-        // Boost, decided once for the run. Wi-Fi keeps the connections the setting (or the layout on disk) gives it;
-        // a fresh plan is cut into twice as many parts so mobile data has parts to take beside them.
+        // Wi-Fi runs at most the connections the setting gives, also on a layout from disk: one saved while Boost was
+        // on has up to twice as many parts (more after a tail cut), and resuming it with Boost off must not open a
+        // connection per part. Boost is decided once for the run; a fresh plan is cut into twice as many parts so
+        // mobile data has parts to take beside Wi-Fi's.
         let boost_client = self.boost_client(id);
         let mut segs = segs;
         let mut conns = segs.len().max(1);
-        if boost_client.is_some() {
-            if fresh {
-                let by_size = usize::try_from(total / MIN_PART_BYTES).unwrap_or(usize::MAX);
-                let planned = (conns * 2).min(MAX_PARTS as usize).min(by_size).max(conns);
-                segs = plan_split(total, planned as u32);
-            } else {
-                let requested = self.update(id, |r, _| r.segments).unwrap_or(1) as usize;
-                conns = conns.min(requested.max(1));
-            }
+        if !fresh {
+            let requested = self.update(id, |r, _| r.segments).unwrap_or(1) as usize;
+            conns = conns.min(requested.max(1));
+        }
+        if boost_client.is_some() && fresh {
+            let by_size = usize::try_from(total / MIN_PART_BYTES).unwrap_or(usize::MAX);
+            let planned = (conns * 2).min(MAX_PARTS as usize).min(by_size).max(conns);
+            segs = plan_split(total, planned as u32);
         }
         let validator_key = validator.clone().unwrap_or_default();
         let file = match tokio::task::block_in_place(|| open_parts_file(&folder, &name, total, held_of(&segs), fresh)) {
@@ -516,7 +517,6 @@ impl Downloads {
         };
         let side_path = sidecar_path(&folder, &name);
         let mut side = Sidecar::new(&url, &name, Some(total), validator);
-        let n = segs.len();
         let mobile_bytes = self
             .update(id, |_, live| {
                 live.mobile_bytes.store(0, Ordering::Relaxed);
@@ -549,7 +549,7 @@ impl Downloads {
         let mut limit = limit;
         // How many Wi-Fi connections the server takes: the plan, until a refusal lowers it for the rest of
         // the run. After a refusal every segment started is patient (it retries a 429 instead of giving up its turn).
-        let mut max_live = if mobile.is_some() { conns } else { n.max(1) };
+        let mut max_live = conns;
         let mut refused_once = false;
         // Each part's own speed, for the tail rule.
         let mut part_pos: Vec<u64> = Vec::new();
@@ -1679,6 +1679,49 @@ mod tests {
         assert_eq!(want.len(), 3);
         assert_eq!(closed_ranges(&stats), want);
         assert!(!stats.ranges.lock().iter().any(|r| r == "0-0"), "no probe on resume");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_saved_layout_with_more_parts_than_the_setting_opens_only_the_setting() {
+        // A layout saved while Boost was on holds twice the parts; resumed without Boost, Wi-Fi keeps to the setting.
+        let dir = tmpdir("resume-cap");
+        let data = Arc::new(sample(BIG));
+        let total = BIG as u64;
+        let (port, stats) = serve(data.clone(), Mode::Slow).await;
+        let url = format!("http://127.0.0.1:{port}/big.bin");
+        let segs = plan_split(total, 8);
+        std::fs::write(part_path(&dir, "big.bin"), vec![0u8; BIG]).unwrap();
+        let mut sc = Sidecar::new(&url, "big.bin", Some(total), Some(ETAG.into()));
+        sc.segments = segs.clone();
+        sc.save(&sidecar_path(&dir, "big.bin")).unwrap();
+        let d = manager(&dir);
+        let rec = DlRecord {
+            id: "dl_1".into(),
+            url: url.clone(),
+            final_url: Some(url.clone()),
+            name: "big.bin".into(),
+            folder: dir.to_string_lossy().into_owned(),
+            state: State::Downloading,
+            size: Some(total),
+            held: held_of(&segs),
+            validator: Some(ETAG.into()),
+            resumable: true,
+            parts_ok: true,
+            segments: 2,
+            ..DlRecord::default()
+        };
+        {
+            let mut inner = d.inner.lock();
+            inner.live.insert("dl_1".into(), Live::default());
+            inner.records.insert("dl_1".into(), rec);
+        }
+        d.clone().transfer("dl_1".into()).await;
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_eq!(closed_ranges(&stats).len(), 8, "every saved part was fetched");
+        let most = stats.wifi_max.load(Ordering::SeqCst);
+        assert!(most <= 2, "{most} connections at once with a setting of 2");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
