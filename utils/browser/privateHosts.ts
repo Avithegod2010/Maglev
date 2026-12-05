@@ -181,5 +181,3 @@ export function createPrivateSession(deps: PrivateSessionDeps) {
     },
   };
 }
-
-export type PrivateSession = ReturnType<typeof createPrivateSession>;
