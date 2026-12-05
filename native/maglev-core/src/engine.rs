@@ -1869,7 +1869,10 @@ impl MaglevEngine {
             self.hold_for_choice(r, opts, &dir, sorted_into, sort_fallback, reason)?;
             return Ok(AddOutcome::Held);
         }
-        let output_folder = explicit.then(|| dir.to_string_lossy().into_owned());
+        // The checked folder is passed whenever it isn't exactly where librqbit would write by itself: librqbit
+        // keeps spaces around a torrent's name in its own folder, `subfolder_for` trims them.
+        let trimmed_name = !opts.folder_exact && subfolder_for(&r.name, r.file_count).is_some_and(|s| s != r.name);
+        let output_folder = (explicit || trimmed_name).then(|| dir.to_string_lossy().into_owned());
         let add_opts = AddTorrentOptions {
             // Always added paused; the planner starts it when a slot is free.
             paused: true,
@@ -5542,6 +5545,23 @@ mod tests {
         assert!(skipped.needs_choice.is_none(), "a skipped file never holds the torrent");
         assert!(wait_added(&engine, MaglevEngine::parse_id(&skipped.id).unwrap().1).is_some());
         assert_eq!(std::fs::read(pack.join("b.bin")).unwrap(), theirs, "the skipped file is untouched");
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // A torrent named with spaces around it, added without a folder: the folder the check looked at is the one it
+    // is written in, not a spaced twin librqbit would pick for itself.
+    #[test]
+    fn a_name_with_spaces_is_written_where_it_was_checked() {
+        let (engine, base) = debrid_test_engine("longer-spaced");
+        let dl = base.join("dl");
+        let multi: &[u8] = b"d4:infod5:filesld6:lengthi16384e4:pathl5:a.bineed6:lengthi16384e4:pathl5:b.bineee4:name6: Pack 12:piece lengthi16384e6:pieces40:aaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbee";
+        let tpath = base.join("sp.torrent");
+        std::fs::write(&tpath, multi).unwrap();
+        let added = engine.add_torrent(&tpath.to_string_lossy(), &serde_json::json!({ "sort": false }).to_string()).unwrap();
+        assert!(added.needs_choice.is_none());
+        let h = wait_added(&engine, MaglevEngine::parse_id(&added.id).unwrap().1).expect("added");
+        assert_eq!(h.output_folder(), dl.join("Pack").as_path());
         let _ = engine.shutdown();
         let _ = std::fs::remove_dir_all(&base);
     }
