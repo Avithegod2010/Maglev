@@ -237,6 +237,7 @@ async function main() {
   check('restore: an item with no page link is counted as expired, not added', rv.downloadsExpired === 1 && rv.downloadsQueued === 2 && rv.downloadsAdded === 0 && rv.downloadsFailed === 0);
   const rv2 = await I.restoreBackup(vb, new Set(['downloads']), mk({ engine: vEngine, existingUrls: [], existingPageUrls: ['https://VIDEO.example/watch?v=abc123'] }));
   check('restore: a video already here (same page, same video id) is skipped', rv2.downloadsSkipped === 1 && rv2.downloadsQueued === 1);
+  check('restore: the Video quality setting keeps its own height (360 stays 360p, 1440 stays 1440p)', I.restoreVideoQuality('360') === '360p' && I.restoreVideoQuality('1440') === '1440p' && I.restoreVideoQuality('2160') === '2160p' && I.restoreVideoQuality('1080') === '1080p' && I.restoreVideoQuality('ask') === '720p');
   check('restore: a different video id on the same host is not a duplicate', I.pageKey('https://video.example/watch?v=a') !== I.pageKey('https://video.example/watch?v=b'));
   const pageAudio = (extra) => vid({ pageUrl: 'https://video.example/watch?v=both', ...extra });
   const both = M.parseBackup(E.serializeBackup(await E.buildBackup({ ...deps, downloads: [pageAudio({ name: 'both.mp4' }), pageAudio({ name: 'both.m4a' })] })));

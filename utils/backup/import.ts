@@ -160,6 +160,15 @@ async function planDownloads(
   return plan;
 }
 
+/**
+ * The Video quality setting as a queue height. Restored videos keep the phone's own limit: a 360p setting must not
+ * become 480p, and a 1440p or 2160p setting must not fall back to "best" (which stops at 1080p).
+ */
+export function restoreVideoQuality(setting: string | undefined): VideoQueueQuality {
+  if (setting === '2160' || setting === '1440' || setting === '1080' || setting === '480' || setting === '360') return `${setting}p`;
+  return '720p';
+}
+
 const MP3_RATES = new Set([320, 256, 192, 128, 96]);
 /** The most entries one queue takes. */
 const QUEUE_LIMIT = 500;

@@ -24,7 +24,6 @@ import { setCatchCopiedLinks } from '../prefs/clipboard';
 import { saveTransferSort, setTransferNameLines, normalizeNameLines, SORT_KEYS } from '../prefs/transfers';
 import { openSubtitlesPrefs } from '../subtitles/opensubtitlesApp';
 import { importWatches } from '../watch/store';
-import { defaultPlaylistQuality } from '../videoPlaylist';
 import { assistantPrefs } from '../prefs/assistantApp';
 import { normalizeAssistantPrefs } from '../prefs/assistant';
 import { loadFeeds, refreshFeedsNewCountFromStorage, saveFeeds } from '../feeds';
@@ -33,7 +32,7 @@ import { getStatsStore } from '../stats';
 import { buildStatsSection } from '../stats/backup';
 import { backupFileName, buildBackup, serializeBackup } from './export';
 import { parseBackup, type ParseResult } from './migrate';
-import { restoreBackup, type RestoreResult } from './import';
+import { restoreBackup, restoreVideoQuality, type RestoreResult } from './import';
 import { PREF_KEYS, isPlainObject, type Backup, type BackupPart, type PrefKey, type RestorePart } from './format';
 
 const LAST_BACKUP_KEY = 'maglev.backup.lastAt.v1';
@@ -232,14 +231,14 @@ export async function applyBackup(backup: Backup, parts: ReadonlySet<RestorePart
   const list = await maglevEngine.listTorrents();
   const existingHashes = new Set((list.ok ? list.torrents : []).map((t) => t.id.toLowerCase()));
   const existingUrls = (list.ok ? (list.downloads ?? []) : []).map((d) => d.urlDisplay);
-  const existingPageUrls = (list.ok ? (list.downloads ?? []) : []).flatMap((d) => (d.fromRead && d.pageUrl ? [d.pageUrl] : []));
+  const existingPageUrls = (list.ok ? (list.downloads ?? []) : []).flatMap((d) => ((d.fromRead || d.stream) && d.pageUrl ? [d.pageUrl] : []));
   return restoreBackup(backup, parts, {
     engine: maglevEngine,
     folderExists,
     existingHashes,
     existingUrls,
     existingPageUrls,
-    defaultVideoQuality: () => defaultPlaylistQuality(getBrowserPrefs().streamQuality),
+    defaultVideoQuality: () => restoreVideoQuality(getBrowserPrefs().streamQuality),
     connectedDebrid,
     currentSettings: settingsStore.getSettings(),
     applySettings: (s) => {
