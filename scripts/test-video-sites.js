@@ -346,6 +346,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         /VideoSites\.cancel\(holderOf\(id\)\)/.test(cancel.slice(lockEnd)) && /EngineHost\.removeDownload\(dl, deleteFiles = true\)/.test(cancel.slice(lockEnd)));
     check('an add remembers its download for Undo, and a video already in Transfers by page link is not added again',
       /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(url, audio != null\)\) \{ fail\(c, id, DUPLICATE\)/.test(jobs));
+    check('the duplicate check runs again inside the lock right before the add, and Undo measures its window from the tap, not from getting the lock',
+      /state"\) != "adding"\) return false[\s\S]{0,400}inTransfers\(url, audio != null\)[\s\S]{0,200}AudioAdd\.add/.test(jobs) && /val tapped = System\.currentTimeMillis\(\)[\s\S]{0,200}synchronized\(VideoWork\.lock\)[\s\S]{0,900}tapped - it\.at in 0 until RECENT_ADD_MS/.test(jobs));
     check('a waiting job starts its read only while fewer reads than Active downloads run',
       /awaitReadSlot\(c, id\) \|\| !startRead\(c, id\)/.test(jobs) && /max_active_downloads/.test(jobs));
     const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');

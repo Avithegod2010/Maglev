@@ -158,6 +158,8 @@ object VideoJobs {
     fun cancel(c: Context, id: String): Map<String, Any?> {
         var wasReading = false
         var added: String? = null
+        // The tap is what Undo's window is measured to: waiting for the lock behind another job's add must not use it up.
+        val tapped = System.currentTimeMillis()
         synchronized(VideoWork.lock) {
             val j = VideoWork.load(c, id)
             if (j != null) {
@@ -165,7 +167,7 @@ object VideoJobs {
                 wasReading = j.optString("state") == "reading"
                 VideoWork.delete(c, id)
             } else {
-                added = recentAdds.remove(id)?.takeIf { System.currentTimeMillis() - it.at in 0 until RECENT_ADD_MS }?.downloadId
+                added = recentAdds.remove(id)?.takeIf { tapped - it.at in 0 until RECENT_ADD_MS }?.downloadId
             }
         }
         // A killed read ends on CANCELLED; its `fail` finds no file and posts nothing.
@@ -391,6 +393,9 @@ object VideoJobs {
             synchronized(VideoWork.lock) {
                 val fresh = VideoWork.load(c, id) ?: return false
                 if (fresh.optString("state") != "adding") return false
+                // Another job for this page link may have added it since the check above: one live job at a time is not
+                // enough when a failed job is retried beside a new share, so look again right before the add.
+                if (inTransfers(url, audio != null)) { fail(c, id, DUPLICATE); return false }
                 val res = if (audio != null) {
                     AudioAdd.add(info, audio, url, null, cover)
                 } else {
