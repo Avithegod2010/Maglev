@@ -72,7 +72,7 @@ async function finder() {
   const tp = Date.now();
   check('a link followed by 200,000 closing brackets is trimmed quickly', linkKeys(parens)[0] === 'example.com/a' && Date.now() - tp < 500);
   check('a service picked on the paste screen goes with the list', /const via = pickedRef\.current \|\| effChoice !== 'maglev' \? effChoice : undefined/.test(addTorrent) && /params\.via/.test(links));
-  check('the review never shows a raw info hash and holds magnets back when a service is saved', !/slice\(0, 12\)/.test(links) && /serviceOn && magnet/.test(links) && /extractLinks\(clip\)\.length >= 2/.test(addTorrent));
+  check('the review never shows a raw info hash and holds magnets back when a service is saved', !/slice\(0, 12\)/.test(links) && /serviceOn && magnet/.test(links) && /TORRENT_KINDS[^\n]*'torrent_file'/.test(links) && /extractLinks\(clip\)\.length >= 2/.test(addTorrent));
   const two = extractLinks('https://a.example/x\nhttps://a.example/x?utm_source=q');
   check('a repeated link shows once with a count', two.length === 1 && two[0].times === 2);
   check('a bare hash starts unticked, a magnet ticked', extractLinks('0123456789abcdef0123456789abcdef01234567')[0].ticked === false && extractLinks('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')[0].ticked === true);

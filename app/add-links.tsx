@@ -32,6 +32,8 @@ const ICONS: Record<FoundKind, PixelIconName> = {
 
 /** Kinds this version adds from the list. Video pages, streams and other web links need the batch queue. */
 const ADDABLE: ReadonlySet<FoundKind> = new Set(['torrent', 'hash', 'torrent_file', 'file']);
+/** Every kind that would join the torrent network: a magnet, a bare hash, and a .torrent link alike. */
+const TORRENT_KINDS: ReadonlySet<FoundKind> = new Set(['torrent', 'hash', 'torrent_file']);
 /** Kinds that can never be ticked, whatever the version. */
 const NEVER: ReadonlySet<FoundKind> = new Set(['playlist', 'own_network', 'unsupported']);
 
@@ -49,7 +51,7 @@ function nameOf(l: FoundLink): string {
 
 function lineOf(l: FoundLink, have: boolean, serviceOn: boolean): string {
   if (have) return C.lines.inTransfers;
-  if (serviceOn && (l.kind === 'torrent' || l.kind === 'hash')) return C.lines.serviceOn;
+  if (serviceOn && TORRENT_KINDS.has(l.kind)) return C.lines.serviceOn;
   const host = hostOf(l.url);
   switch (l.kind) {
     case 'torrent': return C.lines.torrent;
@@ -107,7 +109,7 @@ export default function AddLinksScreen() {
     () =>
       (links ?? []).map((link) => {
         const have = haveKeys.has(link.key);
-        const magnet = link.kind === 'torrent' || link.kind === 'hash';
+        const magnet = TORRENT_KINDS.has(link.kind);
         const canTick = !NEVER.has(link.kind) && ADDABLE.has(link.kind) && !(serviceOn && magnet);
         return { link, have, canTick, line: lineOf(link, have, serviceOn) };
       }),
