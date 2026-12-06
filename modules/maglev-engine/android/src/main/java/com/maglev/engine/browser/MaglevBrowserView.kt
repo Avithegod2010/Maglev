@@ -272,6 +272,47 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private val bridge = PageScanBridge { json -> onScanReport(json) }
 
+    // Files the page builds itself (blob: and data: downloads), copied out when the user tapped Download or Export.
+    private val fileJobs = PageFileJobs(object : PageFileHost {
+        override val context: Context get() = this@MaglevBrowserView.context
+        override fun alive() = !destroyed
+        override fun userAsked(consume: Boolean): Boolean {
+            // The same rule a link download follows: a tap on this page, used once.
+            val asked = DownloadRules.tapped(tapAge(), dlTapUses, pendingUserNav, vouchEpoch == docEpoch, loading)
+            if (consume) {
+                dlTapUses++
+                pendingUserNav = false
+            }
+            return asked
+        }
+        override fun runJs(js: String, done: ((String?) -> Unit)?) {
+            if (destroyed) return
+            webView.evaluateJavascript(js, if (done == null) null else ValueCallback<String> { r -> done(r) })
+        }
+        override fun ready(f: ReadyFile) {
+            // The finished file reaches the screen as an ordinary tapped download; its address is the hand-over on this phone.
+            onDownloadRequest(
+                mapOf(
+                    "tapped" to true,
+                    "url" to f.url,
+                    "mime" to f.mime.ifBlank { null },
+                    "size" to f.size.toDouble(),
+                    "name" to f.name,
+                    "userAgent" to webView.settings.userAgentString,
+                    "referer" to (webView.url ?: curUrl).ifEmpty { null },
+                    "handed" to true,
+                    "installer" to f.installer,
+                ),
+            )
+        }
+        override fun note(kind: String) {
+            onPageNote(mapOf("note" to kind))
+        }
+        override fun post(r: () -> Unit) {
+            mainHandler.post { r() }
+        }
+    })
+
     // Pull to reload. The WebView sits inside this layout (https://developer.android.com/reference/androidx/swiperefreshlayout/widget/SwipeRefreshLayout).
     // The stock progress circle is shown and follows the finger on the UI thread; colours come from the refreshColor / refreshBackground props.
     private val refresh = SwipeRefreshLayout(context)
@@ -1037,6 +1078,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         liveViews.remove(this)
         privateFallbackHosts.clear()
         mainHandler.removeCallbacksAndMessages(null)
+        fileJobs.abortAll()
         for (c in captures.toList()) destroyCapture(c)
         exitFullscreen()
         tearDown(webView)
@@ -1125,6 +1167,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         cookies.setAcceptThirdPartyCookies(w, !blockThirdPartyCookies)
 
         w.addJavascriptInterface(bridge, PageScan.BRIDGE_NAME)
+        w.addJavascriptInterface(fileJobs.bridge, PageFileJobs.BRIDGE_NAME)
         // Element hiding: the start script and its bridge, before the first load so every frame gets them.
         cosmetic.install(w)
         installStreamSniff(w)
@@ -1163,6 +1206,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         try {
             w.stopLoading()
             w.removeJavascriptInterface(PageScan.BRIDGE_NAME)
+            w.removeJavascriptInterface(PageFileJobs.BRIDGE_NAME)
             w.setWebChromeClient(null)
             w.webViewClient = WebViewClient()
             (w.parent as? ViewGroup)?.removeView(w)
@@ -1312,6 +1356,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Main frame only: evaluateJavascript does not reach sub-frames.
         val n = nonce.ifEmpty { newNonce() }
         view.evaluateJavascript(PageScan.scanScript(n), null)
+        view.evaluateJavascript(fileJobs.script(), null)
         if (mediaHitJs.isNotEmpty()) view.evaluateJavascript(mediaHitJs, null)
         // A WebView without document-start scripts gets the same script late (main frame only), once per document.
         if (!cosmetic.startScriptActive && blockingOn(pageHost)) {
@@ -1389,6 +1434,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun onDownload(url: String?, userAgent: String?, disposition: String?, mime: String?, length: Long) {
         if (destroyed || url == null) return
+        // A file the page built itself has no address to fetch: it is copied out of the page (blob:) or decoded (data:).
+        val isBlob = url.startsWith("blob:", ignoreCase = true)
+        if (isBlob || url.startsWith("data:", ignoreCase = true)) {
+            if (loading) {
+                loading = false
+                emitPage()
+            }
+            if (isBlob) fileJobs.fromBlobDownload(url, disposition, mime) else fileJobs.fromDataDownload(url, disposition)
+            return
+        }
         val norm = FoundClassifier.normalize(url) ?: return
         val cleanMime = mime?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
         val name = URLUtil.guessFileName(norm, disposition, mime)
@@ -2011,6 +2066,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!redirectInFlight) loadedOnce = false
             if (!redirectInFlight) {
                 navigationUrl = url
+                // The old document's blobs are gone with it; a copy in flight can't finish.
+                fileJobs.abortAll()
                 docEpoch++
                 // A navigation the tap started carries the vouch to the new document.
                 if (vouchCarry) vouchEpoch = docEpoch

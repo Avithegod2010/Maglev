@@ -222,7 +222,16 @@ check('page scan bridge exposes exactly one method and validates input', () => {
   assert(scan.includes('MAX_REPORT_CHARS') && scan.includes('"n"'), 'size cap and nonce');
   assert(scan.includes('requestMediaKeySystemAccess'), 'EME detection');
   assert(/addJavascriptInterface\(bridge, PageScan\.BRIDGE_NAME\)/.test(view), 'only the scan bridge is added');
-  assert.strictEqual((view.match(/addJavascriptInterface\(/g) || []).length, 1, 'no other JS interface');
+  // The one other interface is the file bridge (blob: and data: downloads). It takes a slice only for a job this side
+  // accepted after the tap rule, and every call that starts or reports a job carries the view's key.
+  assert(/addJavascriptInterface\(fileJobs\.bridge, PageFileJobs\.BRIDGE_NAME\)/.test(view), 'the file bridge is added by name');
+  assert.strictEqual((view.match(/addJavascriptInterface\(/g) || []).length, 2, 'no other JS interface');
+  const jobs = read(`${BROWSER}/PageFileJobs.kt`);
+  assert(jobs.includes('it.state == State.ACTIVE && it.secret == secret'), 'a slice is taken only for an accepted job, with its secret');
+  assert(jobs.includes('optString("k") == key'), 'a job starts only with the view key');
+  assert(jobs.includes('host.userAsked(true)'), 'the download hold rule decides before anything is copied');
+  assert(jobs.includes('MAX_BYTES') && jobs.includes('MAX_CHUNK_CHARS'), 'size caps');
+  assert(view.includes('fileJobs.abortAll()'), 'a copy in flight is dropped on navigation and on destroy');
 });
 
 check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s timeouts', () => {
