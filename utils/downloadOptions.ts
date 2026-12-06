@@ -51,9 +51,9 @@ export function msUntilStale(readAt: number, now: number): number {
   return Math.max(0, readAt + OPTIONS_FRESH_MS - now);
 }
 
-/** A row's identity across reads and language changes: its height, or "audio". Row ids change with the sound track. */
-export function optionKey(o: Pick<VideoSiteOption, 'audioOnly' | 'height'>): string {
-  return o.audioOnly ? 'audio' : String(o.height);
+/** A row's identity across reads and language changes: its height (an HDR row has its own), or "audio". Row ids change with the sound track. */
+export function optionKey(o: Pick<VideoSiteOption, 'audioOnly' | 'height' | 'hdr'>): string {
+  return o.audioOnly ? 'audio' : `${o.height}${o.hdr ? 'hdr' : ''}`;
 }
 
 /**
@@ -100,7 +100,7 @@ export function allQueueQuality(setting: string): 'best' | '1080p' | '720p' | '4
  */
 export function youllGet(p: {
   mode: DownloadMode;
-  picked: Pick<VideoSiteOption, 'height' | 'estBytes' | 'sizeExact'> & { extractAudio?: boolean };
+  picked: Pick<VideoSiteOption, 'height' | 'estBytes' | 'sizeExact' | 'hdr'> & { extractAudio?: boolean };
   soundLanguage: string | null;
   soundQuality: 'small' | 'normal' | null;
   subtitleCount: number;
@@ -123,7 +123,7 @@ export function youllGet(p: {
     parts.push('M4A audio');
     if (p.soundQuality) parts.push(`${p.soundQuality === 'small' ? 'Small' : 'Normal'} quality`);
   } else {
-    parts.push(p.picked.height ? `${p.picked.height}p video` : 'Video');
+    parts.push(p.picked.height ? `${p.picked.height}p${p.picked.hdr ? ' HDR' : ''} video` : 'Video');
     if (p.soundLanguage) parts.push(`${p.soundLanguage} sound`);
     if (p.subtitleCount > 0) parts.push(`${p.subtitleCount} ${p.subtitleCount === 1 ? 'subtitle' : 'subtitles'}`);
   }

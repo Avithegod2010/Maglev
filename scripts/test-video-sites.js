@@ -243,8 +243,22 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('H.264 wins a height that also has VP9 and AV1, even at a lower bitrate', both.options[0].id === 'a+140', both.options[0].id);
   const onlyVp9 = V.buildVideoSiteInfo({ formats: [m4a, ytf('a', 'avc1.640028', 1080, 3000), ytf('v', 'vp09.00.50.08', 1440, 6000), ytf('c', 'av01.0.12M.08', 1440, 4000)] });
   check('a height only VP9 or AV1 reach takes the best of them', onlyVp9.options[0].id === 'v+140' && onlyVp9.options[0].height === 1440, onlyVp9.options.map((o) => o.id));
-  const hdrInfo = V.buildVideoSiteInfo({ formats: [m4a, ytf('s', 'vp09.00.51.08', 2160, 9000), ytf('h', 'vp09.02.51.10', 2160, 12000, { dynamic_range: 'HDR10' }), ytf('t', 'av01.0.13M.10', 2160, 9500), ytf('d', 'avc1.640028', 1080, 3000, { dynamic_range: 'HDR10' }), ytf('p', 'avc1.640028', 720, 1500)] });
-  check('HDR: 10-bit and HDR pictures are never offered, so only SDR-compatible heights show', hdrInfo.options.filter((o) => !o.audioOnly).map((o) => o.id).join() === 's+140,p+140', hdrInfo.options.map((o) => o.id));
+  const hdrInfo = V.buildVideoSiteInfo({ title: 'Sky', formats: [m4a, ytf('s', 'vp09.00.51.08', 2160, 9000), ytf('h', 'vp09.02.51.10', 2160, 12000, { dynamic_range: 'HDR10' }), ytf('t', 'av01.0.13M.10', 2160, 9500), ytf('d', 'avc1.640028', 1080, 3000, { dynamic_range: 'HDR10' }), ytf('p', 'avc1.640028', 720, 1500), ytf('u', 'vp9.2', 1080, 6000, { dynamic_range: 'HDR10', ext: 'webm' }), ytf('lo', 'vp9.2', 720, 3000, { dynamic_range: 'HDR10', ext: 'webm' })] });
+  const hdrRows = hdrInfo.options.filter((o) => !o.audioOnly);
+  check('HDR: an HDR10 VP9 picture is its own row under the SDR row of its height; 10-bit AV1 the site does not call HDR, HDR H.264 and HDR below 1080p are not offered', hdrRows.map((o) => o.id).join() === 's+140,h+140,u+140,p+140', hdrRows.map((o) => o.id));
+  check('HDR: rows say "2160p HDR" and carry the flag; SDR rows do not', hdrRows.map((o) => `${o.label.split(' · ')[0]}:${o.hdr === true}`).join() === '2160p:false,2160p HDR:true,1080p HDR:true,720p:false', hdrRows.map((o) => o.label));
+  check('HDR: an HDR row is a joined mp4 with the SDR sound', hdrRows[1].ext === 'mp4' && hdrRows[1].audio !== null && hdrRows[1].height === 2160);
+  check('HDR: the Video quality setting never starts on an HDR row', ['2160', '1080', '720', 'ask'].every((q) => !defaultVideoOption(hdrInfo.options, q).hdr));
+  check('HDR: the HDR row has its own key, name and "You\'ll get" line', DO.optionKey(hdrRows[0]) !== DO.optionKey(hdrRows[1]) && V.suggestedBaseName(hdrInfo, hdrRows[1]) === 'Sky 2160p HDR' && V.suggestedBaseName(hdrInfo, hdrRows[0]) === 'Sky 2160p' && DO.youllGet({ mode: 'video', picked: hdrRows[1], soundLanguage: null, soundQuality: null, subtitleCount: 0 }).startsWith('2160p HDR video'));
+  check('HDR: a sound quality change keeps the HDR label', V.applySoundQuality(hdrInfo, 'normal').filter((o) => o.hdr).every((o) => o.label.startsWith(`${o.height}p HDR`)));
+  const hdrHlg = V.buildVideoSiteInfo({ formats: [m4a, ytf('s', 'avc1.640028', 1080, 3000), ytf('g', 'vp09.02.40.10.01.09.18.09.00', 1080, 4000, { dynamic_range: 'HLG' }), ytf('x', 'vp09.02.40.10', 1080, 5000, { dynamic_range: 'HDR10+' }), ytf('v', 'dvh1.08.06', 1080, 6000, { dynamic_range: 'DV' }), ytf('e', 'hvc1.2.4.L120', 1080, 7000, { dynamic_range: 'HDR10' })] });
+  check('HDR: HLG is offered; HDR10+, Dolby Vision and HEVC HDR are not', hdrHlg.options.filter((o) => !o.audioOnly).map((o) => o.id).join() === 's+140,g+140', hdrHlg.options.map((o) => o.id));
+  const hdrAv1 = V.buildVideoSiteInfo({ formats: [m4a, ytf('s', 'avc1.640028', 1080, 3000), ytf('a', 'av01.0.09M.10.0.110.09.16.09.0', 1080, 4000, { dynamic_range: 'HDR10' })] });
+  check('HDR: 10-bit AV1 is offered when the video has no HDR VP9 at that height, and VP9 wins when it has', hdrAv1.options.some((o) => o.id === 'a+140' && o.hdr) && hdrInfo.options.every((o) => o.id !== 't+140'));
+  const hdrNoSound = V.buildVideoSiteInfo({ formats: [ytf('h', 'vp09.02.51.10', 2160, 12000, { dynamic_range: 'HDR10' })] });
+  check('HDR: a picture with no sound to join lists nothing', hdrNoSound.options.length === 0);
+  check('HDR: the same rule is in Kotlin: only profile 0 8-bit and profile 2 10-bit VP9 are joined', /fun vp9Joinable\(profile: Int, bitDepth: Int\): Boolean =\s+\(profile == 0 && bitDepth == 8\) \|\| \(profile == 2 && bitDepth == 10\)/.test(kJoin) && /COLOR_TRANSFER_ST2084/.test(kJoin));
+  check('HDR: the Kotlin Quick-card list stays SDR-only (it never offers an HDR row)', /Option\(\s*"\$\{str\(video\.f, "format_id"\)/.test(kInfo) && /if \(range\.isNotEmpty\(\) && range != "SDR"\) return false/.test(kInfo));
   check('the quality setting still caps the pick when 2160p is listed', defaultVideoOption(yt.options, '1080').height === 1080 && defaultVideoOption(yt.options, '2160').height === 2160);
   check('a picture only joins with AAC: a video with only Opus sound lists no joined rows', V.buildVideoSiteInfo({ formats: [opusOnly, ytf('a', 'avc1.640028', 1080, 3000)] }).options.every((o) => !o.audio));
   const subs = V.buildVideoSiteInfo({ ...dubbed, subtitles: { en: ['vtt'], fr: ['vtt'] }, automatic_captions: { es: ['vtt'] } });
@@ -533,12 +547,21 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
 
   // ---- fresh links for a refused download (yt-dlp update, same quality again)
   const R = await import('../utils/videoSiteRefresh.ts');
-  check('quality: "Title 1080p.mp4" is 1080', JSON.stringify(R.qualityOfName('Big Buck Bunny 1080p.mp4')) === JSON.stringify({ height: 1080, audioOnly: false }));
-  check('quality: deduplicated "Title 1080p (2).mp4" is 1080', JSON.stringify(R.qualityOfName('Title 1080p (2).mp4')) === JSON.stringify({ height: 1080, audioOnly: false }));
+  check('quality: "Title 1080p.mp4" is 1080', JSON.stringify(R.qualityOfName('Big Buck Bunny 1080p.mp4')) === JSON.stringify({ height: 1080, audioOnly: false, hdr: false }));
+  check('quality: deduplicated "Title 1080p (2).mp4" is 1080', JSON.stringify(R.qualityOfName('Title 1080p (2).mp4')) === JSON.stringify({ height: 1080, audioOnly: false, hdr: false }));
   check('quality: a name with no height has none', R.qualityOfName('Clip.mp4').height === null && !R.qualityOfName('Clip.mp4').audioOnly);
   check('quality: .m4a is audio only', R.qualityOfName('Song.m4a').audioOnly === true && R.qualityOfName('Song.m4a').height === null);
   check('quality: a .webm with no height is the site\'s own sound, one with a height is a video', R.qualityOfName('Song.webm').audioOnly === true && R.qualityOfName('Clip 720p.webm').audioOnly === false && R.qualityOfName('Clip 720p.webm').height === 720);
   check('quality: a 4-digit height in the title is not taken from the middle', R.qualityOfName('Top 720p Moments 480p.mp4').height === 480);
+  check('quality: "Title 2160p HDR.mp4" is 2160 and HDR; a plain name is not', R.qualityOfName('Sky 2160p HDR.mp4').hdr === true && R.qualityOfName('Sky 2160p HDR.mp4').height === 2160 && R.qualityOfName('Sky 2160p.mp4').hdr === false && R.qualityOfName('Sky 2160p HDR (2).mp4').hdr === true);
+  {
+    const hdrFmt = (id, v, h, extra) => ({ format_id: id, url: `https://a.test/${id}`, ext: 'mp4', vcodec: v, acodec: 'none', height: h, width: Math.round(h * 16 / 9), tbr: 9000, filesize: 9000000, protocol: 'https', ...extra });
+    const aud = { format_id: '140', url: 'https://a.test/140.m4a', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 129, tbr: 129, filesize: 129000, protocol: 'https' };
+    const both = V.buildVideoSiteInfo({ title: 'Sky', formats: [aud, hdrFmt('s', 'avc1.640028', 1080), hdrFmt('h', 'vp9.2', 1080, { dynamic_range: 'HDR10', ext: 'webm' })] });
+    check('refresh: an HDR download is refreshed to its HDR row, an SDR one to the SDR row', R.pickSameOption(both, 'Sky 1080p HDR.mp4').id === 'h+140' && R.pickSameOption(both, 'Sky 1080p.mp4').id === 's+140');
+    const sdrOnly = V.buildVideoSiteInfo({ title: 'Sky', formats: [aud, hdrFmt('s', 'avc1.640028', 1080)] });
+    check('refresh: an HDR download is never silently swapped for the SDR picture', R.pickSameOption(sdrOnly, 'Sky 1080p HDR.mp4') === null);
+  }
   check('pick: same height from a fresh page', R.pickSameOption(yt, `${yt.title} 720p.mp4`)?.height === 720);
   check('pick: audio only gets the audio option', R.pickSameOption(yt, `${yt.title}.m4a`)?.id === 'audio-140');
   check('pick: a height the page no longer has gives null', R.pickSameOption(yt, 'X 4320p.mp4') === null);

@@ -122,7 +122,7 @@ export default function VideoSitesSettings() {
       <Card>
         <ChipGroup
           label="Video quality"
-          caption="Maglev takes this height, or the closest one below it. Heights that only come as HDR are skipped."
+          caption="Maglev takes this height, or the closest one below it. HDR versions are their own choices on the download screen and are never picked for you."
           options={QUALITIES}
           value={prefs.streamQuality}
           onChange={(streamQuality) => setPrefs({ streamQuality })}

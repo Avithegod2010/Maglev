@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.util.MediaFormatUtil
 import androidx.media3.container.Mp4OrientationData
@@ -87,7 +88,7 @@ object StreamMuxer {
 
     /**
      * Whether Maglev can put a video track and an audio track, given as Android MIME types, into one mp4. This is
-     * what `Mp4Muxer` accepts (H.264, H.265, VP9 and AV1 video; AAC audio), narrowed to what Maglev ships: no HDR
+     * what `Mp4Muxer` accepts (H.264, H.265, VP9 and AV1 video; AAC audio), narrowed to what Maglev ships: no
      * Dolby Vision, no VP8/H.263/MPEG-4 video and no Vorbis/AMR audio, which no site offers and nobody tested. A
      * pair this refuses fails fast with [CANT_JOIN], so a picker should not offer it.
      */
@@ -144,8 +145,9 @@ object StreamMuxer {
         canJoin(mimeForCodec(vcodec), mimeForCodec(acodec)) && vp9ProfileIsPlain(vcodec)
 
     /**
-     * False for a VP9 codec name whose profile isn't 0 (`vp09.01` 4:4:4, `vp09.02` 10-bit HDR, `vp09.03`). Those need
-     * setup data Maglev can't derive from the codec name yet, and a wrong box makes players pick the wrong decoder.
+     * False for a VP9 codec name whose profile isn't 0 (`vp09.01` 4:4:4, `vp09.02` 10-bit HDR, `vp09.03`). This is the
+     * rule for the SDR list the Quick card uses; the Download options screen lists HDR VP9 (profile 2) as its own
+     * rows and the join takes it ([vp9Joinable]), so a wrong box can't slip in for any other profile.
      */
     internal fun vp9ProfileIsPlain(codec: String?): Boolean {
         val c = codec?.trim()?.lowercase() ?: return true
@@ -505,18 +507,62 @@ object StreamMuxer {
         val f = MediaFormatUtil.createFormatFromMediaFormat(media)
         if (f.sampleMimeType == MIME_VP9 && (f.initializationData.isEmpty() || f.initializationData[0].size <= 3)) {
             // YouTube's WebM files carry no VP9 setup data; the mp4 box needs profile, level, bit depth and chroma.
-            val depth = f.colorInfo?.lumaBitdepth?.takeIf { it > 0 } ?: 8
+            val depth = vp9BitDepth(f.colorInfo?.lumaBitdepth, f.colorInfo?.colorTransfer)
             return f.buildUpon().setInitializationData(listOf(vp9Setup(f.width, f.height, f.frameRate, depth))).build()
         }
         return f
     }
 
-    /** True for a VP9 track that isn't plain 8-bit 4:2:0, which the setup data above can't describe correctly. */
+    /**
+     * True for a VP9 track the setup data can't describe correctly: anything but plain 8-bit (profile 0) or 10-bit
+     * (profile 2, the kind HDR10 and HLG video uses), both 4:2:0. A wrong box makes players pick the wrong decoder.
+     */
     private fun isUnsupportedVp9(f: Format): Boolean {
         if (f.sampleMimeType != MIME_VP9) return false
-        val depth = f.colorInfo?.lumaBitdepth ?: 8
-        val profile = f.initializationData.firstOrNull()?.takeIf { it.size > 3 }?.get(2)?.toInt() ?: 0
-        return depth > 8 || profile != 0
+        val stated = vp9ProfileAndDepth(f.initializationData.firstOrNull())
+        val (profile, depth) = stated ?: (0 to vp9BitDepth(f.colorInfo?.lumaBitdepth, f.colorInfo?.colorTransfer))
+        return !vp9Joinable(profile, depth)
+    }
+
+    /** The VP9 profile and bit depth the joiner writes into an mp4: 8-bit profile 0, or 10-bit profile 2 (HDR). */
+    internal fun vp9Joinable(profile: Int, bitDepth: Int): Boolean =
+        (profile == 0 && bitDepth == 8) || (profile == 2 && bitDepth == 10)
+
+    /**
+     * The bit depth of a VP9 picture: what the container or the stream states, else 10 when the picture is HDR (PQ or
+     * HLG transfer, which no 8-bit VP9 uses), else 8. The extractor defaults an unstated depth to 8, so the transfer
+     * is the second witness for a WebM that says nothing.
+     */
+    internal fun vp9BitDepth(stated: Int?, colorTransfer: Int?): Int = when {
+        stated != null && stated > 8 -> stated
+        colorTransfer == C.COLOR_TRANSFER_ST2084 || colorTransfer == C.COLOR_TRANSFER_HLG -> 10
+        else -> 8
+    }
+
+    /**
+     * The profile and bit depth stated by VP9 setup data, in either form: the WebM `CodecPrivate` one ([vp9Setup]:
+     * id, length 1, value; id 1 profile, id 3 bit depth) or the mp4 `vpcC` one (version 1, three flag bytes, profile,
+     * level, then bit depth in the top four bits of the next byte). Null when it is neither, or states no depth.
+     */
+    internal fun vp9ProfileAndDepth(csd: ByteArray?): Pair<Int, Int>? {
+        if (csd == null || csd.size < 4) return null
+        if (csd[0] == 1.toByte() && csd[1] == 0.toByte() && csd[2] == 0.toByte() && csd[3] == 0.toByte()) {
+            if (csd.size < 7) return null
+            return csd[4].toInt() to ((csd[6].toInt() and 0xFF) shr 4)
+        }
+        var profile: Int? = null
+        var depth: Int? = null
+        var i = 0
+        while (i + 2 < csd.size) {
+            val id = csd[i].toInt()
+            val len = csd[i + 1].toInt()
+            if (len < 1 || i + 2 + len > csd.size) break
+            val value = csd[i + 2].toInt() and 0xFF
+            if (id == 1) profile = value
+            if (id == 3) depth = value
+            i += 2 + len
+        }
+        return if (profile != null && depth != null) profile to depth else null
     }
 
     /** Reads the sample the extractor is on into [buf], growing the buffer when the sample is larger than it. */
