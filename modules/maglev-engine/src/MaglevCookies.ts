@@ -20,6 +20,19 @@ export async function getCookies(url: string): Promise<string> {
   }
 }
 
+/**
+ * The in-app browser's sign-in for a pasted or shared file link: its cookies for that exact URL and the browser's user
+ * agent. Empty when there is none, the link is not http(s), or a private session may have used the jar.
+ */
+export async function getLinkHeaders(url: string): Promise<{ Cookie?: string; 'User-Agent'?: string }> {
+  try {
+    if (typeof Native?.getLinkHeaders !== 'function') return {};
+    return (await Native.getLinkHeaders(url)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
 /** Expires all cookies the jar holds for each URL. Returns how many were removed. */
 export async function clearCookies(urls: string[]): Promise<number> {
   try {

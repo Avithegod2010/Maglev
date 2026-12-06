@@ -781,7 +781,8 @@ class QuickShareActivity : Activity() {
             if (cls.kind == ShareKind.TORRENT_FILE && localTorrent == null && cls.source?.startsWith("content://", true) == true) {
                 localTorrent = QuickShareAdd.localize(app, cls.source!!)
             }
-            val out = QuickShareAdd.add(app, cls, localTorrent)
+            // Only the user's own tap on Download attaches the browser's sign-in; a share alone never does.
+            val out = QuickShareAdd.add(app, cls, localTorrent, signedIn = true)
             ui.post { finishAdd(out) }
         }
     }

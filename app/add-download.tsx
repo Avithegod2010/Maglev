@@ -4,7 +4,7 @@ import { DownloadParts, PART_CHOICES, useLinkDownloadPrefs } from '../utils/pref
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { consumeTrustedShare, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
+import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
@@ -12,7 +12,7 @@ import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
-import type { FoundItem } from 'maglev-engine';
+import type { DownloadOptions, FoundItem } from 'maglev-engine';
 import { Banner, Button, EmptyBlock, ExperimentalTag, MorphButton, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
@@ -110,6 +110,8 @@ export default function AddDownloadScreen() {
   const fullName = probe ? baseName.trim() + splitName(probe.name).ext : '';
   const subs = useSubtitlesAuto(!!probe && fileKind(fullName || probe.name) === 'video');
   const allowLanRef = useRef(false);
+  // The browser's sign-in the probe went out with; the download sends the same so both see the same file.
+  const linkHeadersRef = useRef<Pick<DownloadOptions, 'headers'>>({});
   const startingRef = useRef(false);
   const settleMorph = useMorphSettle();
   // The id of the video-site read in flight, so Cancel, a new link or leaving kills its read process.
@@ -263,6 +265,7 @@ export default function AddDownloadScreen() {
       resetState();
       const mine = ++token.current;
       urlRef.current = input;
+      linkHeadersRef.current = {};
       allowLanRef.current = allowLan;
       // A video page (YouTube, X, Instagram...) has no file to probe: read the page for its videos.
       if (isVideoLink(input)) {
@@ -272,9 +275,13 @@ export default function AddDownloadScreen() {
       setPhase('probing');
       // An .m3u8 or .mpd link is a stream: offer the same quality sheet the browser uses.
       // When the probe says it is not a stream, carry on as a plain file.
+      // The browser's sign-in for this link (cookies for its exact address), so a file behind a login is not "Forbidden".
+      const linkHeaders = await getLinkHeaders(input);
+      if (mine !== token.current) return;
+      linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
       const streamKind = streamKindOfLink(input);
       if (streamKind) {
-        const sp = await probeStream(input, allowLan ? { allowLan: true } : {});
+        const sp = await probeStream(input, { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
         if (mine !== token.current) return;
         if (sp.ok || (sp.code ?? '').toUpperCase().startsWith('STREAM_')) {
           setStreamItem({
@@ -285,7 +292,7 @@ export default function AddDownloadScreen() {
           return;
         }
       }
-      const res = await probeUrl(input, allowLan ? { allowLan: true } : {});
+      const res = await probeUrl(input, { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
       if (mine !== token.current) return;
       if (res.ok) {
         setProbe(res);
@@ -483,6 +490,7 @@ export default function AddDownloadScreen() {
         : null;
       const res = await startDownload(urlRef.current, {
         ...(allowLanRef.current ? { allowLan: true } : {}),
+        ...linkHeadersRef.current,
         ...(renamed ? { name: renamed } : {}),
         ...(folderPath ? { folder: folderPath } : {}),
         sort: !folderPath && sortEnabled,
