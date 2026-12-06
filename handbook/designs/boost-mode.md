@@ -63,10 +63,10 @@ Settings › Network, a new card **Boost** under the card with Wi-Fi only.
 | Setting | Saved as | Default | Reaches |
 |---|---|---|---|
 | Boost | `network.boost.enabled` | off | Kotlin `BoostController` through `setNetworkPrefs` |
-| Mobile data limit | `network.boost.limitMb`: 250, 500, 1000, 2000, 5000 | 1000 | Rust `boost::set_limit` through Kotlin |
+| Mobile data limit | `network.boost.limitMb`: any whole MB from 50 to 1,000,000, or 0 (No limit) | 1000 | Rust `boost::set_limit` through Kotlin |
 | Count per | `network.boost.period`: `'day'` or `'month'` | `'day'` | Rust `boost::set_limit` |
 
-- Boost is off by default, as #515 asks. The limit is always on: there is no "No limit" chip. The largest limit, 5 GB a day, covers anyone who wants Boost to run freely (see [Open questions](#open-questions)).
+- Boost is off by default, as #515 asks. The limit is on by default. The limit is a typed amount with an MB / GB / TB unit button and an on/off switch. Off is "No limit" (saved as 0, like speed and seeding limits), for plans with unlimited mobile data: Boost never stops for data used, the count still runs so a limit can be chosen again, and the Per day / Per month rows and the progress bar are hidden. Rust treats `limit_bytes` 0 as no cap and reports it back as 0.
 - A day starts at local midnight. A month starts on the 1st. The count is kept per period (see [Counting mobile data](#counting-mobile-data)).
 - **Used** shows what Boost used this period: "312 MB of 1 GB used today". A **Reset count** text button sets it to 0, for someone whose plan just renewed.
 - With **Only download over a VPN** on, Boost can never run (it is off while a VPN is on, and nothing downloads without one). The Boost toggle is then disabled, with the caption "Boost can't run while Only download over a VPN is on."

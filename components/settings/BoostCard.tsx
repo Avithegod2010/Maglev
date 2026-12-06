@@ -1,18 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { BOOST_LIMITS_MB, maglevEngine, type BoostSettings, type BoostStatus } from 'maglev-engine';
+import { maglevEngine, type BoostSettings, type BoostStatus } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { formatDecimalBytes } from '../../constants/format';
 import { networkCopy } from '../../constants/copy';
-import { boostBlockedReason, limitLabel, ordinalDay } from '../../utils/boost';
+import { boostBlockedReason, ordinalDay } from '../../utils/boost';
 import { getBoostIntroSeen, markBoostIntroSeen } from '../../utils/prefs/boostIntro';
 import { Button, ListRow, Sheet, Toggle } from '../ui';
 import { Caption, Card, ChipGroup, InputSheet, parseIntIn } from './SettingsParts';
+import { BoostLimitPicker } from './BoostLimitPicker';
 
 const c = networkCopy.boost;
-const LIMIT_OPTIONS = BOOST_LIMITS_MB.map((mb) => ({ value: mb, label: limitLabel(mb) }));
 const PERIOD_OPTIONS = [
   { value: 'day', label: c.perDay },
   { value: 'month', label: c.perMonth },
@@ -45,8 +45,11 @@ export function BoostCard() {
   const blocked = boostBlockedReason(n);
   const month = b.period === 'month';
   const usedBytes = status?.usedBytes ?? 0;
+  // 0 is "No limit": the used line has no "of X" and there is no meter, and the period rows have nothing to count against.
+  const capped = b.limitMb > 0;
   const limitBytes = b.limitMb * 1_000_000;
-  const pct = Math.min(100, Math.max(0, (usedBytes / limitBytes) * 100));
+  const pct = capped ? Math.min(100, Math.max(0, (usedBytes / limitBytes) * 100)) : 0;
+  const usedLine = capped ? `${formatDecimalBytes(usedBytes)} of ${formatDecimalBytes(limitBytes)}` : formatDecimalBytes(usedBytes);
 
   const onToggle = (next: boolean) => {
     if (next && !getBoostIntroSeen()) setIntro(true);
@@ -71,9 +74,9 @@ export function BoostCard() {
         />
         {b.enabled && !blocked ? (
           <>
-            <ChipGroup label={networkCopy.boost.limitLabel} options={LIMIT_OPTIONS} value={b.limitMb} onChange={(v) => setBoost({ limitMb: v })} />
-            <ChipGroup label={networkCopy.boost.periodLabel} options={PERIOD_OPTIONS} value={b.period} onChange={(v) => setBoost({ period: v })} />
-            {month ? <ListRow title={networkCopy.boost.monthStartTitle} value={ordinalDay(b.monthStartDay)} onPress={() => setDayInput(true)} /> : null}
+            <BoostLimitPicker valueMb={b.limitMb} onChange={(v) => setBoost({ limitMb: v })} />
+            {capped ? <ChipGroup label={networkCopy.boost.periodLabel} options={PERIOD_OPTIONS} value={b.period} onChange={(v) => setBoost({ period: v })} /> : null}
+            {capped && month ? <ListRow title={networkCopy.boost.monthStartTitle} value={ordinalDay(b.monthStartDay)} onPress={() => setDayInput(true)} /> : null}
             <ListRow
               title={networkCopy.boost.chargingTitle}
               subtitle={c.chargingSubtitle}
@@ -83,7 +86,7 @@ export function BoostCard() {
               <Text style={styles.usedText}>
                 {month ? c.usedMonth : c.usedDay}:{' '}
                 <Text style={styles.usedNum}>
-                  {formatDecimalBytes(usedBytes)} of {formatDecimalBytes(limitBytes)}
+                  {usedLine}
                 </Text>
               </Text>
               <Button
@@ -94,14 +97,16 @@ export function BoostCard() {
                 }}
               />
             </View>
-            <View
-              style={styles.meter}
-              accessible
-              accessibilityRole="progressbar"
-              accessibilityLabel={`${month ? c.usedMonth : c.usedDay}: ${formatDecimalBytes(usedBytes)} of ${formatDecimalBytes(limitBytes)}`}
-            >
-              <View style={[styles.meterFill, { width: `${pct}%` }]} />
-            </View>
+            {capped ? (
+              <View
+                style={styles.meter}
+                accessible
+                accessibilityRole="progressbar"
+                accessibilityLabel={`${month ? c.usedMonth : c.usedDay}: ${usedLine}`}
+              >
+                <View style={[styles.meterFill, { width: `${pct}%` }]} />
+              </View>
+            ) : null}
           </>
         ) : null}
       </Card>

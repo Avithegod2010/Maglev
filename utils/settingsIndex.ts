@@ -1374,6 +1374,8 @@ const ALL_SETTINGS: SettingEntry[] = [
     "unlimited plan",
     "how much data",
     "data plan",
+    "no limit",
+    "no cap",
   ],
     "Boost",
   ),

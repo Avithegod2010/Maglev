@@ -86,6 +86,13 @@ class DefaultNetworkTrackerTest {
     @Test fun notificationTextUsesDecimalSizes() {
         assertEquals("Boost \u00B7 312 MB of 1 GB today", BoostPolicy.subText("boosting", true, 312_400_000L, 1_000_000_000L, "day"))
         assertEquals("Boost \u00B7 1.5 GB of 2 GB this month", BoostPolicy.subText("boosting", true, 1_500_000_000L, 2_000_000_000L, "month"))
+        assertEquals("Boost \u00B7 312 MB today", BoostPolicy.subText("boosting", true, 312_400_000L, 0L, "day"))
+        assertEquals("Boost \u00B7 1.5 GB this month", BoostPolicy.subText("boosting", true, 1_500_000_000L, 0L, "month"))
+        assertEquals(0L, BoostPrefs.fromRules(mapOf("limitMb" to 0)).limitBytes)
+        assertEquals(1000, BoostPrefs.fromRules(mapOf("limitMb" to -5)).limitMb)
+        assertEquals(1000, BoostPrefs.fromRules(mapOf("limitMb" to 10)).limitMb)
+        assertEquals(1000, BoostPrefs.fromRules(mapOf("limitMb" to 2_000_000)).limitMb)
+        assertEquals(750, BoostPrefs.fromRules(mapOf("limitMb" to 750)).limitMb)
         assertEquals(null, BoostPolicy.subText("boosting", false, 0L, 1L, "day"))
         assertEquals(null, BoostPolicy.subText("stopped", true, 0L, 1L, "day"))
     }

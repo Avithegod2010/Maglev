@@ -392,7 +392,7 @@ All live in `native/maglev-core/src/jni.rs` (the filter exports in `native/magle
 | `nativeInit` | `configJson`, `sessionDir`, `defaultDownloadDir`. An empty config means "use the last saved one" (headless restarts rely on this). |
 | `nativeShutdown`, `nativeListTorrents`, `nativeGetEffectiveConfig`, `nativeScanFileHealth`, `nativeNetworkChanged`, `nativeVersion` | none |
 | `nativeSetBoostNetwork` | `handle: Long`: the mobile network Kotlin holds for Boost, 0 for none. Any change cancels every mobile connection, those still connecting too, before it returns. Process-wide, works before `nativeInit`. |
-| `nativeSetBoostLimit` | `json`: `{"enabled", "limit_bytes", "period": "day"\|"month", "month_start_day": 1-31}`. Process-wide. |
+| `nativeSetBoostLimit` | `json`: `{"enabled", "limit_bytes" (0 = no limit), "period": "day"\|"month", "month_start_day": 1-31}`. Process-wide. |
 | `nativeResetBoostCount` | none |
 | `nativeBoostStatus` | none. Answers `{handle_set, wanted, cap_hit, used_bytes, limit_bytes, period, mobile_bps, mobile_conns, bind_failed}`. `wanted`: a link or video download Boost may help is running, or a torrent is downloading that is not private (seeding only does not count). `bind_failed`: Rust dropped the handle after 3 failed socket binds in a row. |
 | `nativeResolveMetadata` | `source`, `timeoutMs` |

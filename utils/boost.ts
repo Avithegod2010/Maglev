@@ -21,11 +21,6 @@ export function ordinalDay(n: number): string {
   }
 }
 
-/** The limit chips and sentences: 250 MB, 500 MB, 1 GB, 2 GB, 5 GB (1 GB = 1000 MB). */
-export function limitLabel(limitMb: number): string {
-  return formatDecimalBytes(limitMb * 1_000_000);
-}
-
 /** Why Boost can't be turned on right now, in the order the rules win: Wi-Fi only, VPN only, proxy. Null when it can. */
 export function boostBlockedReason(n: { wifiOnly: boolean; vpnOnly: boolean; proxy: { enabled: boolean } }): string | null {
   if (n.wifiOnly) return c.disabledWifiOnly;
@@ -61,7 +56,7 @@ export function boostStripModel(enabled: boolean, s: BoostStatus | null): BoostS
         icon: 'boost',
         title: c.stripOn,
         speed: `↓ ${formatSpeed(s.mobileBps)}`,
-        line: `${c.onMobileData} · ${formatDecimalBytes(s.usedBytes)} of ${formatDecimalBytes(s.limitBytes)} ${month ? 'this month' : 'today'}`,
+        line: `${c.onMobileData} · ${formatDecimalBytes(s.usedBytes)}${s.limitBytes > 0 ? ` of ${formatDecimalBytes(s.limitBytes)}` : ''} ${month ? 'this month' : 'today'}`,
         mono: true,
         button: 'stop',
       };

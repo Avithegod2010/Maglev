@@ -1,6 +1,6 @@
 import {
   AUTO_RETRY_DELAYS,
-  BOOST_LIMITS_MB,
+  isValidBoostLimitMb,
   DEFAULT_BOOST,
   DEFAULT_PEER_TIMEOUT_MINS,
   PEER_TIMEOUT_OPTIONS,
@@ -119,13 +119,13 @@ function sanitizeDebrid(v: unknown): MaglevSettings['debrid'] {
   };
 }
 
-/** Boost settings: tolerant read; a backup or old payload without them reads as off, 1 GB a day. */
+/** Boost settings: tolerant read; a backup or old payload without them reads as off, 1 GB a day. A limit of 0 (No limit) is valid. */
 function sanitizeBoost(v: unknown): MaglevSettings['network']['boost'] {
   const o = isPlainObject(v) ? v : {};
   const day = typeof o.monthStartDay === 'number' && Number.isInteger(o.monthStartDay) ? o.monthStartDay : DEFAULT_BOOST.monthStartDay;
   return {
     enabled: o.enabled === true,
-    limitMb: typeof o.limitMb === 'number' && BOOST_LIMITS_MB.includes(o.limitMb) ? o.limitMb : DEFAULT_BOOST.limitMb,
+    limitMb: isValidBoostLimitMb(o.limitMb) ? o.limitMb : DEFAULT_BOOST.limitMb,
     period: o.period === 'month' ? 'month' : 'day',
     monthStartDay: day >= 1 && day <= 31 ? day : DEFAULT_BOOST.monthStartDay,
     chargingOnly: o.chargingOnly === true,

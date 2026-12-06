@@ -50,11 +50,16 @@ export interface ProxyConfig {
   remoteDns: boolean; // RFC 1928 address type 0x03 domain name resolution
 }
 
-/** Mobile data limits Boost offers, in MB (decimal: 1000 MB = 1 GB). */
-export const BOOST_LIMITS_MB: readonly number[] = [250, 500, 1000, 2000, 5000];
+/** Any whole number of MB from here to the top is a valid Boost mobile data limit (decimal: 1000 MB = 1 GB); 0 is "No limit". */
+export const BOOST_LIMIT_MIN_MB = 50;
+export const BOOST_LIMIT_MAX_MB = 1_000_000;
+/** A valid saved limit: 0 (No limit) or a whole number of MB from 50 to 1,000,000 (1 TB). */
+export function isValidBoostLimitMb(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && (v === 0 || (v >= BOOST_LIMIT_MIN_MB && v <= BOOST_LIMIT_MAX_MB));
+}
 export type BoostPeriod = 'day' | 'month';
 
-/** Boost: use Wi-Fi and mobile data together for link downloads. Off by default; the limit is always on. */
+/** Boost: use Wi-Fi and mobile data together for link downloads. Off by default. `limitMb` 0 means no limit. */
 export interface BoostSettings {
   enabled: boolean;
   limitMb: number;

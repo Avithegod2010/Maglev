@@ -1279,7 +1279,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     if (net.vpnOnly) return 'vpnOnly';
     if (net.proxy.enabled) return 'proxy';
     if (b.chargingOnly && !this.settings.power.isCharging) return 'charging';
-    if (this.boostUsed >= b.limitMb * 1_000_000) return 'limit';
+    if (b.limitMb > 0 && this.boostUsed >= b.limitMb * 1_000_000) return 'limit';
     if (!this.downloads.anyRunning()) {
       this.boostStopped = false; // Stop lasts only until the downloads running now are done
       return 'idle';

@@ -608,7 +608,10 @@ pub fn init(dir: &Path) {
     c.broken = false;
 }
 
-/// The limit in bytes and how it is counted. Lowering it below what was used pauses Boost at once.
+/// Stands in for "No limit" inside the count; the status reports it as 0 again.
+const NO_LIMIT: u64 = u64::MAX;
+
+/// The limit in bytes and how it is counted. 0 means no limit. Lowering it below what was used pauses Boost at once.
 pub fn set_limit(limit: u64, period: Period, month_start: u32) {
     let mut c = COUNT.lock();
     // The clock first, under the old settings: a day that passed since the last look starts at its own count. Only
@@ -616,7 +619,8 @@ pub fn set_limit(limit: u64, period: Period, month_start: u32) {
     if c.dir.is_some() {
         c.roll();
     }
-    c.limit = limit.max(1);
+    // 0 is "No limit": the cap is out of reach, so every check against it passes and the count keeps going up.
+    c.limit = if limit == 0 { NO_LIMIT } else { limit };
     c.period = period;
     c.month_start = month_start.clamp(1, 31);
     if c.dir.is_some() {
@@ -773,7 +777,7 @@ pub fn status_json() -> serde_json::Value {
         "wanted": WANTED.load(Ordering::SeqCst) > 0,
         "cap_hit": cap,
         "used_bytes": used,
-        "limit_bytes": limit,
+        "limit_bytes": if limit == NO_LIMIT { 0 } else { limit },
         "period": period.word(),
         "mobile_bps": bps,
         "mobile_conns": conns,
@@ -1097,6 +1101,29 @@ mod tests {
         let used = COUNT.lock().used;
         give_back(stale, 0);
         assert_eq!(COUNT.lock().used, used);
+    }
+
+    #[test]
+    fn no_limit_never_pauses_and_keeps_counting() {
+        let _g = test_lock();
+        let d = tmpdir("nolimit");
+        fresh(&d, 50_000);
+        while take(4096).bytes > 0 {}
+        assert!(cap_hit());
+        // Switching to No limit (0) reopens at once, and the count carries on from what was used.
+        let before = COUNT.lock().used;
+        set_limit(0, Period::Day, 1);
+        assert!(!cap_hit());
+        for _ in 0..200 {
+            assert!(take(1_000_000).bytes > 0);
+        }
+        assert!(!cap_hit());
+        assert!(COUNT.lock().used > before);
+        assert_eq!(status_json()["limit_bytes"], 0);
+        // Back to a limit below what was used: paused again.
+        set_limit(50_000, Period::Day, 1);
+        assert!(cap_hit());
+        assert_eq!(status_json()["limit_bytes"], 50_000);
     }
 
     #[test]
