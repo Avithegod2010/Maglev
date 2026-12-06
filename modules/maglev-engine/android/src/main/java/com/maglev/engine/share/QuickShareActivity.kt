@@ -663,8 +663,8 @@ class QuickShareActivity : Activity() {
      * Asks the server what the link is, with the request Add a link makes, and waits at most [ASK_MS] for engine start
      * and answer together. A file answer turns the card into the file card, with the name and size the server gave. Only
      * a page answer (HTML) gives the page card. A busy server, any other failure or no answer in time gives the
-     * "couldn't check" card, which can ask again ([retryAsk]). Download is offered, never started: this is a link the
-     * user may have meant as a page, so "Add without asking" does not apply.
+     * "couldn't check" card, which can ask again ([retryAsk]). Download is offered, not started, unless "Add without
+     * asking" is on: then a file answer adds the link at once, like a link whose name already says it is a file.
      */
     private fun askServer() {
         val url = cls.source
@@ -704,6 +704,15 @@ class QuickShareActivity : Activity() {
                 val c = ShareClass(ShareKind.FILE_LINK, url, answer.info.name, null)
                 cls = c
                 info = answer.info
+                // Add without asking promises that file links start at once. A name like 10Mb.dat only turns out to be a
+                // file here, so the setting has to apply to this answer too. Only a share gets here (a link a web page
+                // opened never asks the server), and the add carries no cookies, like any add without a card.
+                if (QuickSharePrefs.addWithoutAsking(applicationContext)) {
+                    adding = true
+                    render()
+                    addWithoutCard()
+                    return
+                }
                 worker.execute {
                     settle(c, answer.info)
                     ui.post { if (!isDestroyed) render() }
