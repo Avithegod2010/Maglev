@@ -260,7 +260,7 @@ object PlaylistQueue {
 
     /** What Start all resumes for an added entry: its id, and whether it is a torrent (resumed as a torrent). Null when it was not added or has no id. */
     private fun resumeTarget(e: JSONObject): Pair<Boolean, String>? =
-        if (e.optString("result") != "added") null else e.optString("downloadId").ifEmpty { null }?.let { e.optString("kind") == "torrent" to it }
+        if (e.optString("result") != "added") null else e.optString("downloadId").ifEmpty { null }?.let { (e.optString("kind") == "torrent") to it }
 
     /** `videoQueueStop`: kills the read in flight and gives every entry left `stopped`. */
     fun stop(c: Context, id: String): Map<String, Any?> {
