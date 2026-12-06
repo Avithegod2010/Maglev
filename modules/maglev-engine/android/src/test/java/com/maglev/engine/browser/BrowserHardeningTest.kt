@@ -270,4 +270,46 @@ class BrowserHardeningTest {
         assertEquals("https://example.com/a?b=1", HttpsFirst.upgrade("http://example.com/a?b=1", emptySet()))
         assertNull(HttpsFirst.upgrade("https://example.com", emptySet()))
     }
+
+    // ---- files a page builds itself (data: and blob: downloads) ----
+    private fun decodeData(url: String): String {
+        val p = DataUrl.parse(url)!!
+        val out = java.io.ByteArrayOutputStream()
+        DataUrl.writeTo(url, p, out)
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
+
+    @Test fun dataUrlBase64AndPercentText() {
+        assertEquals("hello", decodeData("data:text/plain;base64,aGVsbG8="))
+        // Padding is optional, and the escaped form of the signs still decodes.
+        assertEquals("hello", decodeData("data:text/plain;base64,aGVsbG8"))
+        assertEquals("a?>", decodeData("data:text/plain;base64,YT8%2B"))
+        assertEquals("a b,c", decodeData("data:text/plain,a%20b%2Cc"))
+        assertEquals("café", decodeData("data:text/plain;charset=utf-8,café"))
+        assertEquals("text/csv", DataUrl.parse("data:text/csv;charset=utf-8,a,b")!!.mime)
+        assertEquals("text/plain", DataUrl.parse("data:,x")!!.mime)
+        assertNull(DataUrl.parse("data:no-comma"))
+        assertNull(DataUrl.parse("https://example.com/"))
+    }
+
+    @Test fun base64DecoderRejectsGarbageAndCountsBytes() {
+        val out = java.io.ByteArrayOutputStream()
+        val d = B64Decoder(out)
+        d.feed("aGVs bG8=")
+        d.finish()
+        assertEquals(5L, d.count)
+        assertEquals("hello", out.toString("UTF-8"))
+        assertTrue(runCatching { B64Decoder(java.io.ByteArrayOutputStream()).feed("a!b") }.isFailure)
+        assertTrue(runCatching { B64Decoder(java.io.ByteArrayOutputStream()).also { it.feed("a"); it.finish() } }.isFailure)
+    }
+
+    @Test fun pageFileNameFollowsTheLinkThenTheHeader() {
+        assertEquals("report.csv", PageFileName.pick("report.csv", null, "text/csv"))
+        assertEquals("report.csv", PageFileName.pick("report", null, "text/csv"))
+        assertEquals("a.txt", PageFileName.pick("../../a.txt", null, null))
+        assertEquals("x.pdf", PageFileName.pick(null, "attachment; filename=\"x.pdf\"", null))
+        assertEquals("naïve.txt", PageFileName.pick(null, "attachment; filename*=UTF-8''na%C3%AFve.txt", "text/plain"))
+        assertEquals("download.json", PageFileName.pick("", null, "application/json"))
+        assertEquals("download", PageFileName.pick(null, null, null))
+    }
 }

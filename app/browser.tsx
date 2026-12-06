@@ -100,6 +100,17 @@ const QUIET_NOTICE: Partial<Record<BrowserRefusalReason, string>> = {
   redirectNotFound: notices.browser.redirectNotFound,
 };
 
+/** The words for a note the page view raised. An unknown note falls back to the player note. */
+const PAGE_NOTE: Record<string, string> = {
+  drm: notices.browser.drm,
+  blob: notices.browser.blob,
+  fileBusy: notices.browser.fileBusy,
+  fileFailed: notices.browser.fileFailed,
+  fileTooBig: notices.browser.fileTooBig,
+  fileNoSpace: notices.browser.fileNoSpace,
+};
+const pageNoteMessage = (note: string): string => PAGE_NOTE[note] ?? notices.browser.blob;
+
 /** How long the Undo row stays after Remove, Clear or closing tabs. */
 const UNDO_MS = 5000;
 
@@ -895,7 +906,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         return;
       }
       // A playlist is a video, not a text file: it goes to the stream sheet.
-      const streamKind = playlistKind(e.mime, e.url);
+      const streamKind = e.handed ? null : playlistKind(e.mime, e.url);
       if (streamKind) {
         openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, userAgent: e.userAgent || d.page?.userAgent || '' });
         return;
@@ -909,6 +920,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // The page's title names the file only when the page is the file itself, not a page that links to it.
         pageTitle: isSameUrl(e.url, d.page?.url) ? d.page?.title ?? '' : '',
         userAgent: e.userAgent || d.page?.userAgent || '',
+        ...(e.handed ? { fromPage: true, installer: e.installer === true } : {}),
       });
     },
     onMagnet: (_id, e) => toAddTorrent(e.uri),
@@ -933,9 +945,11 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     onCrashed: (id) => patch(id, (d) => void (d.crashed = true)),
     onPageNote: (id, e) => {
       const d = getData(id);
-      if (id !== activeIdRef.current || d.notes.has(e.note)) return;
-      d.notes.add(e.note);
-      showNotice({ message: e.note === 'drm' ? notices.browser.drm : notices.browser.blob }, 5000);
+      // The two notes about the player show once per tab; a file the user just asked for always says how it went.
+      const once = e.note === 'drm' || e.note === 'blob';
+      if (id !== activeIdRef.current || (once && d.notes.has(e.note))) return;
+      if (once) d.notes.add(e.note);
+      showNotice({ message: pageNoteMessage(e.note) }, 5000);
     },
     onNewWindow: (id, e) => {
       // A window a sign-in tab opened on a tap ("Continue with Google") keeps the sign-in bar. Without a tap it is an

@@ -81,11 +81,18 @@ export type BrowserDownloadRequestEvent = {
   name: string | null;
   userAgent: string;
   referer: string | null;
+  /** The page built this file itself (a blob or data link): `url` is a one-off address on this phone for the finished copy. */
+  handed?: boolean;
+  /** The file is an installer or script, so the save sheet warns. Set for page-built files only. */
+  installer?: boolean;
 };
 export type BrowserMagnetEvent = { uri: string };
 export type BrowserRefusedEvent = { url: string; reason: BrowserRefusalReason };
-/** `drm`: the page uses protected video. `blob`: the player streams in a way Maglev can't save. */
-export type BrowserNoteEvent = { note: 'drm' | 'blob' };
+/**
+ * `drm`: the page uses protected video. `blob`: the player streams in a way Maglev can't save.
+ * `fileBusy`, `fileFailed`, `fileTooBig`, `fileNoSpace`: copying a file the page built itself (it is working, couldn't, is over the size limit, doesn't fit).
+ */
+export type BrowserNoteEvent = { note: 'drm' | 'blob' | 'fileBusy' | 'fileFailed' | 'fileTooBig' | 'fileNoSpace' };
 
 export type PopupKind = 'window' | 'redirect' | 'app';
 /** Open `url` in a new foreground tab with this tab as its opener. `gesture` is true for a tapped link or `window.open`. */
