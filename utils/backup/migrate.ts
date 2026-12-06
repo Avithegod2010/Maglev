@@ -89,7 +89,7 @@ function normalizeVideo(raw: unknown): BackupVideo | undefined {
   const rate = a ? num(a.mp3Bitrate) : 0;
   return {
     page,
-    kind: wantsAudio ? 'audio' : 'video',
+    kind: raw.kind === 'photo' ? 'photo' : wantsAudio ? 'audio' : 'video',
     ...(wantsAudio ? { audio: { format, ...(format === 'mp3' ? { mp3Bitrate: rate } : {}) } } : {}),
   };
 }

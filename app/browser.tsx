@@ -466,11 +466,14 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const pendingTorrent = useRef<AbortController | null>(null);
   const openTarget = useCallback(
     (t: DownloadTarget) => {
+      // A newer link replaces an older torrent read still loading, whatever kind it is: otherwise the old read could finish
+      // later and open Add torrent over (or in place of) this link's save sheet.
+      pendingTorrent.current?.abort();
+      pendingTorrent.current = null;
       if (!isTorrentDownload(t)) {
         setTarget(t);
         return;
       }
-      pendingTorrent.current?.abort();
       const ctl = new AbortController();
       pendingTorrent.current = ctl;
       showNotice({ message: torrentLinkCopy.opening }, 2500);

@@ -3,6 +3,7 @@
  */
 import { SETTINGS_SCHEMA_VERSION, type MaglevSettings } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import type { StatsSection } from '../stats/store.ts';
+import { isPhotoName } from '../videoSiteRefresh.ts';
 import type { DownloadSnapshot, Snapshot } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import {
   BACKUP_EXTENSION,
@@ -158,8 +159,10 @@ export function downloadToBackup(d: DownloadSnapshot): BackupDownload | null {
   if (isVideoDownload(d)) {
     // A stream saved from a browser page is one of possibly several on it; reading the page again would pick the first video, not this one.
     const page = d.fromRead === true && d.pageUrl && /^https?:\/\//i.test(d.pageUrl) ? scrubUrl(d.pageUrl) : null;
-    const audio = audioChoice(d);
-    const video: BackupVideo = { page, kind: audio ? 'audio' : 'video', ...(audio ? { audio } : {}) };
+    // A photo is saved as a picture file, never a stream; without its kind restore would send the post to the video queue.
+    const photo = !d.stream && isPhotoName(d.name);
+    const audio = photo ? null : audioChoice(d);
+    const video: BackupVideo = { page, kind: photo ? 'photo' : audio ? 'audio' : 'video', ...(audio ? { audio } : {}) };
     // Without a page link the entry is kept so restore can say how many could not come back.
     const shown = page ?? (/^https?:\/\//i.test(d.urlDisplay) ? scrubUrl(d.urlDisplay) : null);
     if (!shown) return null;
