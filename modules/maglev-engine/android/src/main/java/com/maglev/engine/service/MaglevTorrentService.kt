@@ -244,6 +244,11 @@ class MaglevTorrentService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
+    /** `adb shell dumpsys activity service` prints the state dump in pull request builds; the released app prints nothing. */
+    override fun dump(fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        if (com.maglev.engine.debug.PrDebugHooks.enabled(this)) writer.println(com.maglev.engine.debug.PrDebugHooks.dumpText(applicationContext))
+    }
+
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         StorageHealthDriver.stop(this)
