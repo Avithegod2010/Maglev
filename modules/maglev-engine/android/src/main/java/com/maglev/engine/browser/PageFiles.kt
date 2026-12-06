@@ -75,12 +75,14 @@ object DataUrl {
 
     fun parse(url: String): Parsed? {
         if (!url.startsWith("data:", ignoreCase = true)) return null
-        val comma = url.indexOf(',')
-        if (comma < 0) return null
+        // The type and flags are short; a comma further in than this is not a data address worth reading.
+        val comma = url.indexOf(',', 0).takeIf { it in 0..4096 } ?: return null
         val parts = url.substring(5, comma).split(';').map { it.trim() }
         val first = parts.firstOrNull().orEmpty()
-        val mime = if (first.contains('/')) first.lowercase() else "text/plain"
-        return Parsed(mime, parts.any { it.equals("base64", ignoreCase = true) }, comma + 1)
+        val base64 = parts.any { it.equals("base64", ignoreCase = true) }
+        // No type and base64 data is binary as far as a name goes; a plain text address is text.
+        val mime = if (first.contains('/')) first.lowercase() else if (base64) "application/octet-stream" else "text/plain"
+        return Parsed(mime, base64, comma + 1)
     }
 
     /** Decodes the payload into [out] and returns the byte count. Throws [IllegalArgumentException] on bad data. */

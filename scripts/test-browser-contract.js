@@ -227,7 +227,7 @@ check('page scan bridge exposes exactly one method and validates input', () => {
   assert(/addJavascriptInterface\(fileJobs\.bridge, PageFileJobs\.BRIDGE_NAME\)/.test(view), 'the file bridge is added by name');
   assert.strictEqual((view.match(/addJavascriptInterface\(/g) || []).length, 2, 'no other JS interface');
   const jobs = read(`${BROWSER}/PageFileJobs.kt`);
-  assert(jobs.includes('takeIf { it.state == State.ACTIVE }'), 'a slice is taken only for an accepted job');
+  assert(jobs.includes('it.state == State.ACTIVE && it.secret == secret'), 'a slice is taken only for an accepted job, with its secret');
   assert(jobs.includes('optString("k") == key'), 'a job starts only with the view key');
   assert(jobs.includes('host.userAsked(true)'), 'the download hold rule decides before anything is copied');
   assert(jobs.includes('MAX_BYTES') && jobs.includes('MAX_CHUNK_CHARS'), 'size caps');

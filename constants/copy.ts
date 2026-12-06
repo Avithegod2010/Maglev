@@ -106,7 +106,7 @@ export const notices = {
     blob: "This player streams in a way Maglev can't save.",
     /** Copying a file the page built itself (a Download or Export button). */
     fileBusy: 'Getting the file from the page.',
-    fileFailed: "Couldn't save this file: the page took it back.",
+    fileFailed: "Couldn't save this file from this page.",
     fileTooBig: 'This file is too big to save from a page.',
     fileNoSpace: "There isn't enough space to save this file.",
     linkCopied: 'Link copied.',

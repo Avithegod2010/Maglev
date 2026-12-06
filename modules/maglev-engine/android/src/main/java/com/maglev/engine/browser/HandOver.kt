@@ -2,43 +2,57 @@ package com.maglev.engine.browser
 
 import android.content.Context
 import android.net.Uri
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
-import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
-import kotlin.concurrent.thread
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Hands a file Maglev already holds (one a page built itself) to the download engine, so it is saved, named, sorted and
- * listed exactly like a link. The engine only fetches addresses, so the file is offered once at an unguessable address
- * on this phone's loopback port, which only this phone can reach, and is deleted when the transfers have read all of it
- * or nobody asks for it for a while. Range requests are answered, so the engine's size check (a one-byte range) and
- * parts both work.
+ * listed exactly like a link. The engine only fetches addresses, so the file is offered at an unguessable address on
+ * this phone's loopback port. Range requests are answered, so the engine's size check (a one-byte range) and parts both
+ * work.
+ *
+ * A copy lives as long as its download needs it: the engine's poll reports each download ([reportDownloads]), and the
+ * copy goes when its download finished or was removed. A copy whose download never appeared (the save sheet was closed)
+ * goes after [UNLISTED_MS]. A run that ended takes its copies with it (the address names a port that no longer exists),
+ * so a download that was interrupted by Android closing Maglev has to be saved again from the page.
  */
 object HandOver {
     private const val DIR = "page-files"
-    /** A file nobody asked for (the save sheet was closed) goes after this long. */
-    private const val UNTOUCHED_MS = 30 * 60 * 1000L
-    /** A file the engine has read from but not finished (a paused download) goes after this long without a request. */
-    private const val IDLE_MS = 2 * 60 * 60 * 1000L
+    private const val UNLISTED_MS = 30 * 60 * 1000L
+    /** A download the poll stopped reporting without ever finishing (the service was off) frees its copy after this. */
+    private const val STALE_MS = 12 * 60 * 60 * 1000L
+    /** The most bytes held for downloads that have not finished. Older copies nobody asked for go first. */
+    private const val MAX_HELD = 3L * 1024 * 1024 * 1024
     private const val HEAD_LIMIT = 16 * 1024
-    private const val SOCKET_TIMEOUT_MS = 30_000
+    private const val HEAD_DEADLINE_MS = 5_000L
+    private const val CONNECTION_MAX_MS = 15 * 60 * 1000L
+    private const val WORKERS = 4
+    private const val REAP_EVERY_S = 60L
 
     private class Entry(val file: File, val name: String, val mime: String, val size: Long) {
         val created = System.currentTimeMillis()
         @Volatile var touchedAt = 0L
-        val served = AtomicLong(0)
+        /** The engine's list has shown this download at least once. */
+        @Volatile var listed = false
     }
 
     private val entries = ConcurrentHashMap<String, Entry>()
     private var server: ServerSocket? = null
+    private var pool: ThreadPoolExecutor? = null
+    private var reaper: ScheduledExecutorService? = null
     private var swept = false
 
     /** The folder for files being copied out of a page. The first call in a run empties it: whatever is there is from a run that ended. */
@@ -55,13 +69,63 @@ object HandOver {
 
     fun newPart(c: Context): File = File.createTempFile("part", ".tmp", folder(c))
 
-    /** The address to give the engine for [part] (finished, never written to again), or null when no port could be opened. */
+    /** A type that is safe in a header: letters, digits and a few signs, as type/subtype. Anything else is a plain file. */
+    fun safeMime(raw: String?): String {
+        val m = raw?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        return if (Regex("[a-z0-9][a-z0-9!#&^_.+-]{0,60}/[a-z0-9][a-z0-9!#&^_.+-]{0,60}").matches(m)) m else "application/octet-stream"
+    }
+
+    /**
+     * The address to give the engine for [part] (finished, never written to again), or null when no port could be opened
+     * or too much is already held for downloads that have not finished.
+     */
     fun offer(part: File, name: String, mime: String): String? {
-        val port = start() ?: return null
+        val size = part.length()
         reap()
+        // Copies nobody has asked for yet make room for this one, oldest first.
+        var held = entries.values.sumOf { it.size }
+        if (held + size > MAX_HELD) {
+            for ((token, e) in entries.entries.filter { !it.value.listed }.sortedBy { it.value.created }) {
+                if (held + size <= MAX_HELD) break
+                held -= e.size
+                drop(token)
+            }
+            if (held + size > MAX_HELD) return null
+        }
+        // The copy is listed before the port is opened, so an idle check in between can't close the port it is about to need.
         val token = UUID.randomUUID().toString().replace("-", "")
-        entries[token] = Entry(part, name, mime.ifBlank { "application/octet-stream" }, part.length())
+        entries[token] = Entry(part, name, safeMime(mime), size)
+        val port = start()
+        if (port == null) {
+            entries.remove(token)
+            return null
+        }
         return "http://127.0.0.1:$port/$token/" + Uri.encode(name)
+    }
+
+    /**
+     * The engine's downloads, as the poll lists them. A copy goes when its download finished, or when a download it had
+     * been listed under is gone (removed).
+     */
+    fun reportDownloads(rows: List<Map<String, Any?>>) {
+        if (entries.isEmpty()) return
+        val states = HashMap<String, String?>()
+        for (r in rows) {
+            val u = r["url_display"] as? String ?: continue
+            val at = u.indexOf("://127.0.0.1:")
+            if (at < 0) continue
+            val token = u.substring(at + 13).substringAfter('/', "").substringBefore('/')
+            if (entries.containsKey(token)) states[token] = r["state"] as? String
+        }
+        for ((token, e) in entries) {
+            if (states.containsKey(token)) {
+                e.listed = true
+                if (states[token] == "finished") drop(token)
+            } else if (e.listed) {
+                drop(token)
+            }
+        }
+        reap()
     }
 
     @Synchronized
@@ -70,11 +134,28 @@ object HandOver {
         return try {
             val s = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
             server = s
-            thread(name = "HandOver", isDaemon = true) {
+            // A few workers and a short queue: a program on the phone that opens many connections gets turned away, and
+            // the transfers keep their turn.
+            val p = ThreadPoolExecutor(WORKERS, WORKERS, 30, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(8), { r ->
+                Thread(r, "HandOver").also { it.isDaemon = true }
+            }, ThreadPoolExecutor.AbortPolicy())
+            p.allowCoreThreadTimeOut(true)
+            pool = p
+            val acceptor = Thread({
                 while (!s.isClosed) {
                     val sock = try { s.accept() } catch (_: IOException) { break }
-                    thread(isDaemon = true) { serve(sock) }
+                    try {
+                        p.execute { serve(sock) }
+                    } catch (_: Exception) {
+                        try { sock.close() } catch (_: IOException) {}
+                    }
                 }
+            }, "HandOverAccept")
+            acceptor.isDaemon = true
+            acceptor.start()
+            if (reaper == null) {
+                reaper = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "HandOverReap").also { it.isDaemon = true } }
+                    .also { it.scheduleWithFixedDelay({ reap() }, REAP_EVERY_S, REAP_EVERY_S, TimeUnit.SECONDS) }
             }
             s.localPort
         } catch (_: IOException) {
@@ -82,22 +163,42 @@ object HandOver {
         }
     }
 
-    private fun drop(token: String) {
-        entries.remove(token)?.file?.delete()
-    }
-
+    /** Frees copies whose time is up, and closes the port when nothing is left to serve. */
     private fun reap() {
         val now = System.currentTimeMillis()
         for ((token, e) in entries) {
-            val gone = if (e.touchedAt == 0L) now - e.created > UNTOUCHED_MS else now - e.touchedAt > IDLE_MS
+            val gone = if (!e.listed) now - maxOf(e.created, e.touchedAt) > UNLISTED_MS else now - maxOf(e.created, e.touchedAt) > STALE_MS
             if (gone) drop(token)
         }
+        closeIfIdle()
     }
 
-    private fun readHead(inp: InputStream): String? {
+    private fun drop(token: String) {
+        entries.remove(token)?.file?.delete()
+        closeIfIdle()
+    }
+
+    @Synchronized
+    private fun closeIfIdle() {
+        if (entries.isNotEmpty()) return
+        try { server?.close() } catch (_: IOException) {}
+        server = null
+        pool?.shutdown()
+        pool = null
+        reaper?.shutdownNow()
+        reaper = null
+    }
+
+    /** The request head, read with one deadline for the whole of it (a client that trickles bytes is cut off). */
+    private fun readHead(s: Socket): String? {
+        val inp = BufferedInputStream(s.getInputStream(), 2048)
         val sb = StringBuilder()
+        val end = System.nanoTime() + HEAD_DEADLINE_MS * 1_000_000L
         while (sb.length < HEAD_LIMIT) {
-            val b = inp.read()
+            val left = (end - System.nanoTime()) / 1_000_000L
+            if (left <= 0) return null
+            s.soTimeout = left.toInt().coerceAtLeast(1)
+            val b = try { inp.read() } catch (_: IOException) { return null }
             if (b < 0) return null
             sb.append(b.toChar())
             if (sb.length >= 4 && sb.endsWith("\r\n\r\n")) return sb.toString()
@@ -111,10 +212,16 @@ object HandOver {
     }
 
     private fun serve(sock: Socket) {
+        // A connection cannot hold a worker for ever, whether it never sends or never reads.
+        val cutter = Thread({
+            try { Thread.sleep(CONNECTION_MAX_MS) } catch (_: InterruptedException) { return@Thread }
+            try { sock.close() } catch (_: IOException) {}
+        }, "HandOverCut")
+        cutter.isDaemon = true
+        cutter.start()
         try {
             sock.use { s ->
-                s.soTimeout = SOCKET_TIMEOUT_MS
-                val head = readHead(s.getInputStream()) ?: return
+                val head = readHead(s) ?: return
                 val lines = head.split("\r\n")
                 val first = lines[0].split(' ')
                 val out = s.getOutputStream()
@@ -160,35 +267,29 @@ object HandOver {
                 out.write(h.toString().toByteArray(Charsets.ISO_8859_1))
                 e.touchedAt = System.currentTimeMillis()
                 if (method == "HEAD") { out.flush(); return }
-                var written = 0L
-                try {
-                    FileInputStream(e.file).use { f ->
-                        var skip = start
-                        while (skip > 0) {
-                            val n = f.skip(skip)
-                            if (n <= 0) break
-                            skip -= n
-                        }
-                        val buf = ByteArray(64 * 1024)
-                        var left = len
-                        while (left > 0) {
-                            val n = f.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            written += n
-                            left -= n
-                            e.touchedAt = System.currentTimeMillis()
-                        }
+                FileInputStream(e.file).use { f ->
+                    var skip = start
+                    while (skip > 0) {
+                        val n = f.skip(skip)
+                        if (n <= 0) break
+                        skip -= n
                     }
-                    out.flush()
-                } finally {
-                    // The size check asks for one byte and is not the transfer. Once the transfers have read the whole
-                    // file there is nothing left to serve, so the copy goes.
-                    if (len > 1 && written > 0 && e.served.addAndGet(written) >= size) drop(token)
+                    val buf = ByteArray(64 * 1024)
+                    var left = len
+                    while (left > 0) {
+                        val n = f.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        left -= n
+                        e.touchedAt = System.currentTimeMillis()
+                    }
                 }
+                out.flush()
             }
         } catch (_: IOException) {
-            // The reader went away; the file stays for its next request.
+            // The reader went away; the copy stays for its next request.
+        } finally {
+            cutter.interrupt()
         }
     }
 }

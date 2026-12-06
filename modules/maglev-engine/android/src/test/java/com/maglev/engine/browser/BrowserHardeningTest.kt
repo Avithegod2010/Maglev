@@ -289,6 +289,12 @@ class BrowserHardeningTest {
         assertEquals("text/csv", DataUrl.parse("data:text/csv;charset=utf-8,a,b")!!.mime)
         assertEquals("text/plain", DataUrl.parse("data:,x")!!.mime)
         assertNull(DataUrl.parse("data:no-comma"))
+        // Binary data with no stated type is not named like a text file.
+        assertEquals("application/octet-stream", DataUrl.parse("data:;base64,AAEC")!!.mime)
+        // A type goes into a header only when it is a plain type/subtype.
+        assertEquals("text/csv", HandOver.safeMime("text/csv; charset=utf-8"))
+        assertEquals("application/octet-stream", HandOver.safeMime("text/html\r\nSet-Cookie: x=1"))
+        assertEquals("application/octet-stream", HandOver.safeMime(null))
         assertNull(DataUrl.parse("https://example.com/"))
     }
 

@@ -546,6 +546,8 @@ object EngineHost {
         // Link downloads count like torrents, or a restart with only a download running stops the service.
         val summary = summarize(allTransfers(torrents, downloads), list["streaming"] == true)
         notifyNeedsLink(downloads)
+        // A file a page built is held for its download; the copy goes once that download is finished or removed.
+        com.maglev.engine.browser.HandOver.reportDownloads(downloads)
         val counted = summary.busy + summary.pausedByRules + summary.pausedBySchedule + (if (videoWork) 1 else 0)
         if (RestartPolicy.decide(intent.copy(activeTorrents = counted)) == RestartDecision.StayStopped) {
             setWanted(c, false)

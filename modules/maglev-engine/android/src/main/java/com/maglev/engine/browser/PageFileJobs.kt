@@ -35,6 +35,12 @@ interface PageFileHost {
  * which appends it to a temporary file; the finished file is then handed to the download sheet through [HandOver].
  * A data: address is decoded here. Both honour the download hold rule: nothing is copied unless the user just tapped.
  * One job per address; a job is dropped, with its partial file, when the page navigates or the tab closes.
+ *
+ * The page can see everything its own scripts see, so the view key and the per-job secret keep honest mistakes apart
+ * (a stale script, a second frame); they are not a security boundary against the page. The real gate is the tap rule:
+ * nothing is copied unless the user just tapped, and the user still sees the save sheet before anything is saved.
+ * Known limit: a blob made in another site's frame, or a page whose content policy forbids reading blob: addresses,
+ * cannot be read from here, so those downloads end with the "couldn't save" note.
  */
 class PageFileJobs(private val host: PageFileHost) {
     private enum class State { PENDING, ACTIVE }
@@ -44,6 +50,8 @@ class PageFileJobs(private val host: PageFileHost) {
         var out: OutputStream? = null
         var written = 0L
         var state = State.PENDING
+        /** Handed to the page with the go-ahead; later slices of this job must carry it. */
+        val secret: String = UUID.randomUUID().toString().replace("-", "")
     }
 
     /** The key the page script sends with each call. A new page gets the script again, so one key per view is enough. */
@@ -69,7 +77,7 @@ class PageFileJobs(private val host: PageFileHost) {
         if (!ID_RE.matches(id) || !url.startsWith("blob:", ignoreCase = true) || url.length > MAX_URL) return
         val size = o.optLong("size", -1)
         val name = PageFileName.pick(o.optString("name"), null, o.optString("mime"))
-        val mime = o.optString("mime").take(100)
+        val mime = HandOver.safeMime(o.optString("mime"))
         host.post { decide(Job(id, url, name, mime, size)) }
     }
 
@@ -89,9 +97,9 @@ class PageFileJobs(private val host: PageFileHost) {
         }
     }
 
-    internal fun chunk(id: String, text: String?): Boolean {
+    internal fun chunk(id: String, secret: String?, text: String?): Boolean {
         if (text == null || text.length > MAX_CHUNK_CHARS) return false
-        val j = synchronized(lock) { jobs[id] }?.takeIf { it.state == State.ACTIVE } ?: return false
+        val j = synchronized(lock) { jobs[id] }?.takeIf { it.state == State.ACTIVE && it.secret == secret } ?: return false
         return try {
             synchronized(j) {
                 val out = j.out ?: return false
@@ -109,8 +117,8 @@ class PageFileJobs(private val host: PageFileHost) {
         }
     }
 
-    internal fun end(id: String, total: String?) {
-        val j = synchronized(lock) { jobs[id] }?.takeIf { it.state == State.ACTIVE } ?: return
+    internal fun end(id: String, secret: String?, total: String?) {
+        val j = synchronized(lock) { jobs[id] }?.takeIf { it.state == State.ACTIVE && it.secret == secret } ?: return
         val part = synchronized(j) {
             try { j.out?.close() } catch (_: IOException) {}
             j.out = null
@@ -124,8 +132,8 @@ class PageFileJobs(private val host: PageFileHost) {
         finish(part, j.name, j.mime, j.size)
     }
 
-    internal fun fail(id: String) {
-        val j = synchronized(lock) { jobs[id] } ?: return
+    internal fun fail(id: String, secret: String?) {
+        val j = synchronized(lock) { jobs[id] }?.takeIf { it.secret == secret } ?: return
         drop(j, "fileFailed")
     }
 
@@ -147,19 +155,20 @@ class PageFileJobs(private val host: PageFileHost) {
         if (!host.alive()) return
         val viaDownload = synchronized(lock) { granted.remove(j.url) != null }
         val tooMany = synchronized(lock) { jobs.size >= MAX_JOBS || jobs.containsKey(j.id) || recentSeen(j.url) }
-        if (tooMany || !(viaDownload || host.userAsked(true))) return go(j.id, false)
-        if (j.size <= 0) return go(j.id, false).also { host.note("fileFailed") }
-        if (j.size > MAX_BYTES) return go(j.id, false).also { host.note("fileTooBig") }
+        if (tooMany || !(viaDownload || host.userAsked(true))) return go(j, false)
+        if (j.size <= 0) return go(j, false).also { host.note("fileFailed") }
+        if (j.size > MAX_BYTES) return go(j, false).also { host.note("fileTooBig") }
         val part = try {
             val dir = HandOver.folder(host.context)
-            if (freeBytes(dir) < j.size + SPACE_MARGIN) {
+            // The engine saves a second copy while this one is still held, so the file needs room twice.
+            if (freeBytes(dir) < 2 * j.size + SPACE_MARGIN) {
                 host.note("fileNoSpace")
-                return go(j.id, false)
+                return go(j, false)
             }
             HandOver.newPart(host.context)
         } catch (_: IOException) {
             host.note("fileFailed")
-            return go(j.id, false)
+            return go(j, false)
         }
         try {
             j.part = part
@@ -167,7 +176,7 @@ class PageFileJobs(private val host: PageFileHost) {
         } catch (_: IOException) {
             part.delete()
             host.note("fileFailed")
-            return go(j.id, false)
+            return go(j, false)
         }
         j.state = State.ACTIVE
         synchronized(lock) {
@@ -175,11 +184,11 @@ class PageFileJobs(private val host: PageFileHost) {
             recent[j.url] = now()
         }
         if (j.size > BUSY_NOTE_BYTES) host.note("fileBusy")
-        go(j.id, true)
+        go(j, true)
     }
 
-    private fun go(id: String, ok: Boolean) {
-        host.runJs("window.__maglevBS&&window.__maglevBS.go(" + JSONObject.quote(id) + "," + ok + ")")
+    private fun go(j: Job, ok: Boolean) {
+        host.runJs("window.__maglevBS&&window.__maglevBS.go(" + JSONObject.quote(j.id) + "," + ok + "," + JSONObject.quote(if (ok) j.secret else "") + ")")
     }
 
     /** WebView reported a blob: download it was not hooked for (a script set location, or the hook was late). */
@@ -203,13 +212,13 @@ class PageFileJobs(private val host: PageFileHost) {
     fun fromDataDownload(url: String, disposition: String?) {
         val seen = synchronized(lock) { recentSeen(dataKey(url)) }
         if (seen || !host.userAsked(true)) return
+        if (url.length > DataUrl.MAX_CHARS) return host.note("fileTooBig")
         val parsed = DataUrl.parse(url)
         if (parsed == null) return host.note("fileFailed")
-        if (url.length > DataUrl.MAX_CHARS) return host.note("fileTooBig")
         synchronized(lock) { recent[dataKey(url)] = now() }
         val name = PageFileName.pick(hintFor(), disposition, parsed.mime)
         val part = try {
-            if (freeBytes(HandOver.folder(host.context)) < url.length.toLong() + SPACE_MARGIN) return host.note("fileNoSpace")
+            if (freeBytes(HandOver.folder(host.context)) < 2 * url.length.toLong() + SPACE_MARGIN) return host.note("fileNoSpace")
             HandOver.newPart(host.context)
         } catch (_: IOException) {
             return host.note("fileFailed")
@@ -241,7 +250,8 @@ class PageFileJobs(private val host: PageFileHost) {
 
     /** Called with the lock free. Drops a job after a failure and tells the page to stop reading. */
     private fun drop(j: Job, noteKind: String?) {
-        synchronized(lock) { jobs.remove(j.id) }
+        // A job that is already gone was dropped on purpose (the page navigated or the tab closed): no note for that.
+        if (synchronized(lock) { jobs.remove(j.id) } == null) return
         cleanup(j)
         host.post {
             if (!host.alive()) return@post
@@ -298,7 +308,7 @@ class PageFileJobs(private val host: PageFileHost) {
         private const val MAX_URL = 4096
         private const val MAX_JSON = 16 * 1024
         private const val MAX_CHUNK_CHARS = 1_500_000
-        private const val DUP_MS = 15_000L
+        private const val DUP_MS = 4_000L
         private const val HINT_MS = 5_000L
         private val ID_RE = Regex("[A-Za-z0-9]{8,48}")
 
@@ -329,12 +339,12 @@ class PageFileJobs(private val host: PageFileHost) {
   S.grab = function(url, name, mime, viaDownload, ev){
     if (!/^blob:/i.test(url)) return false;
     var t = Date.now();
-    if (S.seen[url] && t - S.seen[url] < 15000) return true;
+    if (S.seen[url] && t - S.seen[url] < 4000) return true;
     var p;
     try { p = fetch(url).then(function(r){ if (!r.ok) throw new Error('no'); return r.blob(); }); } catch (e) { return false; }
     S.seen[url] = t;
     var id = rid();
-    var j = S.jobs[id] = { blob: null };
+    var j = S.jobs[id] = { blob: null, url: url };
     p.then(function(b){
       if (ev && ev.defaultPrevented) { delete S.jobs[id]; return; }
       j.blob = b;
@@ -346,25 +356,26 @@ class PageFileJobs(private val host: PageFileHost) {
     });
     return true;
   };
-  S.go = function(id, ok){
+  S.go = function(id, ok, sec){
     var j = S.jobs[id];
     if (!j || !j.blob) return;
-    if (!ok) { delete S.jobs[id]; return; }
+    // A refused tap leaves nothing behind, so the next tap on the same link is looked at again.
+    if (!ok) { delete S.seen[j.url]; delete S.jobs[id]; return; }
     var b = j.blob, off = 0, total = b.size;
     (function next(){
       if (!S.jobs[id]) return;
-      if (off >= total) { delete S.jobs[id]; try { B.end(id, String(total)); } catch (e) {} return; }
+      if (off >= total) { delete S.jobs[id]; try { B.end(id, sec, String(total)); } catch (e) {} return; }
       var end = Math.min(off + CH, total);
       slice64(b.slice(off, end)).then(function(s){
         var more = false;
-        try { more = B.chunk(id, s) === true; } catch (e) {}
+        try { more = B.chunk(id, sec, s) === true; } catch (e) {}
         if (!more) { delete S.jobs[id]; return; }
         off = end;
         next();
-      }, function(){ delete S.jobs[id]; try { B.fail(id); } catch (e) {} });
+      }, function(){ delete S.jobs[id]; try { B.fail(id, sec); } catch (e) {} });
     })();
   };
-  S.stop = function(id){ delete S.jobs[id]; };
+  S.stop = function(id){ var j = S.jobs[id]; if (j) delete S.seen[j.url]; delete S.jobs[id]; };
   function onAnchor(a, ev){
     try {
       if (!a || !a.hasAttribute || !a.hasAttribute('download')) return;
@@ -388,14 +399,14 @@ class PageFileJobs(private val host: PageFileHost) {
 }
 
 /**
- * The one object the page can call to hand over a file. Every call carries the view's key, and a slice is only taken
- * for a job this side accepted, so a page that never asked, or a frame from another site, writes nothing.
+ * The one object the page can call to hand over a file. A job starts with the view's key and every later call carries the
+ * job's secret, and a slice is only taken for a job this side accepted, so a stale script or another frame writes nothing.
  */
 class PageFileBridge(private val jobs: PageFileJobs) {
     @JavascriptInterface fun begin(json: String?) = jobs.begin(json)
     @JavascriptInterface fun lost(json: String?) = jobs.lost(json)
     @JavascriptInterface fun nameHint(json: String?) = jobs.nameHint(json)
-    @JavascriptInterface fun chunk(id: String?, text: String?): Boolean = id != null && jobs.chunk(id, text)
-    @JavascriptInterface fun end(id: String?, total: String?) { if (id != null) jobs.end(id, total) }
-    @JavascriptInterface fun fail(id: String?) { if (id != null) jobs.fail(id) }
+    @JavascriptInterface fun chunk(id: String?, secret: String?, text: String?): Boolean = id != null && jobs.chunk(id, secret, text)
+    @JavascriptInterface fun end(id: String?, secret: String?, total: String?) { if (id != null) jobs.end(id, secret, total) }
+    @JavascriptInterface fun fail(id: String?, secret: String?) { if (id != null) jobs.fail(id, secret) }
 }
