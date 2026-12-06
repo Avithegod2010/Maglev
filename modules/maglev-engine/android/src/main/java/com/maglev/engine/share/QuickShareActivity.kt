@@ -585,7 +585,7 @@ class QuickShareActivity : Activity() {
                 ui.post { render() }
                 return@execute
             }
-            settle(cls, QuickShareAdd.inspect(cls, localTorrent))
+            settle(cls, QuickShareAdd.inspect(applicationContext, cls, localTorrent))
             ui.post { render() }
         }
     }
@@ -615,7 +615,7 @@ class QuickShareActivity : Activity() {
         ui.postDelayed(giveUp, ASK_MS)
         worker.execute {
             val answer = if (QuickShareAdd.startEngine(app)) {
-                QuickShareAdd.askServer(url, deadline - SystemClock.elapsedRealtime())
+                QuickShareAdd.askServer(app, url, deadline - SystemClock.elapsedRealtime())
             } else {
                 QuickShareAdd.Answer.Failed
             }

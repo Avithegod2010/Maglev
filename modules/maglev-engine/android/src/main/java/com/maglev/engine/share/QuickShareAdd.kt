@@ -84,7 +84,7 @@ object QuickShareAdd {
     }
 
     /** Name, size and file count from the core. A failure leaves the fields null (shown as unknown). */
-    fun inspect(cls: ShareClass, localTorrent: String?): Info = when (cls.kind) {
+    fun inspect(c: Context, cls: ShareClass, localTorrent: String?): Info = when (cls.kind) {
         ShareKind.MAGNET, ShareKind.TORRENT_FILE -> {
             val src = localTorrent ?: cls.source ?: return Info(null, null, null, null)
             val meta = EngineHost.resolveMetadata(src, METADATA_MS)
@@ -96,7 +96,7 @@ object QuickShareAdd {
                 (meta["info_hash"] as? String)?.lowercase() ?: cls.infoHash,
             )
         }
-        ShareKind.FILE_LINK -> (askServer(cls.source ?: "", PROBE_MS) as? Answer.File)?.info ?: Info(null, null, null, null)
+        ShareKind.FILE_LINK -> (askServer(c, cls.source ?: "", PROBE_MS) as? Answer.File)?.info ?: Info(null, null, null, null)
         else -> Info(null, null, null, null)
     }
 
@@ -120,10 +120,17 @@ object QuickShareAdd {
      * Content-Disposition says, and its download refuses the same answers, so the card never offers Download for a
      * link the download would turn down. Only that HTML answer is [Answer.Page]. HTTP 429 and 503 are [Answer.Busy];
      * every other failure is [Answer.Failed], so a card never calls a link a page that the server did not call a page.
+     * The request carries the in-app browser's sign-in for the link ([LinkSignIn]), so a file behind a login is read.
      */
-    fun askServer(url: String, timeoutMs: Long): Answer {
+    fun askServer(c: Context, url: String, timeoutMs: Long): Answer {
         if (url.isEmpty() || timeoutMs <= 0) return Answer.Failed
-        return answerOf(EngineHost.probeUrl(url, emptyMap(), timeoutMs))
+        return answerOf(EngineHost.probeUrl(url, signInOptions(c, url), timeoutMs))
+    }
+
+    /** Download options holding the browser's sign-in for [url], or none. */
+    private fun signInOptions(c: Context, url: String): Map<String, Any?> {
+        val headers = LinkSignIn.headersFor(c, url)
+        return if (headers.isEmpty()) emptyMap() else mapOf("headers" to headers)
     }
 
     /** Sorts a `probeUrl` result by its `ok`, `code` and `http_status` keys (the failure map is built in error.rs). */
@@ -202,7 +209,7 @@ object QuickShareAdd {
         if (!startEngine(c)) return Outcome(false, "ENGINE_UNAVAILABLE", false, false)
         val serviceStarted = BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
         val res = if (cls.kind == ShareKind.FILE_LINK) {
-            EngineHost.addDownload(cls.source ?: "", mapOf("stats" to mapOf("via" to "share")))
+            EngineHost.addDownload(cls.source ?: "", signInOptions(c, cls.source ?: "") + mapOf("stats" to mapOf("via" to "share")))
         } else {
             EngineHost.addTorrent(localTorrent ?: cls.source ?: "", mapOf("stats" to mapOf("via" to "share")))
         }

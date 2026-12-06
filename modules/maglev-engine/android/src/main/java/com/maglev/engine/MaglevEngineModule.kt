@@ -634,6 +634,12 @@ class MaglevEngineModule : Module() {
             promise.resolve(runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull() ?: "")
         }
 
+        // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
+        // URL, the link is not http(s), or a private session may have used the jar.
+        AsyncFunction("getLinkHeaders") { url: String, promise: Promise ->
+            promise.resolve(runCatching { com.maglev.engine.share.LinkSignIn.headersFor(context, url) }.getOrNull() ?: emptyMap<String, Any?>())
+        }
+
         // Expires every cookie the jar returns for each URL (hosts the user passed a check on, or a private session
         // visited). Returns how many names were expired.
         // CookieManager.setCookie(url, value): "Any existing cookie with the same host, path and name will be replaced";
