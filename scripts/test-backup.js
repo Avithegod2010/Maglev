@@ -269,6 +269,15 @@ async function main() {
   const twoSites = M.parseBackup(E.serializeBackup(await E.buildBackup({ ...deps, downloads: [vid({ pageUrl: 'https://video.example/watch?v=s1' }), vid({ pageUrl: 'https://www.video.example/watch?v=s2' }), vid({ pageUrl: 'https://other.example/watch?v=s3' })] })));
   await I.restoreBackup(twoSites.backup, new Set(['downloads']), mk({ engine: vEngine, existingUrls: [], existingPageUrls: [] }));
   check('restore: videos from different sites go in separate queues (one site rate-limiting cannot stop the other)', queues.length === 2 && queues.some((q) => q.entries.length === 2) && queues.some((q) => q.entries.length === 1 && q.entries[0].url.includes('other.example')));
+  const ph = (n, over = {}) => vid({ name: `Post ${n}.jpg`, pageUrl: `https://video.example/p/xyz?img_index=${n}`, ...over });
+  const photoFile = M.parseBackup(E.serializeBackup(await E.buildBackup({ ...deps, downloads: [ph(1), ph(2), vid({ pageUrl: 'https://video.example/p/xyz?img_index=3', name: 'Post 3.mp4' })] })));
+  check('photos: a saved photo keeps its kind and its place in the post', photoFile.backup.downloads[0].video.kind === 'photo' && photoFile.backup.downloads[1].video.page.endsWith('img_index=2') && photoFile.backup.downloads[2].video.kind === 'video');
+  queues.length = 0;
+  const rph = await I.restoreBackup(photoFile.backup, new Set(['downloads']), mk({ engine: vEngine, existingUrls: [], existingPageUrls: [], defaultVideoQuality: () => '720p' }));
+  const photoQ = queues.find((q) => q.quality === 'photo');
+  check('photos: restore sends photos to a photo queue (paused, one entry per place) and the video to the video queue', !!photoQ && photoQ.paused === true && photoQ.entries.length === 2 && photoQ.entries[1].url.endsWith('img_index=2') && queues.some((q) => q.quality === '720p' && q.entries.length === 1) && rph.downloadsQueued === 3);
+  const oldKind = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 2, downloads: [{ url: 'https://video.example/p/xyz', name: 'a.jpg', video: { page: 'https://video.example/p/xyz', kind: 'video' } }] }));
+  check('photos: an older file with no photo kind still imports as a video', oldKind.ok && oldKind.backup.downloads[0].video.kind === 'video');
   const rv3 = await I.restoreBackup(vb, new Set(['downloads']), mk({ engine: { ...engine, videoQueueStart: async () => ({ ok: false, code: 'X', message: '' }) }, existingUrls: [] }));
   check('restore: a queue that cannot start counts as failed', rv3.downloadsFailed === 2);
   const oldV1 = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, downloads: [{ url: 'https://host.example/old.zip', name: 'old.zip' }] }));
