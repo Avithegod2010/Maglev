@@ -19,7 +19,7 @@ import com.maglev.engine.videosites.signin.PrivateMarker
 object LinkSignIn {
     /** `Cookie` and `User-Agent` for [url], or an empty map when the browser holds no cookie for it. */
     fun headersFor(c: Context?, url: String): Map<String, Any?> {
-        if (c == null || !isWebLink(url)) return emptyMap()
+        if (c == null || !isHttps(url)) return emptyMap()
         val cookie = cookieFor(c, url)
         if (cookie.isEmpty()) return emptyMap()
         val out = LinkedHashMap<String, Any?>()
@@ -28,10 +28,10 @@ object LinkSignIn {
         return out
     }
 
-    /** Only http and https links: a magnet, file or data link has no site to sign in to. */
-    internal fun isWebLink(url: String): Boolean {
+    /** Only https links: the engine's client has no HSTS, so a cookie must never go out in clear text, and a magnet, file or data link has no site to sign in to. */
+    internal fun isHttps(url: String): Boolean {
         val scheme = try { Uri.parse(url.trim()).scheme } catch (_: Exception) { null } ?: return false
-        return scheme.equals("http", ignoreCase = true) || scheme.equals("https", ignoreCase = true)
+        return scheme.equals("https", ignoreCase = true)
     }
 
     private fun cookieFor(c: Context, url: String): String = try {

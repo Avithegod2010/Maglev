@@ -646,7 +646,7 @@ class QuickShareActivity : Activity() {
                 ui.post { render() }
                 return@execute
             }
-            settle(cls, QuickShareAdd.inspect(applicationContext, cls, localTorrent))
+            settle(cls, QuickShareAdd.inspect(cls, localTorrent))
             ui.post { render() }
         }
     }
@@ -676,7 +676,7 @@ class QuickShareActivity : Activity() {
         ui.postDelayed(giveUp, ASK_MS)
         worker.execute {
             val answer = if (QuickShareAdd.startEngine(app)) {
-                QuickShareAdd.askServer(app, url, deadline - SystemClock.elapsedRealtime())
+                QuickShareAdd.askServer(url, deadline - SystemClock.elapsedRealtime())
             } else {
                 QuickShareAdd.Answer.Failed
             }
@@ -781,7 +781,8 @@ class QuickShareActivity : Activity() {
             if (cls.kind == ShareKind.TORRENT_FILE && localTorrent == null && cls.source?.startsWith("content://", true) == true) {
                 localTorrent = QuickShareAdd.localize(app, cls.source!!)
             }
-            val out = QuickShareAdd.add(app, cls, localTorrent)
+            // Only the user's own tap on Download attaches the browser's sign-in; a share alone never does.
+            val out = QuickShareAdd.add(app, cls, localTorrent, signedIn = true)
             ui.post { finishAdd(out) }
         }
     }

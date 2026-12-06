@@ -275,9 +275,13 @@ export default function AddDownloadScreen() {
       setPhase('probing');
       // An .m3u8 or .mpd link is a stream: offer the same quality sheet the browser uses.
       // When the probe says it is not a stream, carry on as a plain file.
+      // The browser's sign-in for this link (cookies for its exact address), so a file behind a login is not "Forbidden".
+      const linkHeaders = await getLinkHeaders(input);
+      if (mine !== token.current) return;
+      linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
       const streamKind = streamKindOfLink(input);
       if (streamKind) {
-        const sp = await probeStream(input, allowLan ? { allowLan: true } : {});
+        const sp = await probeStream(input, { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
         if (mine !== token.current) return;
         if (sp.ok || (sp.code ?? '').toUpperCase().startsWith('STREAM_')) {
           setStreamItem({
@@ -288,10 +292,6 @@ export default function AddDownloadScreen() {
           return;
         }
       }
-      // The browser's sign-in for this link (cookies for its exact address), so a file behind a login is not "Forbidden".
-      const linkHeaders = await getLinkHeaders(input);
-      if (mine !== token.current) return;
-      linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
       const res = await probeUrl(input, { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
       if (mine !== token.current) return;
       if (res.ok) {
