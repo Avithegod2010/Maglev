@@ -583,7 +583,8 @@ class BoostController(
                 NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+                    // Not NOT_ROAMING: Android 16 throws IllegalArgumentException for it in an app's request, so roaming is
+                    // judged from the capabilities of the network it delivers (see usableMobile).
                     .build(),
                 cb,
             )
@@ -595,7 +596,8 @@ class BoostController(
             waitingSince = now
             Log.i(TAG, "boost asks Android for mobile data")
         } catch (e: Exception) {
-            // A build without the permission, or the per-app request limit. Stays idle and tries again later.
+            // A build without the permission, the per-app request limit, or a capability the platform refuses. Shows
+            // as unavailable and tries again later.
             Log.w(TAG, "boost request refused", e)
             requestFailed = true
             requestRetryAt = now + REQUEST_RETRY_MS
