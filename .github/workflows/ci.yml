@@ -19,9 +19,18 @@ on:
   push:
     branches: [main, dev]
     paths-ignore: ['**/*.md', 'docs/**', 'screens/**', 'LICENSE']
+  # An APK is built on a pull request into dev (or any base but main) only when the pull request carries the label
+  # `build-apk`; adding the label starts a run (`labeled`). Without it the Rust Android build and Build APK skip, and
+  # CI result counts them as fine. Everything else always builds: pushes, the nightly run, and pull requests into main
+  # (main requires the Build APK check and re-signs that build). By hand, the `apk` input (on by default) decides.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
+      apk:
+        description: 'Build the APK (com.maglev.pr on a branch) so it can be installed on a phone'
+        type: boolean
+        default: true
       accrescent:
         description: 'Also build the app bundle and try the Accrescent APK set with the test key'
         type: boolean
@@ -341,8 +350,9 @@ jobs:
     name: Rust Android
     needs: [changes, reuse]
     # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), side by side with Models, unless
-    # the pull request changed only docs. Skipping it skips Build APK too.
-    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
+    # the pull request changed only docs, or nobody asked for an APK (a pull request into dev without the label
+    # `build-apk`; a run by hand with apk off). Skipping it skips Build APK too. The Accrescent trial needs the libraries.
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' && ((github.event_name == 'workflow_dispatch' && inputs.apk) || (github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'build-apk'))) || (github.event_name == 'workflow_dispatch' && inputs.accrescent)) }}
     uses: ./.github/workflows/_rust-android.yml
     with:
       ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
@@ -357,8 +367,9 @@ jobs:
   apk:
     name: Build APK
     needs: rust-android
-    # Explicit: rust-android's own `needs` (reuse) is skipped off main, which would otherwise skip this job too.
-    if: ${{ !cancelled() && needs.rust-android.result == 'success' }}
+    # Explicit: rust-android's own `needs` (reuse) is skipped off main, which would otherwise skip this job too. Skips
+    # with the label rule above (a run by hand with only accrescent builds the libraries but no APK).
+    if: ${{ !cancelled() && needs.rust-android.result == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.apk) || (github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'build-apk')))) }}
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
