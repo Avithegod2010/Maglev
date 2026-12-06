@@ -226,6 +226,8 @@ class MaglevEngineModule : Module() {
 
         OnCreate {
             context?.let {
+                // Pull request builds only: WebView inspection over USB for every WebView of the app.
+                com.maglev.engine.debug.PrDebugHooks.install(it)
                 EngineHost.attach(it)
                 // Alarms do not survive a reboot, and the work constraint can change: re-arm on app start.
                 ScheduleManager.rearm(it)

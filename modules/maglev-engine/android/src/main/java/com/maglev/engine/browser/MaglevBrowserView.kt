@@ -2363,6 +2363,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         /** Views not yet destroyed. A service worker belongs to no view, so its requests are judged by all of them. */
         private val liveViews = CopyOnWriteArraySet<MaglevBrowserView>()
 
+        /**
+         * The page address and found files of the tab on screen, for the pull request build's state dump. Falls back to
+         * the last live view when none is showing.
+         */
+        fun foundForDump(): Pair<String, List<FoundItem>>? {
+            val views = liveViews.filter { !it.destroyed }
+            val v = views.firstOrNull { it.isShown } ?: views.lastOrNull() ?: return null
+            return v.curUrl to v.tracker.snapshot()
+        }
+
         /** Profiles whose service workers already go through [serviceWorkerClient]. Main thread only. */
         private val watchedProfiles = HashSet<String>()
 

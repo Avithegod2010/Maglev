@@ -181,6 +181,21 @@ These are not part of `run-checks.js`. They need a device.
 - **Performance snapshot** (`scripts/perf/measure.sh <label>`). Cold start, scroll jank, idle CPU and memory on a device. Run it before and after a change you think affects speed.
 - **Assistant eval** (`npm run eval:assistant`). Runs the real Assistant code against a real model over 25 scenarios. Needs an OpenRouter key in `.env.local`. With `--fake` it uses a scripted model and needs neither a key nor a network, and CI runs that form.
 
+### Reading a PR build over adb (no screenshots)
+
+Every APK CI builds for a pull request whose base is not `main` (dev, feature branches, forks), and every run started by hand, is this `com.maglev.pr` build (`MAGLEV_APP_VARIANT=pr` in `ci.yml`). Pull requests into `main`, pushes to `dev` and `main` and releases build the real `com.maglev` with no hooks. Builds of `com.maglev.pr` carry debug hooks that the released app does not have. `plugins/withPrBuild.js` adds them to the manifest, so a build without `MAGLEV_APP_VARIANT=pr` has no receiver and no marker.
+
+- **State dump.** Only the shell can send the broadcast (the receiver needs `android.permission.DUMP`).
+
+  ```
+  adb shell am broadcast -a com.maglev.pr.DEBUG_DUMP -n com.maglev.pr/com.maglev.engine.debug.DebugDumpReceiver
+  adb shell cat /sdcard/Android/data/com.maglev.pr/files/debug/state.json
+  ```
+
+  The file holds the version, transfers (id, name, state, progress and total bytes, speeds, error code), the video and link queues, Boost status, network state, the engine's settings with secrets removed, the found files of the tab on screen, notification channels, active notifications and the last warnings and errors. Web addresses lose their queries. Cookies, tokens, debrid keys, sign-in data and browsing history are never in it. Logcat tag `MaglevDebug` gets a one-line summary. The same text prints from `adb shell dumpsys activity service com.maglev.pr/com.maglev.engine.service.MaglevTorrentService` while that service is running.
+- **WebView.** Pages can be inspected over USB: open `chrome://inspect` on a computer, or `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>` and read `http://localhost:9222/json`.
+- **Screen text.** `adb exec-out uiautomator dump /dev/tty` lists what is on screen. It can lag the screen, so take a fresh screenshot before a tap.
+
 A PR that changes something on screen should list the steps a reviewer can repeat on a phone. See [contributing-well.md](contributing-well.md).
 
 ## The npm scripts

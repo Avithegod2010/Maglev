@@ -146,10 +146,13 @@ object DebugLog {
     }
 
     /** Reads logcat on a side thread so the 5 s limit holds even if logcat hangs; returns what was read. */
-    private fun logcat(): String {
+    internal fun logcat(maxLines: Int = MAX_LOGCAT_LINES, level: String? = null): String {
         val lines = ArrayDeque<String>()
         try {
-            val p = ProcessBuilder("logcat", "-d", "-v", "threadtime", "--pid", Process.myPid().toString())
+            val cmd = mutableListOf("logcat", "-d", "-v", "threadtime", "--pid", Process.myPid().toString())
+            // A level alone (for example W) shows that level and worse from every tag.
+            if (level != null) cmd.add("*:$level")
+            val p = ProcessBuilder(cmd)
                 .redirectErrorStream(true)
                 .start()
             val reader = Thread {
@@ -158,7 +161,7 @@ object DebugLog {
                         for (line in seq) {
                             synchronized(lines) {
                                 lines.addLast(line)
-                                if (lines.size > MAX_LOGCAT_LINES) lines.removeFirst()
+                                if (lines.size > maxLines) lines.removeFirst()
                             }
                         }
                     }

@@ -345,6 +345,10 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     @Synchronized
     fun size(): Int = items.size
 
+    /** Every item held, oldest first (the pull request build's state dump). */
+    @Synchronized
+    fun snapshot(): List<FoundItem> = items.values.toList()
+
     @Synchronized
     fun clear() {
         items.clear()
