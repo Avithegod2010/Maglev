@@ -640,8 +640,27 @@ fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool, ipv6
         }
     });
 
+    // Web seed URLs come from torrent files and magnet links, so their requests use a client that refuses local
+    // addresses at the resolver and on redirects. If it can't be built, web seeds are off rather than unguarded.
+    // With a proxy, the proxy resolves the seed's name itself, so the address can't be checked here: web seeds are
+    // off then too.
+    let (web_seed_client, disable_web_seeds) = if cfg.proxy_url.is_some() {
+        (None, true)
+    } else {
+        match add::public_https_client(None, None) {
+            Ok(c) => (Some(c), false),
+            Err(e) => {
+                warn!("web seed client unavailable, web seeds off: {e}");
+                (None, true)
+            }
+        }
+    };
+
     SessionOptions {
         dht,
+        web_seed_client,
+        web_seed_url_ok: Some(Arc::new(crate::source::is_fetchable_https)),
+        disable_web_seeds,
         fastresume: true,
         persistence: Some(SessionPersistenceConfig::Json {
             folder: Some(session_dir.to_path_buf()),
@@ -1236,6 +1255,11 @@ impl MaglevEngine {
 
     pub fn remove_download(&self, id: &str, delete_files: bool) -> Result<(), EngineError> {
         self.downloads.remove(id, delete_files)
+    }
+
+    /// Cancel from a download's own notification: never touches a download that has already finished.
+    pub fn cancel_download(&self, id: &str) -> Result<(), EngineError> {
+        self.downloads.cancel_unfinished(id)
     }
 
     pub fn refresh_download_url(&self, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {

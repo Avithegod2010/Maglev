@@ -157,7 +157,11 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   // ---- screen wiring ----
   const br = read('app/browser.tsx');
-  check('hosts are noted only while private (page, found files, downloads)', (br.match(/getBrowserPrefs\(\)\.privateBrowsing/g) || []).length === 4 && /privateSession\.note\(e\.url\)/.test(br) && /privateSession\.note\(it\.url\)/.test(br));
+  const guardedNotes = br.match(/if \(getBrowserPrefs\(\)\.privateBrowsing && !signInForTab\(id\)\) (?:for \([^)]+\) )?privateSession\.note\(/g) ?? [];
+  check('hosts are noted only while private (page, found files, downloads)',
+    guardedNotes.length === 3 && (br.match(/privateSession\.note\(/g) ?? []).length === guardedNotes.length);
+  check('private tabs cannot save a redirect exception', /if \(!pair \|\| getBrowserPrefs\(\)\.privateBrowsing\) return;/.test(br) &&
+    /onAllowRedirect=\{prefs\.privateBrowsing \? undefined :/.test(br));
   check('leaving the browser (unmount) wipes, tab-bar blur does not', /useEffect\(\s*\(\) => \{[\s\S]{0,200}mountedScreens \+= 1[\s\S]{0,500}privateSession\.wipe\(\)/.test(br) && !/useFocusEffect\(\s*useCallback\(\s*\(\) => \(\) => \{\s*setTimeout/.test(br));
   check('app start wipes a killed session', /privateSession\.wipe\(\)/.test(read('app/_layout.tsx')));
   const sess = read('utils/browser/privateSession.ts');
@@ -191,6 +195,18 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const redirectRec = sc.noteBefore({}, 'r.com', { ...before, redirectBlockHosts: ['keep.org'] });
     const redirectBack = sc.restoreLists(redirectRec, { ...during, redirectBlockHosts: ['keep.org', 'r.com'] });
     check('ending the session removes a redirect block set in a private tab and keeps the others', JSON.stringify(redirectBack.redirectBlockHosts) === '["keep.org"]');
+    const publicPair = ['www.r.com', 'login.test'];
+    const otherPair = ['keep.org', 'video.test'];
+    const publicChoices = { ...before, redirectBlockHosts: ['r.com', 'keep.org'], redirectAllowPairs: [publicPair, otherPair] };
+    const saved = sc.noteBefore({}, 'r.com', publicChoices);
+    const afterRestart = sc.parseSiteChoices(JSON.stringify(saved));
+    const afterPrivate = sc.restoreLists(afterRestart, { ...publicChoices, redirectBlockHosts: ['keep.org'], redirectAllowPairs: [otherPair] });
+    check('a temporary private redirect change restores a previously saved pair even after restart',
+      afterPrivate.redirectBlockHosts.includes('r.com') && JSON.stringify(afterPrivate.redirectAllowPairs) === JSON.stringify([otherPair, publicPair]));
+    const legacy = sc.parseSiteChoices(JSON.stringify(redirectRec));
+    const legacyRestored = sc.restoreLists(legacy, { ...publicChoices, redirectBlockHosts: ['keep.org'], redirectAllowPairs: [otherPair] });
+    check('a private-site record from an older build keeps unrelated saved redirect pairs',
+      JSON.stringify(legacyRestored.redirectAllowPairs) === JSON.stringify([otherPair]));
     const blocked = sc.noteBefore({}, 'b.net', { popupAllowHosts: ['b.net'], popupBlockHosts: [], allowAdsHosts: [] });
     const back = sc.restoreLists(blocked, { popupAllowHosts: [], popupBlockHosts: ['b.net'], allowAdsHosts: [] });
     check('a site that was allowed before is allowed again', back.popupAllowHosts.includes('b.net') && !back.popupBlockHosts.includes('b.net'));

@@ -23,6 +23,29 @@ PASS share-handoff/StoreWins.cfg LatestShown breaks, as expected, after 4 steps 
 
 When a result differs from what the `.cfg` expects, the line says `FAIL`, the command prints TLC's counterexample, and it exits with 1. CI runs the same command.
 
+## In CI
+
+TLC reads only a model's `.cfg` and the `.tla` files in its folder, so the same files give the same result. CI remembers each model that passed by a hash of those files, the TLC jar, `scripts/check-models.js` and the Java version, and `--skip-unchanged` runs only the models with no such pass:
+
+- A changed `.tla` runs every `.cfg` in its folder again, rejected designs included, so the reason each was rejected stays checked.
+- A new or changed `.cfg` runs only itself.
+- A README or `code-paths.txt` change runs nothing. A pull request that changes only docs skips the Models job.
+
+| Run | Models |
+|---|---|
+| Pull request into dev, push to dev, run by hand with `compare_to` | Only the models whose inputs changed (`--skip-unchanged`) |
+| Pull request into main (the release), main, nightly, run by hand | Every model |
+
+### The code a model stands for
+
+Each folder's `code-paths.txt` lists the files its README's action table maps to, one path per line from the repository root (a line ending in `/` is a whole folder, `#` starts a comment). TLC never reads the app's code, so a code change can't make a model fail; what can happen is the code drifting from the action table. When a pull request changes a listed file, CI writes a warning on it that names the model (`node scripts/check-models.js --mapped-code <base>`). The warning never fails the run: read the action table and update the model if it no longer holds. Every model run fails when a listed path no longer exists, so update the list when you move or rename the file.
+
+### Time limit
+
+A model gets 5 minutes. A model that needs longer says so among its leading comment lines, for example `\* timeout: 600` (at most 900 seconds). Raise it for that one model only: the limit is what keeps the models small.
+
+Not tried yet, because each needs a measured before-and-after run in CI: TLC's `-lncheck final` for the liveness models (check liveness once at the end instead of periodically) and `-noGenerateSpecTE` (no trace-explorer files for the expected failures).
+
 ## A spec folder
 
 ```
@@ -30,6 +53,7 @@ specs/<feature>/
   <Feature>.tla      the model: variables, actions, rules
   <Design>.cfg       one per design: the constants, and which rules to check
   README.md          the feature, a state chart, the rules, the designs tried, and the code each action maps to
+  code-paths.txt     the files the README's action table maps to, one per line
 ```
 
 - A `.cfg` checks the `.tla` named on its second line as `\* module: <Name>`, else the `.tla` with the same name, else the only `.tla` in its folder. A folder with helper modules needs the `module:` line.

@@ -911,6 +911,15 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Search engine",
   ),
   e(
+    "browser-open-links",
+    "Open links from other apps",
+    "browser-general",
+    "Browser · General",
+    ["open with", "default browser", "browser app", "links", "open links", "other apps", "chooser", "1dm", "download manager", "make default"],
+    "Links from other apps",
+    { lead: ["open with", "default browser"] },
+  ),
+  e(
     "browser-desktop-site",
     "Desktop site by default",
     "browser-general",
@@ -1012,6 +1021,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-site-list",
     "Browser · Sites with their own setting",
     ["block redirects", "automatic jumps", "site settings"],
+  ),
+  e(
+    "browser-site-redirect-destination",
+    "Add destination",
+    "browser-site-list",
+    "Browser · Sites with their own setting",
+    ["allow redirect", "redirect exceptions", "allowed redirect destinations"],
   ),
   e(
     "browser-site-popup-control",
@@ -1617,7 +1633,8 @@ const ALL_SETTINGS: SettingEntry[] = [
       "ringtone",
       "alert sound",
     ],
-    undefined,
+    // "Downloads in notifications" has the word in its title; the shorthand still means the alerts first.
+    undefined, { lead: ["notifs"] },
   ),
   e(
     "notifications-progress",
@@ -1638,6 +1655,31 @@ const ALL_SETTINGS: SettingEntry[] = [
       "running in background",
     ],
     undefined, { lead: ["background"] },
+  ),
+  e(
+    "notifications-downloads",
+    "Downloads in notifications",
+    "notifications",
+    "Notifications",
+    [
+      "one summary",
+      "one per download",
+      "each download",
+      "grouped",
+      "shade",
+      "progress",
+      "calm",
+      "many notifications",
+    ],
+    undefined,
+  ),
+  e(
+    "notifications-big-own",
+    "Own notification for big downloads",
+    "notifications",
+    "Notifications",
+    ["big", "large", "1 GB", "own notification", "follow", "separate"],
+    undefined,
   ),
 
   // Power

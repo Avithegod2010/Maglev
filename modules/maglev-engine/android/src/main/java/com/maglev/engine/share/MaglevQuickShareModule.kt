@@ -31,6 +31,17 @@ class MaglevQuickShareModule : Module() {
             true
         }
 
+        // Settings › Browser › Open links from other apps: switches the manifest alias that makes Maglev a browser.
+        // True when the state now matches. A failure never crashes the app: the screen puts the switch back.
+        Function("setOpenLinks") { on: Boolean ->
+            appContext.reactContext?.let { OpenLinks.set(it, on) } ?: false
+        }
+
+        // { on, isDefault }: whether the alias answers links and whether Maglev is the default browser.
+        Function("openLinksState") {
+            appContext.reactContext?.let { OpenLinks.state(it) }
+        }
+
         Function("open") { url: String ->
             val activity = appContext.currentActivity
             val context = activity ?: appContext.reactContext

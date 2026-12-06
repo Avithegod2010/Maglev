@@ -7,6 +7,7 @@ import { kvGet, kvSet } from './kv.ts';
 import { isKnownEngine, normalizeCustomEngines, type CustomEngine, type SearchEngineId } from '../browserUrl.ts';
 import { normalizeSiteHost } from '../browser/popups.ts';
 import { redirectSiteKey } from '../browser/siteRules.ts';
+import { normalizeRedirectPairs, type RedirectPair } from '../browser/redirects.ts';
 import { DEFAULT_FILTER_LISTS, STEVENBLACK_URL, migrateBlocklistUrls } from '../filters/catalog.ts';
 import {
   AUDIO_FORMATS, AUDIO_QUALITIES, MP3_BITRATES, type AudioFormatPref, type AudioQualityPref, type Mp3BitratePref,
@@ -61,6 +62,7 @@ export interface BrowserPrefs {
   popupBlockHosts: string[];
   /** Sites blocked from sending automatic redirects to other sites, matched by site key. */
   redirectBlockHosts: string[];
+  redirectAllowPairs: RedirectPair[];
   /** Page text size in percent. Always one of the values `normalizeTextZoom` returns. */
   browserTextZoom: number;
   /**
@@ -103,6 +105,12 @@ export interface BrowserPrefs {
   blockThirdPartyCookies: boolean;
   /** Try the https:// address of an http:// page first. Read by the browser view. */
   httpsFirst: boolean;
+  /**
+   * List Maglev under "Open with" for web links, and so under Settings › Default apps › Browser. Its own switch, not tied
+   * to the Browser tab. On by default, and a missing or non-boolean value reads as on. The manifest alias is switched to
+   * match at start-up and on every change (SettingsContext), so a restored backup applies too.
+   */
+  openLinksFromApps: boolean;
   /** Send Global Privacy Control, the legal "do not sell or share my data" signal, to every site. On by default. */
   globalPrivacyControl: boolean;
 }
@@ -159,6 +167,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     popupAllowHosts: [],
     popupBlockHosts: [],
     redirectBlockHosts: [],
+    redirectAllowPairs: [],
     browserTextZoom: TEXT_ZOOM_DEFAULT,
     privateBrowsing: false,
     keepPrivateSiteChoices: false,
@@ -175,6 +184,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     blockThirdPartyCookies: true,
     httpsFirst: true,
     globalPrivacyControl: true,
+    openLinksFromApps: true,
   };
 }
 
@@ -207,6 +217,7 @@ function appliedKey(id: string): string {
 export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
   const d = defaultBrowserPrefs();
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const redirectBlockHosts = [...new Set(strings(o.redirectBlockHosts).map(redirectSiteKey).filter(Boolean))];
   // Saved by 1.3 or older: the list addresses become filter lists, once (the old field is not written back).
   const lists = Array.isArray(o.filterLists)
     ? { filterLists: [...new Set(strings(o.filterLists))], customLists: [...new Set(strings(o.customLists).filter((u) => /^https:\/\/\S+$/i.test(u)))] }
@@ -244,7 +255,8 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     popupPolicy: POPUP_POLICIES.includes(o.popupPolicy as PopupPolicy) ? (o.popupPolicy as PopupPolicy) : 'ask',
     popupAllowHosts: normalizeSiteList(o.popupAllowHosts),
     popupBlockHosts: normalizeSiteList(o.popupBlockHosts),
-    redirectBlockHosts: [...new Set(strings(o.redirectBlockHosts).map(redirectSiteKey).filter(Boolean))],
+    redirectBlockHosts,
+    redirectAllowPairs: normalizeRedirectPairs(o.redirectAllowPairs, redirectBlockHosts),
     browserTextZoom: normalizeTextZoom(o.browserTextZoom),
     privateBrowsing: o.privateBrowsing === true,
     keepPrivateSiteChoices: o.keepPrivateSiteChoices === true,
@@ -262,6 +274,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,
     globalPrivacyControl: o.globalPrivacyControl !== false,
+    openLinksFromApps: o.openLinksFromApps !== false,
   };
 }
 

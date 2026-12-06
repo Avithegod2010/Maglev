@@ -131,13 +131,17 @@ class QuickVideoFlow(
     private val hardTimer = Runnable { hardLimit() }
     private val pageTimer = Runnable { pageGiveUp() }
 
+    /** The page-link card also offers the browser when the link came through Open with: that person may only want to watch. */
+    private var openInBrowserLine = false
+
     private val isPlaylistLink get() = VideoHosts.isPlaylist(url)
 
     // region the model's actions
 
     /** `YouShare`: a link on a known video host is read at once; [fromPage] links wait for a tap. */
-    fun share(link: String, title: String?, viaPage: Boolean, fromPage: Boolean) {
+    fun share(link: String, title: String?, viaPage: Boolean, fromPage: Boolean, viaAlias: Boolean = false) {
         url = link
+        openInBrowserLine = viaAlias
         sharedTitle = title?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("http", ignoreCase = true) }
         via = if (viaPage) "page" else "host"
         if (fromPage) {
@@ -699,7 +703,8 @@ class QuickVideoFlow(
                 site, Icon.VIDEO, null, sharedTitle ?: QuickShareText.PAGE_LINK_TITLE, null, false, null, null,
                 listOf(VideoHosts.hostOf(url) ?: url), emptyList(), null, folder,
                 listOf(VButton(CardAction.READ_VIDEO, QuickShareText.READ_THIS_VIDEO, primary = false), downloadButton()),
-                emptyList(), null, segment(),
+                if (openInBrowserLine) listOf(VButton(CardAction.OPEN_BROWSER, QuickShareText.OPEN_IN_BROWSER, primary = false)) else emptyList(),
+                null, segment(),
             )
             Phase.READING, Phase.SLOW -> {
                 val list = isPlaylistLink

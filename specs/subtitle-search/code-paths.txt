@@ -1,0 +1,13 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+components/subtitles/SubtitleSheet.tsx
+components/subtitles/SubtitlesRow.tsx
+components/subtitles/bulkSave.ts
+components/subtitles/flow.ts
+components/subtitles/rowModel.ts
+components/subtitles/sheetMachine.ts
+components/subtitles/useSubtitleRequests.ts
+utils/subtitles/languages.ts
+utils/subtitles/requests.ts
+utils/subtitles/search.ts
+utils/subtitles/season.ts

@@ -96,7 +96,7 @@ stateDiagram-v2
 
 - More than one torrent or mobile peer: each follows the same steps alone. The part-ownership rule has no torrent twin, because a torrent piece is checked by hash before it is kept.
 - Which address goes to mobile data (Wi-Fi first, seeds kept, choking peers dropped). It changes speed, not what is allowed.
-- The day or month rolling over. It only resets the count to 0 in a new period, which cannot push it past the limit.
+- The day or month rolling over, and the clock jumping. The count is kept per period for a short window (`boost.rs` `roll()`): a period not seen yet starts at 0, one seen before gets its own count back, so moving the clock never hands out more than the limit for any one period and never pins today's count to a future day. Each period's count is written with the same lease rule as the rest, so `UnderLimit` holds per period.
 - Battery saver, heat, Data Saver and a proxy. Each one is another reason `want` is false in `KotlinActs`, the same as roaming.
 - Speeds and the share of parts each network gets. They change how fast, not what is allowed.
 - The 60-second wait after a VPN goes down and the 30-second release when idle. Timers only delay a step the model already has.

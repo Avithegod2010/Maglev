@@ -834,6 +834,16 @@ fn pause_all_holds_a_probing_download_and_a_governance_paused_one() {
 }
 
 #[test]
+fn resume_during_the_first_link_check_takes_the_start_paused_hold_away() {
+    let (rt, dir) = (rt(), tmp("resume_probing"));
+    let d = manager(&rt, &dir, &[]);
+    put(&d, "dl_probe", State::Resolving, |r| r.start_paused = true);
+    d.resume("dl_probe").unwrap();
+    assert_eq!(d.update("dl_probe", |r, _| r.start_paused), Some(false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn snapshot_carries_the_download_limit_and_it_survives_a_restart() {
     let (rt, dir) = (rt(), tmp("limit_snap"));
     let d = manager(&rt, &dir, &[]);
@@ -1049,6 +1059,21 @@ async fn a_late_flush_cannot_bring_back_a_removed_sidecar() {
     assert!(!side_path.exists());
     d.flush_side("dl_a", &mut sc, &side_path, &file, 7, true);
     assert!(!side_path.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn cancel_from_a_notice_keeps_a_finished_file_and_removes_an_unfinished_one() {
+    let dir = tmp("cancel");
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, tags(&[]));
+    put(&d, "dl_done", State::Finished, |r| r.name = "done.bin".into());
+    put(&d, "dl_part", State::Paused(PauseReason::User), |r| r.name = "part.bin".into());
+    let err = d.cancel_unfinished("dl_done").unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidState);
+    assert_eq!(d.state_of("dl_done"), Some(State::Finished));
+    d.cancel_unfinished("dl_part").unwrap();
+    assert_eq!(d.state_of("dl_part"), None);
+    assert_eq!(d.cancel_unfinished("dl_gone").unwrap_err().code, ErrorCode::NotFound);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

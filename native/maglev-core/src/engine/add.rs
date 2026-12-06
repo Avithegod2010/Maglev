@@ -10,8 +10,8 @@ const EXACT_SOURCE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_EXACT_SOURCE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_EXACT_SOURCE_REDIRECTS: usize = 3;
 
-/// Resolves names for the `xs` fetch and refuses any answer on the local network, so a public name that points at
-/// a router or a device at home (DNS rebinding) is never connected to.
+/// Resolves names for `xs` links and web seeds and refuses any answer on the local network or in a reserved range, so
+/// a public name that points at a router or a device at home (DNS rebinding) is never connected to.
 struct PublicOnlyResolver;
 
 impl reqwest::dns::Resolve for PublicOnlyResolver {
@@ -20,7 +20,7 @@ impl reqwest::dns::Resolve for PublicOnlyResolver {
         Box::pin(async move {
             let found: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0u16)).await?.collect();
             let kept: Vec<std::net::SocketAddr> =
-                found.into_iter().filter(|a| !crate::http_dl::rules::is_local_ip(a.ip())).collect();
+                found.into_iter().filter(|a| !crate::http_dl::rules::is_non_public_ip(a.ip())).collect();
             if kept.is_empty() {
                 return Err("That address is on the local network".into());
             }
@@ -29,17 +29,13 @@ impl reqwest::dns::Resolve for PublicOnlyResolver {
     }
 }
 
-/// Downloads a magnet's `xs` link. https only, at most `MAX_EXACT_SOURCE_REDIRECTS` redirects (each https and
-/// public), `MAX_EXACT_SOURCE_BYTES` of body. With a proxy set, the fetch goes through it like every other
-/// connection, so the user's address is not shown to the `xs` server (the proxy resolves names itself). The caller
-/// checks the info hash.
-pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result<Bytes, String> {
-    if !crate::source::is_fetchable_https(url) {
-        return Err("not a public https link".into());
-    }
+/// A client for servers named by a torrent or magnet link: https only, at most `MAX_EXACT_SOURCE_REDIRECTS`
+/// redirects (each https and not local), names resolved by `PublicOnlyResolver`. With a proxy set, requests go
+/// through it like every other connection (the proxy resolves names itself). `total` is the whole-request timeout.
+pub(super) fn public_https_client(proxy: Option<&str>, total: Option<Duration>) -> Result<reqwest::Client, String> {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         let ok = attempt.url().scheme() == "https"
-            && attempt.url().host_str().is_some_and(|h| !crate::http_dl::rules::is_lan_host(h));
+            && attempt.url().host_str().is_some_and(|h| !crate::http_dl::rules::is_non_public_host(h));
         if attempt.previous().len() > MAX_EXACT_SOURCE_REDIRECTS {
             attempt.error("too many redirects")
         } else if !ok {
@@ -48,15 +44,49 @@ pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result
             attempt.follow()
         }
     });
+    // An IP literal in a URL never reaches the resolver, so plain http is refused outright here, and web seed URLs
+    // are also checked before every worker starts (`SessionOptions::web_seed_url_ok`), which covers literals
+    // restored from an earlier run.
     let mut builder = reqwest::Client::builder()
         .redirect(policy)
+        .https_only(true)
         .dns_resolver(Arc::new(PublicOnlyResolver))
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(EXACT_SOURCE_TIMEOUT);
+        .connect_timeout(Duration::from_secs(10));
+    if let Some(total) = total {
+        builder = builder.timeout(total);
+    }
     if let Some(p) = proxy {
         builder = builder.proxy(reqwest::Proxy::all(p).map_err(|e| e.to_string())?);
     }
-    let client = builder.build().map_err(|e| e.to_string())?;
+    builder.build().map_err(|e| e.to_string())
+}
+
+/// The web seeds one torrent may use: its magnet's `ws` links plus the `url-list` of its .torrent bytes, kept only
+/// when they are public https (the same rule as `xs` links). A .torrent can name any address, so without this a
+/// file could make the phone send requests to the router or a service on the phone itself.
+pub(super) fn web_seeds_for(magnet_seeds: &[String], torrent_bytes: &[u8]) -> Vec<String> {
+    let from_file = librqbit::torrent_from_bytes(torrent_bytes).map(|t| t.url_list).unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for url in magnet_seeds.iter().chain(from_file.iter()) {
+        if crate::source::is_fetchable_https(url) && !out.contains(url) {
+            out.push(url.clone());
+        }
+    }
+    out
+}
+
+/// Downloads a magnet's `xs` link. https only, at most `MAX_EXACT_SOURCE_REDIRECTS` redirects (each https and
+/// public), `MAX_EXACT_SOURCE_BYTES` of body. Never fetched with a proxy set. The caller checks the info hash.
+pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result<Bytes, String> {
+    if !crate::source::is_fetchable_https(url) {
+        return Err("not a public https link".into());
+    }
+    // The proxy resolves the name itself, so the address it picks can't be checked here. Like web seeds, the link is
+    // skipped behind a proxy and the magnet falls back to the DHT.
+    if proxy.is_some() {
+        return Err("not fetched through a proxy".into());
+    }
+    let client = public_https_client(proxy, Some(EXACT_SOURCE_TIMEOUT))?;
     let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));
@@ -370,8 +400,10 @@ impl MaglevEngine {
             overwrite: true,
             only_files,
             output_folder,
-            // The magnet's own `ws` links: the torrent bytes carry no web seeds of their own for a magnet.
-            web_seeds: (!r.web_seeds.is_empty()).then(|| r.web_seeds.clone()),
+            // The magnet's `ws` links and the file's own `url-list`, both filtered. `replace_web_seeds` makes this list
+            // the only one, so an unfiltered `url-list` inside the bytes is never merged back in.
+            web_seeds: Some(web_seeds_for(&r.web_seeds, &r.torrent_bytes)),
+            replace_web_seeds: true,
             ..Default::default()
         };
         match self

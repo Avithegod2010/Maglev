@@ -57,6 +57,7 @@ import { reasonsForItem } from '../../utils/blocks/reasons';
 import { WhyHeld } from '../../components/transfers/WhyHeld';
 import { useLiveBlockContext } from '../../utils/blocks/useActiveBlocks';
 import { WIFI_ANYWAY_NOTE, torrentResolvingWhy, torrentWhy } from '../../utils/downloadCopy';
+import { useFollowToggle } from '../../utils/useFollowToggle';
 import { FixProblemsSheet, TorrentMoreSheet } from '../../components/detail/TorrentMoreSheet';
 import { afterSheetCloses } from '../../components/browser/FloatingSheet';
 import { dismissClip } from '../../utils/prefs/clipboard';
@@ -353,6 +354,10 @@ export default function TorrentDetailScreen() {
   }, [detail]);
 
   const snap = detail?.snapshot ?? null;
+  // Show in notifications only makes sense for a torrent that is still on its way.
+  // One per download gives every download its own notification, so the switch has nothing to do there.
+  const canFollow = settings.notifications.downloads !== 'each' && snap != null && !snap.finished && snap.state !== 'SEEDING' && snap.state !== 'COMPLETED' && snap.state !== 'ERROR';
+  const [followed, setFollowed] = useFollowToggle(snap ? `t:${snap.id}` : null, moreOpen && canFollow);
   // Pause/Resume follows the list row, which shows a tap at once. The polled snapshot can be up to a
   // second behind, and a quick second tap on a stale button would send the same action again.
   const tapView = useTapView(id);
@@ -1364,6 +1369,7 @@ export default function TorrentDetailScreen() {
         visible={moreOpen}
         onClose={() => setMoreOpen(false)}
         state={snap.state}
+        follow={canFollow ? { on: followed, onChange: setFollowed } : undefined}
         onCopyMagnet={handleCopyMagnet}
         onShareMagnet={handleShareMagnet}
         onSaveTorrent={handleSaveTorrent}

@@ -1,6 +1,6 @@
 /**
  * Restore: turns a parsed backup into changes. Pure: the engine, the stores and the file system are injected.
- * Settings and prefs replace what is there; torrents and downloads are only added, always paused.
+ * Settings and prefs replace what is there; torrents, downloads and video-site queues are only added, always paused.
  */
 import { backupCopy } from '../../constants/copy.ts';
 import type { MaglevSettings } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
@@ -30,6 +30,8 @@ export interface ImportEngine {
   resumeDownload(id: string): Promise<EngineResult>;
   /** The durable video-site path: reads each page again, picks the quality and adds the download. */
   videoQueueStart?(queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>>;
+  /** Releases a restored queue: it stops holding its adds and the downloads it already added start. */
+  videoQueueStartAll?(id: string): Promise<EngineResult<{ started: number }>>;
 }
 
 export interface ImportDeps {
@@ -166,7 +168,9 @@ async function planDownloads(
  * become 480p, and a 1440p or 2160p setting must not fall back to "best" (which stops at 1080p).
  */
 export function restoreVideoQuality(setting: string | undefined): VideoQueueQuality {
-  if (setting === '2160' || setting === '1440' || setting === '1080' || setting === '480' || setting === '360') return `${setting}p`;
+  if (setting === 'best') return 'best';
+  if (setting === '2160' || setting === '1440' || setting === '1080' || setting === '720' || setting === '480' || setting === '360') return `${setting}p`;
+  // "Ask for quality" has nobody to ask in a background queue; 720p is what the Choose videos screen uses for it too.
   return '720p';
 }
 
@@ -229,6 +233,8 @@ export interface RestoreResult {
   /** Engine ids added by this restore: what "Start all" resumes. */
   addedTorrentIds: string[];
   addedDownloadIds: string[];
+  /** Restored video queues: they hold their downloads paused until "Start all" releases them. */
+  addedQueueIds: string[];
   /** Type folders whose custom names weren't valid and reverted to default during restore. */
   resetSortFolders: SortCategoryId[];
 }
@@ -250,6 +256,7 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
     defaultFolderCount: 0,
     addedTorrentIds: [],
     addedDownloadIds: [],
+    addedQueueIds: [],
     resetSortFolders: [],
   };
 
@@ -349,8 +356,9 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
       for (const g of groups) {
         let ok = false;
         try {
-          const res = start ? await start({ title: backupCopy.restoredQueueTitle, pageUrl: g.entries[0].url, signIn: 'auto', ...g }) : null;
+          const res = start ? await start({ title: backupCopy.restoredQueueTitle, pageUrl: g.entries[0].url, signIn: 'auto', paused: true, ...g }) : null;
           ok = !!res && res.ok;
+          if (res && res.ok) result.addedQueueIds.push(res.id);
         } catch {
           ok = false;
         }
@@ -373,7 +381,10 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
 }
 
 /** Resumes exactly what a restore added. Returns how many started. */
-export async function startAdded(result: Pick<RestoreResult, 'addedTorrentIds' | 'addedDownloadIds'>, engine: Pick<ImportEngine, 'resume' | 'resumeDownload'>): Promise<number> {
+export async function startAdded(
+  result: Pick<RestoreResult, 'addedTorrentIds' | 'addedDownloadIds' | 'addedQueueIds'>,
+  engine: Pick<ImportEngine, 'resume' | 'resumeDownload' | 'videoQueueStartAll'>,
+): Promise<number> {
   let started = 0;
   for (const id of result.addedTorrentIds) {
     try {
@@ -387,6 +398,15 @@ export async function startAdded(result: Pick<RestoreResult, 'addedTorrentIds' |
     try {
       const r = await engine.resumeDownload(id);
       if (r.ok) started++;
+    } catch {
+      // skip
+    }
+  }
+  // A held queue is released even when it hasn't added anything yet: it adds the rest unpaused from then on.
+  for (const id of result.addedQueueIds) {
+    try {
+      const r = await engine.videoQueueStartAll?.(id);
+      if (r?.ok) started += r.started;
     } catch {
       // skip
     }

@@ -1084,6 +1084,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public videoQueueStop(_id: string): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: true });
   }
+  public videoQueueStartAll(_id: string): Promise<EngineResult<{ started: number }>> {
+    return Promise.resolve({ ok: true, started: 0 });
+  }
   public signInStatus(_siteOrUrl: string): Promise<EngineResult<SignInStatus>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
@@ -1950,6 +1953,17 @@ export class MaglevMockEngine implements MaglevEngineApi {
   /** Same rules as Kotlin's evaluateGovernance, from the mock's own settings. */
   public async getActiveBlocks(): Promise<ActiveBlock[]> {
     return this.activeBlocks.map((b) => ({ ...b }));
+  }
+
+  private followed = new Set<string>();
+
+  public async setFollowed(key: string, on: boolean): Promise<void> {
+    if (on) this.followed.add(key);
+    else this.followed.delete(key);
+  }
+
+  public async getFollowed(): Promise<string[]> {
+    return [...this.followed];
   }
 
   public addBlocksListener(listener: (blocks: ActiveBlock[]) => void): () => void {

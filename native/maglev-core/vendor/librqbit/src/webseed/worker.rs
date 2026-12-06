@@ -133,6 +133,17 @@ impl Drop for WorkerGuard<'_> {
 
 async fn run_worker(state: &TorrentStateLive, seed: &WebSeed) {
     let _guard = WorkerGuard { state, seed };
+    // MAGLEV PATCH: a URL the embedder refuses is never requested, whichever way it got into the list.
+    let refused = state
+        .shared
+        .session
+        .upgrade()
+        .and_then(|s| s.web_seed_url_ok.as_ref().map(|ok| !ok(seed.url())))
+        .unwrap_or(false);
+    if refused {
+        seed.set_error(WebSeedState::Disabled, "this address is not allowed".to_string());
+        return;
+    }
     let Some(mut worker) = Worker::new(state, seed) else {
         return;
     };
@@ -200,7 +211,9 @@ struct Worker<'a> {
 
 impl<'a> Worker<'a> {
     fn new(state: &'a TorrentStateLive, seed: &'a WebSeed) -> Option<Self> {
-        let client = state.shared.session.upgrade()?.reqwest_client.clone();
+        let session = state.shared.session.upgrade()?;
+        // MAGLEV PATCH: the embedder's guarded client when it set one.
+        let client = session.web_seed_client.clone().unwrap_or_else(|| session.reqwest_client.clone());
         let urls = file_urls(seed.url(), state.info(), state.file_infos());
         let piece_length = u64::from(state.lengths().default_piece_length()).max(1);
         Some(Self {

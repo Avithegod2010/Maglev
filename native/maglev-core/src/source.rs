@@ -47,7 +47,7 @@ pub fn is_fetchable_https(url: &str) -> bool {
     } else {
         authority.split(':').next().unwrap_or("")
     };
-    !host.trim_start_matches('[').is_empty() && !crate::http_dl::rules::is_lan_host(host)
+    !host.trim_start_matches('[').is_empty() && !crate::http_dl::rules::is_non_public_host(host)
 }
 
 fn invalid(msg: &str) -> EngineError {

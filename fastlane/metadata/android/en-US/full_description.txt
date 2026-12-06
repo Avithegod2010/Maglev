@@ -10,7 +10,7 @@ Paste or share almost any link and Maglev downloads it: a video page, a file, a 
 
 <b>Video sites</b>
 <ul>
-<li>Paste or share a YouTube, X, Instagram or other video link, pick a quality, and Maglev saves the video.</li>
+<li>Paste or share a YouTube, X, Instagram or other video link, pick a quality, and Maglev saves the video. Save just the sound as MP3, M4A or Opus if you prefer.</li>
 <li>Maglev keeps its video-site support up to date by itself (Settings > Updates > Video sites).</li>
 <li>A video behind a sign-in may not download. Maglev shows a "needs sign-in" message when that happens.</li>
 </ul>
@@ -21,43 +21,41 @@ Paste or share almost any link and Maglev downloads it: a video page, a file, a 
 <li>Links that point at devices on your own network are stopped unless you allow them.</li>
 </ul>
 
-<b>A browser that saves what you watch</b>
+<b>A browser with an ad blocker</b>
 <ul>
-<li>Open a page inside Maglev. Ads and trackers are blocked with a built-in list of domains that you can update or replace in Settings.</li>
-<li>Videos, audio, images and documents on the page show up in a tray. Tap one to download it.</li>
-<li>Downloads that start without a tap go to the tray, pages can't fill your Back history, crypto-mining scripts are blocked, and pages open over HTTPS when the site supports it.</li>
-<li>Streaming videos (HLS and DASH) are saved as one file. Pick the quality and audio language first.</li>
+<li>Open a page inside Maglev. Ads and trackers are blocked before they load, on your phone, using nine built-in filter lists. Settings > Browser > Ads and pop-ups > Filter lists adds more, and lists for your language or country turn on by themselves.</li>
+<li>It also hides empty ad boxes, cookie notices, pop-up overlays and "open in app" banners, and removes tracking parameters from links.</li>
+<li>Blocking can be switched off for one site from the menu. Pages can't fill your Back history, and pop-ups you didn't tap for wait until you choose.</li>
+<li>Videos, audio, images and documents on the page show up in a tray. Tap one to download it. Streaming videos (HLS and DASH) are saved as one file.</li>
 <li>Maglev does not get around DRM. Protected video and live streams can't be saved, and Maglev says so.</li>
 </ul>
 
 <b>Subtitles</b>
 <ul>
-<li>Find subtitles for a video you've downloaded, from 21 free sources with no account. Open a finished download or a video in a torrent's Files tab and tap Find subtitles.</li>
+<li>Find subtitles for a video you've downloaded, from 21 free sources with no account. Open a finished download and tap Find subtitles.</li>
 <li>Results are grouped by how well they fit the file. The subtitle is saved next to the video, so players pick it up.</li>
-<li>Choose your languages and turn sources on or off in Settings (Subtitles). Two sources match by file fingerprint; the rest match by name.</li>
 </ul>
 
 <b>Search and feeds</b>
 <ul>
-<li>One search box asks many public torrent sources at once and merges matching results. A size range slider hides results that are too small or too big. You can add your own Jackett or Prowlarr indexer.</li>
+<li>One search box asks many public torrent sources at once and merges matching results. You can add your own Jackett or Prowlarr indexer.</li>
 <li>Follow a show or add an RSS feed, and Maglev adds new episodes that match your rules.</li>
 </ul>
 
 <b>You stay in control</b>
 <ul>
 <li>Wi-Fi only, VPN required, pause on low battery, and download only while charging.</li>
-<li>Transfers says why a download is held, with a button to change that setting. Swipe a row to pause, resume or remove it. Each card shows a file type icon; a torrent's comes from its biggest file.</li>
-<li>Speed limits, a schedule, and Pause all, Resume all and Shut down from the notification.</li>
+<li>Transfers says why a download is held, with a button to change that setting. Swipe a row to pause, resume or remove it.</li>
+<li>Speed limits, a schedule, and Pause all, Resume all and Shut down in the notification.</li>
 <li>Files go to Download/Maglev or any folder you choose.</li>
-<li>Backup and restore your settings, torrents, downloads and, if you choose, stats in one file. API keys are not included.</li>
-<li>Search your settings from the top of Settings. After an update, a short sheet shows the main new feature.</li>
+<li>Backup and restore your settings, torrents and downloads in one file. API keys are not included.</li>
 </ul>
 
 <b>Optional assistant</b>
-An assistant tab can search and explain problems in plain words. It always asks before it adds or changes anything. It is off until you add your own API key for an outside AI service (OpenRouter by default), and your messages go to that service only when you use it. Turn it off and the tab disappears.
+An assistant tab can search and explain problems in plain words. It always asks before it adds or changes anything. It is off until you add your own API key for an outside AI service, and your messages go to that service only when you use it. Turn it off and the tab disappears.
 
 <b>Network use</b>
-Maglev talks only to the sources you search, the subtitle sources you turn on, the sites you open and the block-list addresses in Settings. It has no analytics, no ads and no account.
+Maglev talks only to the sources you search, the subtitle sources you turn on, the sites you open and the filter-list addresses in Settings. It has no analytics, no ads and no account.
 
 Maglev doesn't host or index any content. What you download, and following the law where you live, is up to you.
 

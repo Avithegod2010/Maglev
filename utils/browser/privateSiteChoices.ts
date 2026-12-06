@@ -9,14 +9,18 @@
  * site names only. Pure functions here; the kv store and the prefs are bound in privateSession.ts.
  */
 import type { BrowserPrefs } from '../prefs/browser';
+import { normalizeRedirectPairs, type RedirectPair } from './redirects.ts';
 
 export const PRIVATE_SITE_CHOICES_KEY = 'maglev.browser.privateSiteChoices.v1';
 
 export type ListKey = 'popupAllowHosts' | 'popupBlockHosts' | 'allowAdsHosts' | 'redirectBlockHosts';
 export const LISTS: readonly ListKey[] = ['popupAllowHosts', 'popupBlockHosts', 'allowAdsHosts', 'redirectBlockHosts'];
 
-/** For each site changed in the session: the entries of each list that covered it before the change. */
-export type SiteChoiceRecord = Record<string, Record<ListKey, string[]>>;
+type SiteChoices = Pick<BrowserPrefs, ListKey | 'redirectAllowPairs'>;
+type SavedSiteChoices = Record<ListKey, string[]> & { redirectAllowPairs?: RedirectPair[] };
+
+/** For each site changed in the session: the entries and saved destinations that applied before the change. */
+export type SiteChoiceRecord = Record<string, SavedSiteChoices>;
 
 /** True when one site is the other or a parent of it (a list entry for example.com covers m.example.com). */
 function related(a: string, b: string): boolean {
@@ -33,12 +37,14 @@ function related(a: string, b: string): boolean {
  * private change back on restore (allow ads on m.example.com, then on example.com: example.com would remember the
  * m.example.com allowance as if it had always been there).
  */
-export function noteBefore(record: SiteChoiceRecord, host: string, prefs: Pick<BrowserPrefs, ListKey>): SiteChoiceRecord {
+export function noteBefore(record: SiteChoiceRecord, host: string, prefs: SiteChoices): SiteChoiceRecord {
   const h = host.toLowerCase();
   if (!h || record[h]) return record;
   const recorded = Object.keys(record);
-  const before = {} as Record<ListKey, string[]>;
+  const before = {} as SavedSiteChoices;
   for (const k of LISTS) before[k] = (prefs[k] ?? []).filter((e) => related(e, h) && !recorded.some((r) => related(e, r)));
+  const pairs = normalizeRedirectPairs(prefs.redirectAllowPairs, before.redirectBlockHosts);
+  if (pairs.length) before.redirectAllowPairs = pairs;
   return { ...record, [h]: before };
 }
 
@@ -46,14 +52,16 @@ export function noteBefore(record: SiteChoiceRecord, host: string, prefs: Pick<B
  * The lists with every recorded site put back: every entry related to any recorded site is dropped, then the saved
  * entries return. Dropping for all sites before adding any keeps one site's restore from undoing another's.
  */
-export function restoreLists(record: SiteChoiceRecord, prefs: Pick<BrowserPrefs, ListKey>): Pick<BrowserPrefs, ListKey> {
+export function restoreLists(record: SiteChoiceRecord, prefs: SiteChoices): SiteChoices {
   const hosts = Object.keys(record);
-  const out = {} as Pick<BrowserPrefs, ListKey>;
+  const out = {} as SiteChoices;
   for (const k of LISTS) {
     const kept = (prefs[k] ?? []).filter((e) => !hosts.some((h) => related(e, h)));
     for (const h of hosts) for (const e of record[h][k] ?? []) if (!kept.includes(e)) kept.push(e);
     out[k] = kept;
   }
+  const savedPairs = hosts.flatMap((host) => record[host].redirectAllowPairs ?? []);
+  out.redirectAllowPairs = normalizeRedirectPairs([...(prefs.redirectAllowPairs ?? []), ...savedPairs], out.redirectBlockHosts);
   return out;
 }
 
@@ -65,11 +73,14 @@ export function parseSiteChoices(raw: string | null): SiteChoiceRecord {
     const rec: SiteChoiceRecord = {};
     for (const [host, v] of Object.entries(o as Record<string, unknown>)) {
       if (!v || typeof v !== 'object') continue;
-      const entry = {} as Record<ListKey, string[]>;
+      const source = v as Record<string, unknown>;
+      const entry = {} as SavedSiteChoices;
       for (const k of LISTS) {
-        const arr = (v as Record<string, unknown>)[k];
+        const arr = source[k];
         entry[k] = Array.isArray(arr) ? arr.filter((e): e is string => typeof e === 'string') : [];
       }
+      const pairs = normalizeRedirectPairs(source.redirectAllowPairs, entry.redirectBlockHosts);
+      if (pairs.length) entry.redirectAllowPairs = pairs;
       rec[host] = entry;
     }
     return rec;

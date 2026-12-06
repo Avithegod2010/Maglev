@@ -53,6 +53,44 @@ async function main() {
     check('premise: the variant is hidden behind its master', f.hideVariantPlaylists(all).length === 1);
     check('removing a master does not surface its variants', f.removeFound(all, 'm').length === 0);
   }
+  console.log('playlists found by type');
+  {
+    const sniff = (id, url, over = {}) => mk(id, {
+      url, name: url.split('?')[0].split('/').pop(), kind: 'video', mime: 'application/vnd.apple.mpegurl', ext: 'm3u8', stream: 'hls',
+      source: 'stream-sniff', pageUrl: 'https://animex.test/watch/dandadan-1', pageTitle: 'Dandadan Episode 1 - AnimeX', ...over,
+    });
+    const megaMaster = sniff('mm', 'https://s-91.megavid.test/i/a/b/s/deeznuts.txt');
+    const megaVariant = sniff('mv', 'https://s-91.megavid.test/i/a/b/s/1080p/nut-1.txt');
+    const opaque = sniff('cx', 'https://cdnx.test/uwu/v1.FuVKDycOKxSMSkIRF6xJFDEISycpGjupGjVOKSgsQxuSKkV');
+    const merged = f.mergeFound([], [megaMaster, megaVariant, opaque]);
+    check('a fake-extension playlist is named from the page title', merged[0].name === 'Dandadan Episode 1 - AnimeX', merged[0].name);
+    check('an opaque v1.<token> playlist is named from the page title', merged[2].name === 'Dandadan Episode 1 - AnimeX', merged[2].name);
+    check('master and variant on one player show as one video', f.hideVariantPlaylists(merged).map((i) => i.id).join() === 'mm,cx');
+    check('a real playlist name is kept', f.mergeFound([], [sniff('r', 'https://cdn.test/v/master.m3u8')])[0].name === 'master.m3u8');
+    check('no usable title falls back to the site, not the token', f.mergeFound([], [sniff('t', 'https://cdnx.test/uwu/v1.abc', { pageTitle: 'https://animex.test/watch/dandadan-1' })])[0].name === 'animex.test');
+    check('files are never renamed', f.mergeFound([], [mk('plain')])[0].name === 'plain.mp4');
+    {
+      const link = mk('cx', { url: 'https://cdnx.test/s/deeznuts.txt', kind: 'document', ext: 'txt', mime: null, name: 'deeznuts.txt', source: 'page' });
+      const up = f.mergeFound([link], [sniff('cx', 'https://cdnx.test/s/deeznuts.txt')]);
+      check('a playlist response turns an earlier file row into a named stream', up.length === 1 && up[0].kind === 'video' && up[0].stream === 'hls' && up[0].name === 'Dandadan Episode 1 - AnimeX');
+      check('a later file hit never turns a stream back into a file', f.mergeFound(up, [link])[0].stream === 'hls');
+    }
+    check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1 - AnimeX');
+  }
+  {
+    const scanKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+    const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
+    const sniffJs = /val SCRIPT = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+    check('the sniff reads resource timing, buffered, and never wraps fetch or XHR',
+      /new PerformanceObserver\(/.test(sniffJs) && /buffered: true/.test(sniffJs) && /contentType/.test(sniffJs)
+        && !/window\.fetch\s*=|XMLHttpRequest\.prototype/.test(sniffJs));
+    check('the sniff caps what one frame sends', /n >= \$MAX_PER_FRAME/.test(sniffJs));
+    check('the sniff runs in every frame of the isolated world, only where the WebView supports it',
+      /JS_INJECTION_IN_FRAME_AND_WORLD/.test(viewKt) && /addJavaScriptOnEvent\(w, StreamSniff\.SCRIPT, WebViewCompat\.INJECTION_EVENT_DOCUMENT_START, rules, world\)/.test(viewKt)
+        && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt));
+    check('sniffed items are tagged and logged without their query', /"stream-sniff"/.test(viewKt) && /FoundClassifier\.forLog\(url\)/.test(viewKt));
+  }
+
   {
     const tray = read('components/browser/FoundTray.tsx');
     const br = read('app/browser.tsx');
@@ -73,6 +111,38 @@ async function main() {
   {
     const br = read('app/browser.tsx');
     check('the screen prunes on page change', /pruneToPage\(/.test(br));
+    check('Clear survives a #fragment change', f.isNewDocument('https://site.test/a', 'https://site.test/a#t=5') === false);
+    check('Clear survives the blank gap during a load', f.isNewDocument('https://site.test/a', 'about:blank') === false && f.isNewDocument('https://site.test/a', '') === false);
+    check('another path or query is a new document', f.isNewDocument('https://site.test/a', 'https://site.test/b') && f.isNewDocument('https://site.test/a', 'https://site.test/a?ep=2'));
+    check('the screen forgets cleared files only on a new document', /if \(movedDocument\) d\.dismissed = new Set\(\)/.test(br));
+  }
+
+  console.log('page titles');
+  {
+    const direct = mk('pl', { stream: 'hls', ext: 'm3u8', name: 'x.m3u8', url: 'https://mux.test/x/x.m3u8', pageUrl: 'https://mux.test/x/x.m3u8', pageTitle: '' });
+    const other = mk('o', { pageUrl: 'https://old.test/ep2', pageTitle: 'Old Episode 2' });
+    const filled = f.fillPageTitle([direct, other], 'https://mux.test/x/x.m3u8', 'Mux test stream');
+    check('a late title names the files of that page', filled[0].pageTitle === 'Mux test stream');
+    const sn = f.mergeFound([], [mk('sn', { stream: 'hls', ext: 'txt', name: 'deeznuts.txt', kind: 'video', url: 'https://cdnx.test/s/deeznuts.txt', pageUrl: 'https://animex.test/watch/1', pageTitle: '', source: 'stream-sniff' })]);
+    check('a stream named after the site takes the title when it arrives', sn[0].name === 'animex.test' && f.fillPageTitle(sn, 'https://animex.test/watch/1', 'Dandadan Episode 3 - AnimeX')[0].name === 'Dandadan Episode 3 - AnimeX');
+    check('a real playlist name survives a late title', f.fillPageTitle([direct], direct.pageUrl, 'Mux test stream')[0].name === 'x.m3u8');
+    check('another page\'s files keep their own title', filled[1].pageTitle === 'Old Episode 2');
+    check('a title never replaces a usable one', f.fillPageTitle([other], 'https://old.test/ep2', 'Something else')[0].pageTitle === 'Old Episode 2');
+    check('an address-like title is not used', f.fillPageTitle([direct], direct.pageUrl, direct.pageUrl)[0].pageTitle === '');
+    const same = [other];
+    check('nothing to fill returns the same list', f.fillPageTitle(same, 'https://old.test/ep2', 'x y') === same);
+    check('the screen fills titles when a load ends', /fillPageTitle\(/.test(read('app/browser.tsx')));
+    const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
+    check('a playlist opened directly is its own page, with no inherited title', /val pageUrl = if \(mainFrame\) url else curUrl/.test(kt) && /val pageTitle = if \(mainFrame\) "" else curTitle/.test(kt));
+    check('the old page\'s title is not used until the new one arrives', /curTitle = if \(titleStale\) "" else liveTitle/.test(kt));
+  }
+
+  console.log('rows that look alike');
+  {
+    const hls = (over) => mk('h', { stream: 'hls', ext: 'm3u8', url: 'https://cdnx.test/uwu/v1.abc', height: null, ...over });
+    check('an unknown-quality stream shows its host', f.streamHostLabel(hls({})) === 'cdnx.test');
+    check('a stream with a quality does not', f.streamHostLabel(hls({ height: 1080 })) === '');
+    check('a file never shows a host', f.streamHostLabel(mk('m', { url: 'https://cdn.test/a.mp4' })) === '');
   }
 
   console.log('size probe');
@@ -230,6 +300,40 @@ async function main() {
     'isSameUrl ignores scheme, www, query and a trailing slash only',
     d.isSameUrl('https://www.a.test/f.zip/', 'http://a.test/f.zip?x=1') && !d.isSameUrl('https://a.test/1.zip', 'https://a.test/') && !d.isSameUrl('', ''),
   );
+
+  console.log('torrent links');
+  {
+    const t = await import('../components/browser/torrentLink.ts');
+    check(
+      'a torrent is found by address, file name or type',
+      t.isTorrentDownload({ url: 'https://a.test/x.iso.torrent?k=1' })
+        && t.isTorrentDownload({ url: 'https://a.test/get?id=7', name: 'Ubuntu.TORRENT' })
+        && t.isTorrentDownload({ url: 'https://a.test/get?id=7', mime: 'application/x-bittorrent; charset=binary' })
+        && !t.isTorrentDownload({ url: 'https://a.test/page?f=x.torrent', mime: 'text/html' })
+        && !t.isTorrentDownload({ url: 'https://a.test/a.zip', name: 'a.zip', mime: 'application/zip' }),
+    );
+    check('a sign-in page is not taken for a torrent', t.looksLikeTorrentFile(new TextEncoder().encode('d8:announce3:abce')) && !t.looksLikeTorrentFile(new TextEncoder().encode('<html>')));
+    const h = t.torrentFetchHeaders({ Cookie: 'a=1', Referer: 'https://a.test/', 'User-Agent': 'UA' });
+    check('the fetch carries the page cookie, referer and agent', h.Cookie === 'a=1' && h.Referer === 'https://a.test/' && h['User-Agent'] === 'UA');
+    const b = read('app/browser.tsx');
+    const a = read('app/add-torrent.tsx');
+    check(
+      'a tapped torrent opens Add torrent, falling back to the save sheet',
+      /isTorrentDownload\(t\)/.test(b) && /pathname: '\/add-torrent'/.test(b) && /if \(!path\) \{\s*setTarget\(t\)/.test(b),
+    );
+    check(
+      'Add torrent removes the cached file and offers to keep the .torrent',
+      /removeCachedTorrent\(p\)/.test(a) && /torrentLinkCopy\.saveFile/.test(a),
+    );
+    check('the cache handoff is not in the route (no file path ownership from a link)', !/tempFile/.test(a) && !/tempFile/.test(b));
+    check('leaving the browser cancels a pending torrent read and drops its file', /pendingTorrent\.current\?\.abort\(\)/.test(b) && /ctl\.signal\.aborted/.test(b) && /removeCachedTorrent\(path\)/.test(b));
+    const enc = (u8) => new Uint8Array(u8);
+    const stream = (chunks) => ({ body: { getReader() { let i = 0; return { read: async () => (i < chunks.length ? { done: false, value: chunks[i++] } : { done: true }), cancel: async () => { i = chunks.length; } }; } } });
+    check('a body under the cap is read whole', (await t.readCappedBody(stream([enc([100, 1]), enc([2, 3])]), 8)).length === 4);
+    check('a body over the cap is dropped without a length header', (await t.readCappedBody(stream([enc(5), enc(5)]), 8)) === null);
+    check('a body that cannot be streamed is refused', (await t.readCappedBody({ body: null }, 8)) === null);
+    check('only files inside the cache folder count', t.isInsideDir('/c/cache/a.torrent', '/c/cache/') && !t.isInsideDir('/c/cache/../x/a.torrent', '/c/cache') && !t.isInsideDir('/c/cache', '/c/cache') && !t.isInsideDir('/other/a', '/c/cache'));
+  }
 
   if (failed) {
     console.error(`\n${failed} failed`);

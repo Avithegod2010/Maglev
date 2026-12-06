@@ -118,7 +118,7 @@ object DownloadNoticeText {
      */
     private fun rulesOnly(s: TransferSummary) = s.busy == 0 && s.pausedByRules > 0
 
-    private fun reasonLabel(reason: String?): String = when (reason) {
+    internal fun reasonLabel(reason: String?): String = when (reason) {
         "battery" -> "battery"
         "charging_only" -> "charging"
         "storage_full" -> "free space"
@@ -166,6 +166,27 @@ object DownloadNoticeText {
         // Resume all starts only what Pause all stopped, so it is offered (and named) only when Pause all stopped something.
         s.pausedByAll > 0 -> "Tap Resume all to continue"
         else -> ""
+    }
+
+    // endregion
+
+    // region followed items' own notices
+
+    const val PAUSE = "Pause"
+    const val RESUME = "Resume"
+    const val CANCEL = "Cancel"
+    const val CHILD_QUEUED = "Waiting for a free slot"
+    const val CHILD_CHECKING = "Checking files$ELLIPSIS"
+    const val CHILD_LOOKING = "Looking for info$ELLIPSIS"
+    const val CHILD_FINISHING = "Finishing the file$ELLIPSIS"
+
+    /** "Paused · 45%"; just "Paused" when the size is unknown. */
+    fun childPaused(pct: Int): String = if (pct >= 0) "Paused$SEP$pct%" else "Paused"
+
+    /** "Waiting for Wi-Fi · 45%": a rule holds it and it goes on by itself. */
+    fun childWaitingRule(reason: String?, pct: Int): String {
+        val w = "Waiting for ${reasonLabel(reason)}"
+        return if (pct >= 0) "$w$SEP$pct%" else w
     }
 
     // endregion

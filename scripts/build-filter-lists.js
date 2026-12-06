@@ -16,7 +16,7 @@
  * Each file starts with `! maglev-updated-at: <epoch ms>`, the time it was fetched, which Settings shows as
  * "Updated" until the phone downloads a newer copy. `!` starts a comment in both list formats.
  *
- * A host that doesn't answer is tried three times, then through jsDelivr's copy of the list's GitHub repository.
+ * A host that doesn't answer is tried four times, then through jsDelivr's copy of the list's GitHub repository.
  * Anything still missing fails the build: an APK without its lists would browse unblocked until the first update.
  *
  * Licences: EasyList and EasyPrivacy are GPL-3.0-or-later or CC BY-SA 3.0+ (taken under GPL-3.0,
@@ -26,6 +26,7 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const https = require('https');
 
 const CATALOG_MODE = process.argv.includes('--catalog');
 const OUT = process.argv.slice(2).find((a) => !a.startsWith('--')) || path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/assets/filters');
@@ -51,20 +52,62 @@ const SAME_FOLDER = /^[A-Za-z0-9._-]+\.txt$/;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * One GET over node's own https module, following up to 5 redirects (https only). CI used to fail here with undici's
+ * "assert(!this.paused)" or ECONNRESET: undici throws that from a socket event, outside any promise, so no retry could
+ * catch it and the whole process died. The https module reports the same faults as ordinary errors on the request.
+ */
+function getOnce(url, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { Accept: 'text/plain, */*', 'Accept-Encoding': 'gzip', 'User-Agent': 'Maglev build' } }, (res) => {
+      const code = res.statusCode;
+      if (code >= 300 && code < 400 && res.headers.location) {
+        res.resume();
+        if (redirects >= 5) return reject(new Error('too many redirects'));
+        const next = new URL(res.headers.location, url).href;
+        if (!next.startsWith('https://')) return reject(new Error(`redirected off https to ${next}`));
+        return getOnce(next, redirects + 1).then(resolve, reject);
+      }
+      if (code !== 200) {
+        res.resume();
+        const err = new Error(`HTTP ${code}`);
+        err.retry = code === 429 || code >= 500;
+        return reject(err);
+      }
+      const chunks = [];
+      let size = 0;
+      const body = res.headers['content-encoding'] === 'gzip' ? res.pipe(zlib.createGunzip()) : res;
+      const fail = (e) => {
+        res.destroy();
+        reject(e);
+      };
+      res.on('error', fail);
+      body.on('error', fail);
+      body.on('data', (c) => {
+        size += c.length;
+        if (size > MAX_BYTES) return fail(new Error(`over ${MAX_BYTES} bytes`));
+        chunks.push(c);
+      });
+      res.on('aborted', () => fail(new Error('connection closed early')));
+      body.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    });
+    req.setTimeout(30000, () => req.destroy(new Error('timed out after 30 s')));
+    req.on('error', reject);
+  });
+}
+
+/** Network faults, HTTP 429 and 5xx are retried with a growing pause; other statuses and a bad body are final for this address. */
 async function fetchText(url) {
   let last;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     try {
-      const res = await fetch(url, { headers: { Accept: 'text/plain, */*', 'User-Agent': 'Maglev build' }, redirect: 'follow' });
-      if (!res.url.startsWith('https://')) throw new Error(`redirected off https to ${res.url}`);
-      if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
-      const text = await res.text();
-      if (text.length > MAX_BYTES) throw new Error(`over ${MAX_BYTES} bytes`);
-      if (/^\s*</.test(text)) throw new Error('got a web page, not a list');
+      const text = await getOnce(url);
+      if (/^\s*</.test(text)) throw Object.assign(new Error('got a web page, not a list'), { retry: false });
       return text;
     } catch (e) {
       last = e;
-      await sleep(2000 * (i + 1));
+      if (e.retry === false) break;
+      if (i < 3) await sleep(2000 * 2 ** i);
     }
   }
   throw new Error(`${url}: ${last && last.message}`);

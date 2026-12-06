@@ -24,7 +24,8 @@ export type FoundItem = {
   size: number | null;
   width: number | null;
   height: number | null;
-  source: 'network' | 'page' | 'download';
+  /** `stream-sniff`: a playlist the page fetched, found by the type the server sent rather than by its address. */
+  source: 'network' | 'page' | 'download' | 'stream-sniff';
   stream: null | 'hls' | 'dash';
   pageUrl: string;
   pageTitle: string;
@@ -142,6 +143,7 @@ export type MaglevBrowserProps = {
   popupBlockHosts?: string[];
   /** Sites blocked from sending automatic redirects to other sites. */
   redirectBlockHosts?: string[];
+  redirectAllowPairs?: [string, string][];
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;
@@ -225,6 +227,7 @@ type NativeProps = {
   popupAllowHosts?: string[];
   popupBlockHosts?: string[];
   redirectBlockHosts?: string[];
+  redirectAllowPairs?: [string, string][];
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;

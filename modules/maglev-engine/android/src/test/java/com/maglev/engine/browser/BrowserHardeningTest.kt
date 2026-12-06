@@ -70,6 +70,31 @@ class BrowserHardeningTest {
         assertFalse(NavRules.blocksRedirect("example.com", "another.test", emptySet(), true, noTap))
     }
 
+    @Test fun savedRedirectOnlyMatchesItsSendingAndReceivingHost() {
+        val blocked = setOf("example.com", "idp.test", "www.github.io")
+        val pairs = setOf("go.example.com" to "idp.test", "www.github.io" to "idp.test", "www.example.com" to "m.idp.test")
+        assertTrue(NavRules.allowsRedirect("go.example.com", "idp.test", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("example.com", "idp.test", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("go.example.com", "sibling.idp.test", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("idp.test", "example.com", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("go.example.com", "idp.test", emptySet(), pairs))
+        assertTrue(NavRules.allowsRedirect("www.github.io", "idp.test", blocked, pairs))
+        assertTrue(NavRules.allowsRedirect("www.example.com", "m.idp.test", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("www.example.com", "idp.test", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("m.example.com", "m.idp.test", blocked, pairs))
+    }
+
+    @Test fun wwwIsTheSamePlaceOnBothSidesOfASavedRedirect() {
+        val blocked = setOf("example.com")
+        val bare = setOf("example.com" to "idp.test")
+        assertTrue(NavRules.allowsRedirect("www.example.com", "www.idp.test", blocked, bare))
+        assertTrue(NavRules.allowsRedirect("example.com", "idp.test", blocked, bare))
+        val withWww = setOf("www.example.com" to "www.idp.test")
+        assertTrue(NavRules.allowsRedirect("example.com", "idp.test", blocked, withWww))
+        assertFalse(NavRules.allowsRedirect("example.com", "m.idp.test", blocked, withWww))
+        assertFalse(NavRules.allowsRedirect("go.example.com", "idp.test", blocked, bare))
+    }
+
     // ---- back ----
     @Test fun backLandsOnTheNearestUserEntry() {
         assertEquals(2, BackRules.steps(listOf(true, true, false, false), 3))

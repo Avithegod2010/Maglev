@@ -44,11 +44,11 @@ export function popupOverridePatch(prefs: PopupRules, host: string, mode: PopupO
   };
 }
 
-export function hostFromAddress(raw: string): string {
+export function hostFromAddress(raw: string, exact = false): string {
   // The detail page gets the bracket-free form back through its route, so a bare IPv6 address must parse too.
   if (/^[a-f\d:]*:[a-f\d:]*:[a-f\d:.]*$/i.test(raw.trim())) return raw.trim().toLowerCase();
   const match = /^(?:https?:\/\/)?(\[[a-f\d:.]+\]|[\w.-]+)(?::\d{1,5})?(?:[/?#][^\s\\]*)?$/i.exec(raw.trim());
   if (!match) return '';
   const host = hostFrom(match[1], true);
-  return SHARED_SUFFIXES.has(registrablePart(host)) ? host : normalizeSiteHost(host);
+  return exact || SHARED_SUFFIXES.has(registrablePart(host)) ? host : normalizeSiteHost(host);
 }

@@ -175,6 +175,33 @@ object FoundClassifier {
         return null
     }
 
+    private val hlsMimes = setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl")
+
+    /**
+     * A response the page's own player fetched, judged by its `Content-Type` instead of its address. Players on
+     * streaming sites load playlists from addresses ending in `.txt`, `.jpg` or nothing at all, but the server still
+     * names the type honestly. Only HLS and DASH playlists count: the engine reads a playlist by its content, so the
+     * fake extension doesn't matter, and the item takes the playlist's real one.
+     */
+    fun classifyByMime(url: String, mime: String?): Classified? {
+        if (normalize(url) == null) return null
+        val m = mime?.substringBefore(';')?.trim()?.lowercase() ?: return null
+        return when (m) {
+            in hlsMimes -> Classified("video", "m3u8", "hls", false)
+            "application/dash+xml" -> Classified("video", "mpd", "dash", false)
+            else -> null
+        }
+    }
+
+    /**
+     * The address without its query: scheme, lowercase host and path. Two playlist hits that differ only in a
+     * rotating token are the same stream.
+     */
+    fun streamKey(url: String): String? = normalize(url)?.substringBefore('?')
+
+    /** [url] with its query and fragment cut off, for logs: tokens in playlist links are credentials. */
+    fun forLog(url: String?): String = url?.substringBefore('#')?.substringBefore('?').orEmpty()
+
     /**
      * A URL the page scan found. [hint] is the kind the tag implies (`video`, `audio`, `image`);
      * with a hint an unknown extension still gives that kind. Without one (an `<a href>`) only known extensions count.
@@ -276,13 +303,17 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     fun add(item: FoundItem): Boolean {
         val prev = items[item.id]
         if (prev != null) {
+            // A response that proved this address is a playlist (an earlier hit took it for a file by its address)
+            // turns the entry into a stream, so it lands under Video and opens the stream sheet.
+            val promote = item.stream != null && prev.stream == null
             val nextReferer = prev.referer ?: item.referer
             val seen = requestUas[item.id].orEmpty()
             requestUas[item.id] = (seen + item.userAgents).distinct().take(FoundClassifier.MAX_USER_AGENTS)
             val list = candidates(item.id)
             val nextUserAgent = list.firstOrNull() ?: prev.userAgent ?: item.userAgent
-            if (nextReferer == prev.referer && list == prev.userAgents && nextUserAgent == prev.userAgent) return false
-            val merged = prev.copy(referer = nextReferer, userAgent = nextUserAgent, userAgents = list)
+            if (!promote && nextReferer == prev.referer && list == prev.userAgents && nextUserAgent == prev.userAgent) return false
+            val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source) else prev
+            val merged = base.copy(referer = nextReferer, userAgent = nextUserAgent, userAgents = list)
             items[item.id] = merged
             pending.removeAll { it.id == item.id }
             pending.add(merged)
@@ -319,5 +350,64 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
         items.clear()
         pending.clear()
         requestUas.clear()
+    }
+}
+
+/** What a page request carried, kept so a playlist found later by its type gets the request's real headers. */
+data class SeenHeaders(val referer: String?, val userAgent: String?)
+
+/**
+ * The headers of the last [cap] page requests that weren't classified, by normalized address. A playlist with a fake
+ * extension is only recognised after its response arrives (by its type, in the page), and by then the request is
+ * gone; this is where its Referer and User-Agent are looked up. Thread-safe: requests arrive on WebView's threads.
+ */
+class RecentRequestHeaders(private val cap: Int = 256) {
+    private val map = object : LinkedHashMap<String, SeenHeaders>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SeenHeaders>?) = size > cap
+    }
+
+    /** Kept even with no Referer: a request seen without one must not get one made up later. */
+    @Synchronized
+    fun put(url: String, referer: String?, userAgent: String?) {
+        val key = FoundClassifier.normalize(url) ?: return
+        map[key] = SeenHeaders(referer?.trim()?.takeIf { it.isNotEmpty() }, userAgent?.trim()?.takeIf { it.isNotEmpty() })
+    }
+
+    @Synchronized
+    fun get(url: String): SeenHeaders? = FoundClassifier.normalize(url)?.let { map[it] }
+
+    @Synchronized
+    fun clear() = map.clear()
+}
+
+/**
+ * Which playlists found by their type become items, per page load. A player asks for the same playlist again with a
+ * fresh token every few seconds, and some fetch a new master each time you switch server, so: one item per address
+ * (the query ignored), and at most [perHost] per host. Thread-safe.
+ */
+class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
+    private val keys = HashSet<String>()
+    private val hosts = HashMap<String, Int>()
+
+    @Synchronized
+    fun admit(url: String): Boolean {
+        val key = FoundClassifier.streamKey(url) ?: return false
+        if (key in keys) return false
+        val host = key.substringAfter("://").substringBefore('/')
+        val n = hosts[host] ?: 0
+        if (n >= perHost) return false
+        keys.add(key)
+        hosts[host] = n + 1
+        return true
+    }
+
+    @Synchronized
+    fun clear() {
+        keys.clear()
+        hosts.clear()
+    }
+
+    companion object {
+        const val MAX_PER_HOST = 8
     }
 }
