@@ -120,10 +120,18 @@ object QuickShareAdd {
      * Content-Disposition says, and its download refuses the same answers, so the card never offers Download for a
      * link the download would turn down. Only that HTML answer is [Answer.Page]. HTTP 429 and 503 are [Answer.Busy];
      * every other failure is [Answer.Failed], so a card never calls a link a page that the server did not call a page.
+     * It never carries the browser's sign-in: the card opens from a share any app can send, and a request with the
+     * user's cookies must only follow the user's own tap.
      */
     fun askServer(url: String, timeoutMs: Long): Answer {
         if (url.isEmpty() || timeoutMs <= 0) return Answer.Failed
         return answerOf(EngineHost.probeUrl(url, emptyMap(), timeoutMs))
+    }
+
+    /** Download options holding the browser's sign-in for [url], or none. */
+    private fun signInOptions(c: Context, url: String): Map<String, Any?> {
+        val headers = LinkSignIn.headersFor(c, url)
+        return if (headers.isEmpty()) emptyMap() else mapOf("headers" to headers)
     }
 
     /** Sorts a `probeUrl` result by its `ok`, `code` and `http_status` keys (the failure map is built in error.rs). */
@@ -198,11 +206,11 @@ object QuickShareAdd {
      * Adds the source. Starts the engine and the foreground service first (the card is on screen, so Android allows it).
      * A refused service start is reported, not hidden: the add still happens.
      */
-    fun add(c: Context, cls: ShareClass, localTorrent: String?): Outcome {
+    fun add(c: Context, cls: ShareClass, localTorrent: String?, signedIn: Boolean = false): Outcome {
         if (!startEngine(c)) return Outcome(false, "ENGINE_UNAVAILABLE", false, false)
         val serviceStarted = BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
         val res = if (cls.kind == ShareKind.FILE_LINK) {
-            EngineHost.addDownload(cls.source ?: "", mapOf("stats" to mapOf("via" to "share")))
+            EngineHost.addDownload(cls.source ?: "", (if (signedIn) signInOptions(c, cls.source ?: "") else emptyMap()) + mapOf("stats" to mapOf("via" to "share")))
         } else {
             EngineHost.addTorrent(localTorrent ?: cls.source ?: "", mapOf("stats" to mapOf("via" to "share")))
         }

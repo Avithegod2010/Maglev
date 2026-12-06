@@ -39,6 +39,8 @@ export interface DownloadTarget {
   /** The user agent the page used. Sent as the User-Agent. */
   userAgent: string;
   installer?: boolean;
+  /** The page built the file itself; `url` is a one-off address for the copy Maglev holds, so the sheet names the page instead. */
+  fromPage?: boolean;
 }
 
 type Phase = 'probing' | 'ready' | 'error' | 'adding';
@@ -271,7 +273,7 @@ export function FoundDownloadSheet({
   }
 
   return (
-    <FloatingSheet visible={target != null} onClose={dismiss} title="Download" subtitle={hostOf(t.url)}>
+    <FloatingSheet visible={target != null} onClose={dismiss} title="Download" subtitle={hostOf(t.fromPage ? t.pageUrl || t.url : t.url)}>
       <View style={styles.body}>
         <TextField
           onSurface
