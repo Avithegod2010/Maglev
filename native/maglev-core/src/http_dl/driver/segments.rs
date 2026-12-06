@@ -1518,19 +1518,38 @@ mod tests {
             sock.write_all(&data[at..next]).await?;
             at = next;
             if slow || (mode == Mode::Gap && !gapped) {
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                pause(&mut sock, Duration::from_millis(50)).await?;
             }
             if mode == Mode::SlowMobile && mobile {
-                tokio::time::sleep(Duration::from_millis(200)).await;
+                pause(&mut sock, Duration::from_millis(200)).await?;
             }
             if mode == Mode::Gap && !gapped && at - start >= 1024 * 1024 {
                 gapped = true;
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                pause(&mut sock, Duration::from_secs(5)).await?;
             }
         }
         // A finished part frees its slot before the client can ask again.
         drop(_admitted);
         sock.shutdown().await
+    }
+
+    /// Sleeps like a slow link, but ends the moment the client hangs up. A body that went on sleeping after the client
+    /// cut it would keep its window open into the time of the request that replaced it, and the one-writer check would
+    /// then blame a slow test machine for an overlap that never happened in the client.
+    async fn pause(sock: &mut TcpStream, d: Duration) -> std::io::Result<()> {
+        let sleep = tokio::time::sleep(d);
+        tokio::pin!(sleep);
+        let mut buf = [0u8; 64];
+        loop {
+            tokio::select! {
+                biased;
+                r = sock.read(&mut buf) => match r {
+                    Ok(0) | Err(_) => return Err(std::io::ErrorKind::BrokenPipe.into()),
+                    Ok(_) => {}
+                },
+                _ = &mut sleep => return Ok(()),
+            }
+        }
     }
 
     fn sample(n: usize) -> Vec<u8> {
@@ -2027,13 +2046,18 @@ mod tests {
         boost::status_json()["used_bytes"].as_u64().unwrap_or(0)
     }
 
+    const SLACK: Duration = Duration::from_millis(250);
+
     /// No two bodies were being sent for overlapping bytes at the same time: no part had two writers.
     fn assert_one_writer(stats: &Stats) {
         let w = stats.windows.lock();
         for (i, a) in w.iter().enumerate() {
             for b in w.iter().skip(i + 1) {
                 let bytes_overlap = a.0 <= b.1 && b.0 <= a.1;
-                let time_overlap = a.2 < b.3 && b.2 < a.3;
+                // The server only learns that a cut body is gone a moment after the client hung up, and the
+                // replacement's request can already be in by then. A real second writer keeps sending for as long
+                // as the part takes (seconds), so a short slack tells the two apart without depending on speed.
+                let time_overlap = a.2 + SLACK < b.3 && b.2 + SLACK < a.3;
                 assert!(!(bytes_overlap && time_overlap), "{a:?} and {b:?} wrote the same bytes at once");
             }
         }
