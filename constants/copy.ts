@@ -1414,7 +1414,7 @@ export const highlightCopy = {
 /** app/settings/network.tsx, app/settings/network-advanced.tsx, components/settings/NetworkRestartBanner.tsx, utils/networkStatus.ts */
 export const networkAdvancedCopy = {
   rowTitle: 'Advanced',
-  rowSubtitle: 'Port, peer finding, proxy and block list.',
+  rowSubtitle: 'Port, encryption, peer finding, proxy and block list.',
   pageTitle: 'Advanced network',
   restartTitle: 'Restart the downloader to apply these changes',
   restartAction: 'Restart',
@@ -1432,6 +1432,7 @@ export const networkAdvancedCopy = {
   encryptionRequireDetail: "Skips peers that don't support encryption. Harder for your provider to spot, but some torrents may find no peers. Switch to When possible to reach them.",
   encryptionOff: 'Off',
   encryptionOffDetail: "Never encrypts. Peers that insist on it won't connect.",
+  encryptionCaption: 'Makes torrent traffic harder for your provider to spot.',
   encryptionNote: "Encryption doesn't hide what you download or your address from other peers. Use a VPN for that.",
 } as const;
 // endregion network advanced
