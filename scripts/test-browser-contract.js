@@ -232,6 +232,13 @@ check('page scan bridge exposes exactly one method and validates input', () => {
   assert(jobs.includes('host.userAsked(true)'), 'the download hold rule decides before anything is copied');
   assert(jobs.includes('MAX_BYTES') && jobs.includes('MAX_CHUNK_CHARS'), 'size caps');
   assert(view.includes('fileJobs.abortAll()'), 'a copy in flight is dropped on navigation and on destroy');
+  // Blobs from script-made links: the hook is there before the page's scripts, keeps the blob (a revoked address cannot be
+  // read), also sees synthetic click events, and only acts in the top frame.
+  assert(/addDocumentStartJavaScript\(w, fileJobs\.script\(\)/.test(view), 'the file hook is a document-start script');
+  assert(jobs.includes('URL.createObjectURL = function') && jobs.includes('S.blobs[url]'), 'the blob is kept when its address is made');
+  assert(jobs.includes('EventTarget.prototype.dispatchEvent') && jobs.includes('HTMLAnchorElement.prototype.click'), 'both ways a script clicks a link are seen');
+  assert(jobs.includes('window.top !== window'), 'only the top frame is hooked');
+  assert(!/var B = window\.MaglevFileBridge/.test(jobs), 'the bridge is looked up at each call, not once at install');
 });
 
 check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s timeouts', () => {
