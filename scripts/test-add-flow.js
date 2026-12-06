@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
+const { readRustModule } = require('./lib/rust-module');
 
 let failed = 0;
 function check(name, ok) {
@@ -50,6 +51,19 @@ const links = read('app', 'add-links.tsx');
 check('+ menu has Add multiple links and opens the paste box', /multipleTitle: 'Add multiple links'/.test(copy) && /onAddMultiple=\{\(\) => router\.push\(\{ pathname: '\/add-torrent', params: \{ multiple: '1' \} \}\)\}/.test(indexTabs));
 check('paste box counts links, offers Review and Import a .txt file', /Import a \.txt file/.test(copy) && /linkBatchCopy\.review\(found\.length\)/.test(addTorrent) && /type: \['text\/plain'\]/.test(addTorrent) && /MAX_TEXT_BYTES/.test(addTorrent));
 check('review list is a screen and routes engine-first', /name="add-links"/.test(read('app', '_layout.tsx')) && /AddLinksScreen/.test(links));
+check('every addable kind can be ticked and the options sheet is there', !/ADDABLE/.test(links) && /linkQueueStart/.test(links) && /router\.dismissTo\('\/'\)/.test(links) && /batchUndoWindowMs\(\)/.test(links) && /pickFolderForThisDownload/.test(links) && /mobileDataCountLine/.test(links));
+check('the review list reads a shared list by id', /linkShareTake/.test(links) && /MAX_TEXT_BYTES/.test(links));
+check('a second share while the review list is open replaces the list, not ignored', /if \(taken\.current === token\) return/.test(links) && !/if \(taken\.current\) return/.test(links) && /if \(taken\.current !== token\) return;/.test(links) && /\[params\.batch, params\.file\]\)/.test(links));
+const queueKt = read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'videosites', 'PlaylistQueue.kt');
+check('batch: an entry cut off at adding waits for Wi-Fi like a waiting one', /NETWORK_WAITS = setOf\("waiting", "adding"\)/.test(queueKt) && /optString\("result"\) in NETWORK_WAITS && BatchRules\.needsNetwork/.test(queueKt));
+const hostKt = read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'EngineHost.kt');
+check('batch: every .torrent source (http, https, content, file) is read once and that copy is hashed and added', /fun fetchTorrentOnce\(source: String\): Pair<String, Map<String, Any\?>\?> = localizeSource\(source\)/.test(hostKt) && /if \(!TorrentFetcher\.isWeb\(source\)\) return source to null/.test(hostKt) && /fun isWeb\(source: String\)[^\n]*http:\/\//.test(read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'util', 'TorrentFetcher.kt')) && /local != url && EngineHost\.isTempCopy\(url\)/.test(queueKt));
+check('batch: a fetched .torrent link goes through the saved SOCKS5 proxy, and an unreadable proxy fails the fetch', /TorrentFetcher\.socksFrom\(config\["proxy_url"\] as\? String\)/.test(hostKt) && /savedConfig\(\) \?: return source to Json\.failure/.test(hostKt) && /if \(badProxy != null\) return source to badProxy/.test(hostKt) && /openConnection\(socks\.proxy\)/.test(read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'util', 'TorrentFetcher.kt')));
+check('batch: a magnet with percent-encoded colons still yields its hash', /xt=urn\(\?::\|%3A\)btih\(\?::\|%3A\)/.test(read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'share', 'ShareClassify.kt')));
+check('batch: a file link is never matched against the shortened saved link', !/url_display/.test(queueKt.slice(queueKt.indexOf('private fun claimLink'), queueKt.indexOf('private fun adoptByMark'))));
+check('batch: Undo deletes a torrent\'s files only when none was on disk before the add', /deleteTorrent\(target, withFiles\)/.test(queueKt) && /torrentFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("files_were_there"\) == false/.test(queueKt) && /m\.files_were_there = Some\(were_there\)/.test(readRustModule('native/maglev-core/src/engine.rs')));
+check('a finished batch line offers no Dismiss while Undo is offered', /onDismiss=\{canUndo \? undefined : \(\) => void dismiss\(q\.id\)\}/.test(read('components', 'transfers', 'VideoWorkBanners.tsx')));
+check('batch results: a link that is no file and no video says so', /item\.code === 'NOT_A_FILE_NO_VIDEO'\) \? BC\.notAFile/.test(read('app', 'choose-videos.tsx')) && /"NOT_A_FILE_NO_VIDEO"/.test(queueKt));
 check('review rows are at least 64 tall and never use a side stripe', /minHeight: 64/.test(links) && !/borderLeft|borderRight|borderStart/.test(links));
 
 async function finder() {
@@ -87,6 +101,38 @@ async function finder() {
   const big = Array.from({ length: 534 }, (_, i) => `https://example.com/f${i}.zip`).join('\n');
   const t0 = Date.now();
   check('534 links are found in well under a second', extractLinks(big).length === 534 && Date.now() - t0 < 500 && MAX_LINKS === 500);
+  const { buildQueueEntries, isSafeShareId } = await import('../utils/linkBatch.ts');
+  const entries = buildQueueEntries(extractLinks('0123456789abcdef0123456789abcdef01234567\nhttps://e.com/a.torrent\nmagnet:?xt=urn:btih:89abcdef0123456789abcdef0123456789abcdef\nhttps://www.youtube.com/watch?v=x\nhttps://e.com/s.m3u8\nhttps://e.com/f.zip\nhttps://e.com/r\nhttps://www.youtube.com/playlist?list=PL590L5WQmH8fJ54F369BLDSqIwcs-TCfs\nftp://x/y'));
+  check('entries: a hash goes as a magnet, a .torrent link as a torrent', entries[0].kind === 'torrent' && entries[0].url === 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567' && entries[1].kind === 'torrent' && entries[1].url === 'https://e.com/a.torrent');
+  check('entries: the other kinds go as they are and unaddable kinds are left out', entries.map((e) => e.kind).join(',') === 'torrent,torrent,torrent,video,stream,file,link');
+  const many = Array.from({ length: 534 }, (_, i) => ({ url: `https://example.com/f${i}.zip`, key: `k${i}`, kind: 'file' }));
+  const named = buildQueueEntries([{ url: 'https://e.com/f.zip', key: 'k', kind: 'file' }, { url: 'https://e.com/g.zip', key: 'g', kind: 'file' }], (l) => (l.key === 'k' ? '  f.zip ' : ''));
+  check('entries: each carries the name the row shows, trimmed, and none when the name is empty', named[0].title === 'f.zip' && !('title' in named[1]) && buildQueueEntries([{ url: 'https://e.com/f.zip', key: 'k', kind: 'file' }], () => 'x'.repeat(500))[0].title.length === 200);
+  check('entries: never more than 500', buildQueueEntries(many).length === 500);
+  check('a share id may only hold letters, digits, - and _', isSafeShareId('ab_C-9') && !isSafeShareId('../x') && !isSafeShareId('a b') && !isSafeShareId('') && !isSafeShareId('a'.repeat(65)));
+
+  const { batchUndoWindowMs, setRecommendedUndoTimeout, BATCH_UNDO_BASE_MS } = await import('../utils/undoWindow.ts');
+  check('the batch Undo window is at least 8 s and follows a longer accessibility timeout', batchUndoWindowMs() >= 8000 && BATCH_UNDO_BASE_MS >= 8000 && (setRecommendedUndoTimeout(20000), batchUndoWindowMs() === 20000) && (setRecommendedUndoTimeout(null), batchUndoWindowMs() === 8000));
+
+  // The route file is TSX, which plain node can't load, so its pattern is cut out of the source and run.
+  const intent = read('app', '+native-intent.tsx');
+  const pat = /const shared = (\/.*\/i)\.exec\(raw\);/.exec(intent);
+  const sharedRe = pat ? eval(pat[1]) : /$^/;
+  const route = (raw) => { const m = sharedRe.exec(raw); return m ? (isSafeShareId(m[1]) ? `/add-links?file=${m[1]}` : '/') : null; };
+  check('native intent maps maglev://add-links?file=<id> to the review list, safe ids only', !!pat && /isSafeShareId\(shared\[1\]\)/.test(intent) && route('maglev://add-links?file=ab12_-X') === '/add-links?file=ab12_-X' && route('/add-links?file=ab12') === '/add-links?file=ab12' && route('maglev://add-links?file=..%2Fx') === '/' && route('maglev://add-links?file=a/b') === '/' && route('maglev://other?file=ab') === null);
+
+  const { MaglevMockEngine } = await import('../modules/maglev-engine/src/MaglevMockEngine.ts');
+  const eng = new MaglevMockEngine();
+  const started = await eng.linkQueueStart({ title: 'Links', paused: false, quality: 'best', entries: [{ kind: 'file', url: 'https://example.com/a.zip' }, { kind: 'video', url: 'https://www.youtube.com/watch?v=x' }] });
+  const listed = started.ok ? (await eng.videoWorkList()).queues.find((q) => q.id === started.id) : null;
+  check('mock batch adds files, counts them and lists as a batch', started.ok && listed && listed.batch === true && listed.counts.added === 1 && listed.counts.failed === 1 && listed.entries.length === 0 && eng.downloads.snapshots().length === 1 && eng.downloads.snapshots()[0].origin === `${started.id}:e0`);
+  const got = started.ok ? await eng.linkQueueGet(started.id) : null;
+  check('linkQueueGet returns the entries with their kinds', got && got.ok && got.queue.entries.length === 2 && got.queue.entries[0].kind === 'file' && got.queue.entries[0].result === 'added');
+  const undone = started.ok ? await eng.linkQueueUndo(started.id) : null;
+  const again = started.ok ? await eng.linkQueueUndo(started.id) : null;
+  const after = started.ok ? await eng.linkQueueGet(started.id) : null;
+  check('mock Undo removes what the batch added, twice is fine', undone.ok && again.ok && eng.downloads.snapshots().length === 0 && after.queue.state === 'undone' && after.queue.entries[0].result === 'removed');
+
   const id = putLinkBatch(f);
   check('the handoff is one-time', takeLinkBatch(id) === f && takeLinkBatch(id) === null);
 }

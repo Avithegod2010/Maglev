@@ -9,6 +9,7 @@ import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.share.QuickShareAdd
 import com.maglev.engine.share.QuickSharePrefs
+import com.maglev.engine.share.QuickVideoFlow
 import com.maglev.engine.share.QuickShareText
 import com.maglev.engine.share.VideoErrorSteps
 import com.maglev.engine.util.Json
@@ -380,6 +381,12 @@ object VideoJobs {
         }
         val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
         val quality = j.optString("quality", "best")
+        // A post with photos: a photo-only post has no video row to pick, and a mixed one is saved the way the card's All is
+        // (every photo and video), so both go to the playlist queue instead of one video. Audio was asked for: one sound stays.
+        val hasVideo = info?.options?.any { !it.audioOnly } == true
+        if (info != null && info.photos.isNotEmpty() && (!hasVideo || (info.mixed && quality != "audio"))) {
+            return addPhotos(c, id, url, info, withVideos = info.mixed && hasVideo)
+        }
         val (audio, option) = if (info == null) null to null else kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c))
         if (info == null || (audio == null && option == null)) { fail(c, id, "SITE_NO_FORMAT"); return false }
         if (!j.optBoolean("anyway")) (audio?.needBytes ?: option?.estBytes)?.let { need ->
@@ -423,6 +430,26 @@ object VideoJobs {
         return false
     }
 
+    /**
+     * The photos of a post, through the playlist queue the card's Photo and All use. The job ends once the queue is on disk;
+     * if the app dies between the two, the job runs again and the queue's own duplicate check skips what already saved.
+     */
+    private fun addPhotos(c: Context, id: String, url: String, info: VideoSiteInfo.Info, withVideos: Boolean): Boolean {
+        val spec = QuickVideoFlow.itemsSpec(info, url, withVideos, QuickSharePrefs.videoQuality(c))
+        val res = try { PlaylistQueue.start(c, spec) } catch (t: Throwable) { mapOf("ok" to false) }
+        synchronized(VideoWork.lock) {
+            val fresh = VideoWork.load(c, id) ?: return false
+            if (res["ok"] == true) {
+                VideoWork.delete(c, id)
+            } else {
+                markFailed(fresh, VideoSites.FAILED)
+                VideoWork.save(c, fresh)
+                notify(c, fresh, VideoSites.FAILED, null)
+            }
+        }
+        return false
+    }
+
     private fun remember(jobId: String, downloadId: String) {
         val now = System.currentTimeMillis()
         // Kept well past the Undo window: a tap that waited for the lock behind this add is still measured to the tap, so a
@@ -438,11 +465,14 @@ object VideoJobs {
         val list = try { EngineHost.call { NativeCore.nativeListTorrents() } } catch (t: Throwable) { return false }
         if (list["ok"] != true) return false
         return Json.list(list["downloads"]).any {
-            // The saved kind decides; a download from before it was recorded falls back to its extension.
-            val ext = (it["name"] as? String)?.substringAfterLast('.', "")?.lowercase() ?: ""
-            val sound = it["sound"] as? Boolean ?: (ext in AUDIO_EXTS)
-            VideoWork.pageLinkMatches(it["page_url"] as? String, url) && sound == audio
+            VideoWork.pageLinkMatches(it["page_url"] as? String, url) && isSound(it) == audio
         }
+    }
+
+    /** True when a Transfers download is sound. The saved kind decides; a download from before it was recorded falls back to its extension. */
+    fun isSound(download: Map<String, Any?>): Boolean {
+        val ext = (download["name"] as? String)?.substringAfterLast('.', "")?.lowercase() ?: ""
+        return download["sound"] as? Boolean ?: (ext in AUDIO_EXTS)
     }
 
     /**

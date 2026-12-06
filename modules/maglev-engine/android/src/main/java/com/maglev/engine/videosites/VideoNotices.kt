@@ -105,12 +105,14 @@ object VideoNotices {
     fun queueEnded(c: Context, q: JSONObject) {
         val id = q.optString("id")
         val counts = QueueText.counts(q)
+        // An Undo ends with the app's own notice; nothing is posted for it.
+        if (q.optString("state") == "undone") return
         val problem = counts.added < counts.total
         post(
             c, idFor(id),
             NotificationCompat.Builder(c, if (problem) CH_PROBLEMS else CH_COMPLETED)
                 .setSmallIcon(if (problem) android.R.drawable.stat_sys_warning else R.drawable.ic_tile_maglev)
-                .setContentTitle(QueueText.result(q.optString("state"), counts))
+                .setContentTitle(QueueText.result(q.optString("state"), counts, q.optBoolean("batch")))
                 .setAutoCancel(true)
                 .setCategory(if (problem) NotificationCompat.CATEGORY_ERROR else NotificationCompat.CATEGORY_STATUS)
                 .setContentIntent(open(c, queueRoute(id), idFor(id)))
@@ -187,9 +189,15 @@ object QueueText {
     }
 
     /** "Already in Maglev" counts as added: the video is there. */
-    fun result(state: String, n: Counts): String = when (state) {
-        "full" -> "Storage full. Added ${n.added} of ${n.total}."
-        "stopped" -> "Stopped. Added ${n.added} of ${n.total}."
+    fun result(state: String, n: Counts, batch: Boolean = false): String = when {
+        state == "full" -> "Storage full. Added ${n.added} of ${n.total}."
+        state == "stopped" -> "Stopped. Added ${n.added} of ${n.total}."
+        batch -> if (n.notAdded == 0) {
+            if (n.total == 1) "Added 1 link." else "Added all ${n.total} links."
+        } else {
+            val couldnt = if (n.notAdded == 1) "1 couldn't be added." else "${n.notAdded} couldn't be added."
+            "Added ${n.added} of ${n.total}. $couldnt"
+        }
         else -> if (n.notAdded == 0) {
             if (n.total == 1) "Added 1 video." else "Added all ${n.total} videos."
         } else {

@@ -612,13 +612,62 @@ export const linkBatchCopy = {
     unsupported: "Not a web link. Maglev can't add it.",
     inTransfers: 'Already in Transfers',
     overCap: 'Over the limit for one add',
-    later: 'Not added from here yet. Add it on its own.',
+    later: 'Link · checked when added',
   },
   notices: {
-    adding: (n: number) => `Adding ${n} ${n === 1 ? 'link' : 'links'}.`,
+    adding: (n: number) => `Queued ${n} ${n === 1 ? 'link' : 'links'}.`,
     added: (ok: number, total: number) => `Added ${ok} of ${total} links.`,
     someFailed: (n: number) => `${n} couldn't be added.`,
+    undone: 'Removed the links you just added.',
+    undoFailed: "Couldn't remove the links just added.",
   },
+  undo: 'Undo',
+  /** The options row above Add: folder, video quality (only when a video page is ticked) and when it starts. */
+  options: {
+    row: (folder: string, videos: string | null, paused: boolean) =>
+      ['Options', folder, videos, paused ? 'Add paused' : 'Start now'].filter(Boolean).join(' · '),
+    title: 'Options for these links',
+    saveTo: 'Save to',
+    change: 'Change',
+    videoPages: 'Video pages',
+    videoNote: (q: string) => `Each video gets the tallest picture up to ${q}. Sound follows your Audio settings.`,
+    audioNote: 'Each video is saved as sound only, in your Audio settings format.',
+    whenAdded: 'When added',
+    startNow: 'Start now',
+    addPaused: 'Add paused',
+    network: 'Follows Settings › Network. With Wi-Fi only on, these wait for Wi-Fi.',
+    done: 'Done',
+  },
+  saveFailed: "Couldn't save the list of links. Try again.",
+  /** The Transfers line for a batch. */
+  line: {
+    adding: (at: number, total: number) => `Adding links: ${at} of ${total}`,
+    videos: (n: number) => `${n} video ${n === 1 ? 'page is' : 'pages are'} read one at a time.`,
+    waitingWifi: 'Waiting for Wi-Fi',
+    waitingTurn: 'Waiting for the list before it',
+    removing: 'Removing the links you added',
+  },
+  /** Words for an entry's result on the details screen. `failed` entries use the one-link messages. */
+  results: {
+    added: 'Added',
+    duplicate: 'Already in Transfers',
+    no_space: 'Not added: storage full',
+    stopped: 'Not added: you stopped',
+    listStopped: 'Not added: the site stopped these',
+    timeout: 'Took too long',
+    removed: 'Removed',
+    waiting: 'Waiting',
+    reading: 'Reading…',
+    adding: 'Adding…',
+  },
+  /** `failed` counts only real failures: already in Transfers and stopped by you are not failures. */
+  summary: (added: number, total: number, failed: number) =>
+    failed > 0 ? `Added ${added} of ${total}. ${failed} couldn't be added.` : `Added ${added} of ${total}.`,
+  summaryUndone: 'Removed the links you added.',
+  detailsTitle: 'Links',
+  notAFile: 'Not a file, and no video on the page.',
+  siteStopped: (site: string) => `${site} stopped these. The rest carried on.`,
+  shareGone: "This shared list isn't here any more.",
 } as const;
 
 // ---------------------------------------------------------------------------------------------
@@ -634,6 +683,13 @@ export function mobileDataLine(onMetered: boolean, wifiOnly: boolean, sizeBytes:
   if (wifiOnly) return 'This waits for Wi-Fi.';
   if (sizeBytes == null || !(sizeBytes > 0)) return null;
   return `You're on mobile data. This is ${sizeLabel(sizeBytes, exact)}.`;
+}
+/** The count form of `mobileDataLine` for a list: sizes aren't known before Add, so it says how many links and when sizes arrive. */
+export function mobileDataCountLine(onMetered: boolean, wifiOnly: boolean, n: number): string | null {
+  if (!onMetered) return null;
+  if (wifiOnly) return 'This waits for Wi-Fi.';
+  if (!(n > 0)) return null;
+  return `You're on mobile data. ${n} ${n === 1 ? 'link' : 'links'}. Each size is known once it's checked.`;
 }
 /**
  * Settings > Interface > Font. Each description is linted by scripts/test-copy-voice.js like a

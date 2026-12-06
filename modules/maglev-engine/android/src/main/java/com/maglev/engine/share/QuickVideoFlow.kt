@@ -366,29 +366,13 @@ class QuickVideoFlow(
         val v = video ?: return
         val photos = v.info.photos
         if (photos.isEmpty()) return
-        val videos = if (withVideos) v.info.videoItems else emptyList()
-        val count = photos.size + videos.size
         leaving = true
         addFailed = false
         clocks(false)
         host.render()
         val link = url
-        val base = VideoSiteInfo.cleanTitle(v.info.title).ifEmpty { QuickShareText.PHOTO }
         worker.execute {
-            val items = photos.map { p -> p.position to true } + videos.map { it.position to false }
-            val entries = items.sortedBy { it.first }.map { (position, isPhoto) ->
-                val e = mapOf(
-                    "id" to (if (isPhoto) "photo-$position" else "video-$position"),
-                    "title" to if (count > 1) "$base $position" else base,
-                    "url" to photoPage(link, position, count),
-                )
-                if (withVideos) e + ("kind" to (if (isPhoto) "photo" else "video")) else e
-            }
-            val spec = mapOf(
-                "title" to (v.info.title.ifEmpty { base }), "pageUrl" to VideoHosts.postLink(link),
-                "quality" to (if (withVideos) allQuality(quality) else "photo"),
-                "signIn" to VideoSites.SIGN_IN_AUTO, "entries" to entries,
-            )
+            val spec = itemsSpec(v.info, link, withVideos, quality)
             // The read used your account for a site you have not listed: each entry reads the post again, so the queue needs the grant.
             val askSite = v.askSite
             val granted = if (askSite != null) spec + mapOf("usedSite" to askSite, "useAccount" to true) else spec
@@ -1009,6 +993,30 @@ class QuickVideoFlow(
          */
         fun photoPage(url: String, position: Int, count: Int): String =
             if (count > 1 || position > 1) VideoHosts.photoLink(url, position) else VideoHosts.postLink(url)
+
+        /**
+         * The playlist queue of a post's photos (Photo), or of its photos and videos (All): one entry per item, each the post
+         * link with the item's place. Shared by the card's Download and the background job, so both save the same things.
+         */
+        fun itemsSpec(info: VideoSiteInfo.Info, link: String, withVideos: Boolean, videoSetting: String): Map<String, Any?> {
+            val videos = if (withVideos) info.videoItems else emptyList()
+            val count = info.photos.size + videos.size
+            val base = VideoSiteInfo.cleanTitle(info.title).ifEmpty { QuickShareText.PHOTO }
+            val items = info.photos.map { p -> p.position to true } + videos.map { it.position to false }
+            val entries = items.sortedBy { it.first }.map { (position, isPhoto) ->
+                val e = mapOf(
+                    "id" to (if (isPhoto) "photo-$position" else "video-$position"),
+                    "title" to if (count > 1) "$base $position" else base,
+                    "url" to photoPage(link, position, count),
+                )
+                if (withVideos) e + ("kind" to (if (isPhoto) "photo" else "video")) else e
+            }
+            return mapOf(
+                "title" to (info.title.ifEmpty { base }), "pageUrl" to VideoHosts.postLink(link),
+                "quality" to (if (withVideos) allQuality(videoSetting) else "photo"),
+                "signIn" to VideoSites.SIGN_IN_AUTO, "entries" to entries,
+            )
+        }
 
         /** The queue quality All saves a post's videos at: the Video quality setting, "best" (up to 1080p) for a taller one or Ask each time. */
         fun allQuality(setting: String): String = if (setting in setOf("1080p", "720p", "480p", "360p")) setting else "best"

@@ -84,8 +84,8 @@ export interface BackupTorrent {
 export interface BackupVideo {
   /** The video-site page the download was read from, or null for an older item that never kept it. */
   page: string | null;
-  /** `audio` when the download saves the sound only. */
-  kind: 'video' | 'audio';
+  /** `audio` when the download saves the sound only; `photo` for one photo of a post (the page link carries its place). An older file has neither. */
+  kind: 'video' | 'audio' | 'photo';
   /** Audio only: the format the user picked, and the MP3 bitrate (0 or absent is variable). */
   audio?: { format: 'm4a' | 'mp3' | 'opus'; mp3Bitrate?: number };
 }

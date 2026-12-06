@@ -452,6 +452,12 @@ object EngineHost {
         } catch (t: Throwable) {
             Log.w(TAG, "sign-in sweep skipped: ${t.javaClass.simpleName}")
         }
+        // On its own: a shared list of links holds what someone pasted, so an earlier sweep failing must not keep it.
+        try {
+            com.maglev.engine.share.LinkShare.sweep(c)
+        } catch (t: Throwable) {
+            Log.w(TAG, "link share sweep skipped: ${t.javaClass.simpleName}")
+        }
         val warm = Runnable {
             try {
                 com.maglev.engine.browser.PrivateProfiles.sweep()
@@ -1650,8 +1656,8 @@ object EngineHost {
     /** Turns an https .torrent URL into a local file path. Returns (source, failure). */
     /**
      * The core reads a .torrent only from an absolute path. A `file://` address (the picker's cached copy, or a file
-     * another app opened in Maglev) becomes its path, a `content://` one is copied into the cache, and an https one is
-     * downloaded. Anything else goes to the core as it is.
+     * another app opened in Maglev) becomes its path, a `content://` one is copied into the cache, and an http or https
+     * one is downloaded. Anything else goes to the core as it is.
      */
     private fun localizeSource(source: String): Pair<String, Map<String, Any?>?> {
         val c = ctx ?: return source to null
@@ -1659,17 +1665,34 @@ object EngineHost {
             val path = com.maglev.engine.share.QuickShareAdd.localize(c, source)
             return if (path != null) path to null else source to Json.failure("INVALID_SOURCE", "could not read the local .torrent")
         }
-        if (!TorrentFetcher.isHttps(source)) return source to null
-        val (path, failure) = TorrentFetcher.fetch(c, source)
+        if (!TorrentFetcher.isWeb(source)) return source to null
+        // The core sends its own traffic through the user's proxy; this copy has to as well, or the link's server sees the phone.
+        val config = savedConfig() ?: return source to Json.failure("NETWORK", "The proxy settings could not be read.")
+        val (socks, badProxy) = TorrentFetcher.socksFrom(config["proxy_url"] as? String)
+        if (badProxy != null) return source to badProxy
+        val (path, failure) = TorrentFetcher.fetch(c, source, socks)
         return if (path != null) path to null else source to failure
+    }
+
+    /** The settings the core runs with, or null when they cannot be read: a fetch then stops rather than risk going out past a proxy. */
+    private fun savedConfig(): Map<String, Any?>? {
+        if (!NativeCore.loaded) return null
+        val eff = call { NativeCore.nativeGetEffectiveConfig() }
+        return if (isOk(eff) && eff.containsKey("sort_by_type")) eff else null
     }
 
     private fun isLocalUri(source: String): Boolean =
         source.startsWith("file://", ignoreCase = true) || source.startsWith("content://", ignoreCase = true)
 
     /** Only a copy Maglev made (downloaded or read from a content address) is removed: a `file://` path is the user's file. */
-    private fun isTempCopy(source: String): Boolean =
-        TorrentFetcher.isHttps(source) || source.startsWith("content://", ignoreCase = true)
+    fun isTempCopy(source: String): Boolean =
+        TorrentFetcher.isWeb(source) || source.startsWith("content://", ignoreCase = true)
+
+    /**
+     * A .torrent link (http, https, content:// or file://) is read once into a local path that can then be read for its hash
+     * and added, so both see the same bytes. The caller deletes the path only when isTempCopy(source). A magnet comes back as it is.
+     */
+    fun fetchTorrentOnce(source: String): Pair<String, Map<String, Any?>?> = localizeSource(source)
 
     fun resolveMetadata(source: String, timeoutMs: Long): Map<String, Any?> {
         val (src, failure) = localizeSource(source)
@@ -1984,6 +2007,24 @@ object EngineHost {
         if (boost == null) boost = BoostController(c, governance.boost) { pollNow() }.also { it.start() }
     }
 
+    /** Set while Wi-Fi only blocks, so the pass that clears it can wake the batches that waited. */
+    private var wifiWasBlocked = false
+
+    /** "metered" or "ssid" while Wi-Fi only blocks transfers on this network, else null. Unknown links never block. */
+    private fun wifiBlockCause(g: Governance, n: NetworkGovernanceManager?): String? {
+        if (!g.wifiOnly || n == null || !n.monitoring) return null
+        if (!n.unmeteredLink) return "metered"
+        if (g.ssidWhitelist.isNotEmpty()) {
+            val ssid = n.currentSsid()
+            // Unreadable SSID means the whitelist cannot be enforced. Do not block.
+            if (ssid != null && g.ssidWhitelist.none { it.trim() == ssid }) return "ssid"
+        }
+        return null
+    }
+
+    /** True while Wi-Fi only is on and this network is not allowed: the same test the transfer rules use. */
+    fun wifiOnlyBlocked(): Boolean = wifiBlockCause(governance, net) != null
+
     @Synchronized
     private fun evaluateGovernance(force: Boolean) {
         if (!initialized) return
@@ -1999,20 +2040,15 @@ object EngineHost {
             vpnOnly = g.vpnOnly,
         )
 
-        var wifiBlocked = false
         // Why wifi_only is on. "metered" is mobile data, "ssid" is a Wi-Fi not in the list.
-        var wifiCause: String? = null
-        if (g.wifiOnly && n != null && n.monitoring) {
-            wifiBlocked = !n.unmeteredLink
-            if (wifiBlocked) wifiCause = "metered"
-            if (!wifiBlocked && g.ssidWhitelist.isNotEmpty()) {
-                val ssid = n.currentSsid()
-                // Unreadable SSID means the whitelist cannot be enforced. Do not block.
-                if (ssid != null && g.ssidWhitelist.none { it.trim() == ssid }) {
-                    wifiBlocked = true
-                    wifiCause = "ssid"
-                }
-            }
+        val wifiCause = wifiBlockCause(g, n)
+        val wifiBlocked = wifiCause != null
+        // A batch of links waiting for Wi-Fi carries on when it is back. Off this thread: the queue takes its own lock.
+        if (wifiBlocked) {
+            wifiWasBlocked = true
+        } else if (wifiWasBlocked) {
+            wifiWasBlocked = false
+            ctx?.let { app -> ioScope.launch { com.maglev.engine.videosites.PlaylistQueue.networkBack(app) } }
         }
         // Only judged while the callback is registered and a network exists: no network at
         // all is "offline", which these rules do not turn into a pause.

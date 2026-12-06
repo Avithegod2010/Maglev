@@ -114,7 +114,8 @@ internal object AudioAdd {
 
     /**
      * Adds the download for [choice]. [coverPath] is a picture in app storage (see [CoverFetch]) or null. The caller
-     * deletes the picture afterwards, whatever this returns.
+     * deletes the picture afterwards, whatever this returns. [extra] is merged into the add's options last (a batch's
+     * `paused` and `origin`).
      */
     fun add(info: VideoSiteInfo.Info, choice: Choice, pageUrl: String, folder: String?, coverPath: String?, batch: String? = null, extra: Map<String, Any?> = emptyMap()): Map<String, Any?> {
         val plan = choice.plan

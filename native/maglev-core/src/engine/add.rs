@@ -389,6 +389,10 @@ impl MaglevEngine {
             self.hold_for_choice(r, opts, &dir, sorted_into, sort_fallback, reason)?;
             return Ok(AddOutcome::Held);
         }
+        // Looked up before librqbit opens anything (it reuses files already there): a batch's Undo deletes the files
+        // only when none was there, so it never removes files that were on disk before this add.
+        let were_there = rel.iter().any(|p| dir.join(p).exists());
+        self.meta.lock().update(&r.info_hash.to_ascii_lowercase(), |m| m.files_were_there = Some(were_there));
         // The checked folder is always passed. librqbit would pick its own for a torrent with spaces around its name
         // (it keeps them, `subfolder_for` trims them) or with no name at all (it uses the longest file's name), and
         // the files must be written in the folder that was checked.

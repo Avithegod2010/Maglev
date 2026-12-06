@@ -108,6 +108,10 @@ pub struct TorrentMeta {
     /// The Stats tag the app gave with the add. Absent for torrents added before it existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats: Option<crate::types::StatsTag>,
+    /// Whether any of the torrent's files was already on disk when it was added, looked up before librqbit opened
+    /// any. None until that look-up ran (a magnet still reading its metadata, a torrent from before it existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_were_there: Option<bool>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

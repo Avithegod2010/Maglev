@@ -193,7 +193,8 @@ function videoGroups(items: readonly DownloadPlanItem[], defaultQuality: VideoQu
   items.forEach(({ entry, folder }, i) => {
     const v = entry.video as NonNullable<BackupDownload['video']>;
     const audio = v.kind === 'audio' && v.audio ? v.audio : null;
-    const quality: VideoQueueQuality = audio ? 'audio' : defaultQuality;
+    // A photo's page link carries its place in the post (`img_index`), so the queue saves that photo, not the first video.
+    const quality: VideoQueueQuality = v.kind === 'photo' ? 'photo' : audio ? 'audio' : defaultQuality;
     // Only what the user chose goes in: the audio quality (not kept) stays the phone's own setting.
     const sound: Record<string, string> | null = audio
       ? { audioFormat: audio.format, ...(audio.format === 'mp3' ? { mp3Bitrate: audio.mp3Bitrate && MP3_RATES.has(audio.mp3Bitrate) ? String(audio.mp3Bitrate) : 'variable' } : {}) }
