@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -85,6 +85,9 @@ struct Registry {
     /// Rust dropped the handle itself after failed binds; Kotlin waits for Android to report the network again.
     bind_failed: bool,
 }
+
+/// The OS error of the last socket bind to the mobile network that failed, 0 for none, so a phone log says why.
+static LAST_BIND_ERRNO: AtomicI32 = AtomicI32::new(0);
 
 static REG: LazyLock<Mutex<Registry>> = LazyLock::new(|| Mutex::new(Registry::default()));
 
@@ -290,6 +293,8 @@ pub async fn connect_on(host: &str, port: u16) -> io::Result<(TcpStream, Ticket)
         {
             use std::os::fd::AsRawFd;
             if let Err(e) = net::bind(handle, sock.as_raw_fd()) {
+                LAST_BIND_ERRNO.store(e.raw_os_error().unwrap_or(-1), Ordering::Relaxed);
+                tracing::info!("boost: socket bind to the mobile network failed: {e}");
                 bind_result(handle, false);
                 return Err(e);
             }
@@ -773,6 +778,7 @@ pub fn status_json() -> serde_json::Value {
         "mobile_bps": bps,
         "mobile_conns": conns,
         "bind_failed": bind_failed,
+        "bind_errno": LAST_BIND_ERRNO.load(Ordering::Relaxed),
     })
 }
 

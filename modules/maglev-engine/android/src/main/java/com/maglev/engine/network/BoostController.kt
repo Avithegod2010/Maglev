@@ -492,6 +492,8 @@ class BoostController(
                     requestLocked(now)
                 }
             }
+            // Android's callbacks are the main source, but a missed or late one must not leave Boost waiting for good.
+            if (callback != null && !(cellNet != null && cellUsable)) adoptCellularLocked()
             val net = cellNet
             val handle = if (callback != null && net != null && cellUsable && !bindFailed) net.networkHandle else 0L
             if (handle != appliedHandle) setHandleLocked(handle)
@@ -564,6 +566,7 @@ class BoostController(
 
     private fun setHandleLocked(handle: Long) {
         val res = nativeJson { NativeCore.nativeSetBoostNetwork(handle) }
+        Log.i(TAG, "boost handle ${if (handle > 0L) "set" else "cleared"} ok=${res["ok"] == true}")
         if (res["ok"] == true) appliedHandle = handle
     }
 
@@ -590,11 +593,44 @@ class BoostController(
             bindFailed = false
             requestFailed = false
             waitingSince = now
+            Log.i(TAG, "boost asks Android for mobile data")
         } catch (e: Exception) {
             // A build without the permission, or the per-app request limit. Stays idle and tries again later.
-            Log.w(TAG, "boost request refused: ${e.javaClass.simpleName}")
+            Log.w(TAG, "boost request refused", e)
             requestFailed = true
             requestRetryAt = now + REQUEST_RETRY_MS
+        }
+    }
+
+    /** Not enough that the network is up: the carrier's network must reach the internet and not be roaming. */
+    private fun usableMobile(caps: NetworkCapabilities): Boolean =
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+
+    /**
+     * Asks the system directly for the mobile network the held request keeps up, and for its capabilities. Runs on
+     * every evaluate while the callbacks have not produced a usable network, so Boost still finds it if Android's
+     * callback was late, lost, or reported capabilities before the network validated.
+     */
+    @Suppress("DEPRECATION")
+    private fun adoptCellularLocked() {
+        val manager = cm ?: return
+        try {
+            val net = cellNet ?: manager.allNetworks.firstOrNull { n ->
+                val c = manager.getNetworkCapabilities(n)
+                c != null && c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                    !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            } ?: return
+            val caps = manager.getNetworkCapabilities(net) ?: return
+            val usable = usableMobile(caps)
+            if (cellNet != net || cellUsable != usable) {
+                Log.i(TAG, "mobile network found by asking Android: usable=$usable caps=$caps")
+            }
+            cellNet = net
+            cellUsable = usable
+        } catch (_: Exception) {
+            // The callbacks stay the only source.
         }
     }
 
@@ -651,6 +687,7 @@ class BoostController(
             bindFailed = true
             bindFailedAt = now
             appliedHandle = -1L
+            Log.w(TAG, "boost mobile sockets would not bind, errno=${Json.long(res["bind_errno"])}")
         }
     }
 
@@ -671,6 +708,7 @@ class BoostController(
         override fun onAvailable(network: Network) {
             synchronized(lock) {
                 if (callback !== this) return
+                Log.i(TAG, "mobile network available")
                 cellNet = network
                 cellUsable = false
                 bindFailed = false
@@ -684,8 +722,9 @@ class BoostController(
                 if (cellNet == null) cellNet = network
                 if (cellNet != network) return
                 // Not enough that the network is up: the carrier's network must reach the internet and not be roaming.
-                cellUsable = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+                val usable = usableMobile(caps)
+                if (usable != cellUsable) Log.i(TAG, "mobile network usable=$usable caps=$caps")
+                cellUsable = usable
                 val now = SystemClock.elapsedRealtime()
                 // A new report from Android lets a failed bind try again, but not on every signal-strength update.
                 if (bindFailed && now - bindFailedAt >= BIND_RETRY_MS) bindFailed = false
@@ -693,9 +732,14 @@ class BoostController(
             }
         }
 
+        override fun onUnavailable() {
+            Log.i(TAG, "Android says no mobile network can be had")
+        }
+
         override fun onLost(network: Network) {
             synchronized(lock) {
                 if (callback !== this) return
+                Log.i(TAG, "mobile network lost")
                 if (cellNet == network) {
                     cellNet = null
                     cellUsable = false
