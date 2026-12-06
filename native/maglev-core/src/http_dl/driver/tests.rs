@@ -578,6 +578,31 @@ async fn the_mark_is_set_only_with_a_page_and_shows_in_the_download_json() {
 }
 
 #[tokio::test]
+async fn the_origin_mark_survives_the_store_and_shows_in_the_download_json() {
+    let rec = DlRecord { id: "dl_a".into(), origin: Some("batch-1:e3".into()), ..DlRecord::default() };
+    let file = json!({ "version": 1, "downloads": [serde_json::to_value(persisted(&rec)).unwrap()] });
+    assert_eq!(parse_store(file.to_string().as_bytes()).records[0].origin.as_deref(), Some("batch-1:e3"));
+    // A record saved before the field existed loads with none.
+    let old = parse_store(json!({ "downloads": [ { "id": "dl_old" } ] }).to_string().as_bytes());
+    assert_eq!(old.records[0].origin, None);
+    assert_eq!(parse_options(r#"{"origin":"b:e1"}"#).unwrap().origin.as_deref(), Some("b:e1"));
+
+    let dir = std::env::temp_dir().join(format!("maglev-dl-origin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    d.add("http://127.0.0.1:9/a.bin", r#"{"paused":true,"origin":" batch-1:e3 "}"#).unwrap();
+    d.add("http://127.0.0.1:9/b.bin", r#"{"paused":true,"origin":"  "}"#).unwrap();
+    d.add("http://127.0.0.1:9/c.bin", r#"{"paused":true}"#).unwrap();
+    let snap = d.snapshots();
+    let by = |n: &str| snap.iter().find(|s| s["url_display"].as_str().is_some_and(|u| u.ends_with(n))).unwrap().clone();
+    assert_eq!(by("a.bin")["origin"], "batch-1:e3");
+    assert!(by("b.bin")["origin"].is_null());
+    assert!(by("c.bin")["origin"].is_null());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn the_download_json_carries_the_page_url() {
     let dir = std::env::temp_dir().join(format!("maglev-dl-pageurl-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

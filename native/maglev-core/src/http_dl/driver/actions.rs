@@ -102,6 +102,7 @@ impl Downloads {
                 page_url: clean_page_url(opts.page_url.as_deref()),
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read: opts.from_read && clean_page_url(opts.page_url.as_deref()).is_some(),
+                origin: Some(clip_text(opts.origin.as_deref(), 200)).filter(|o| !o.is_empty()),
                 sound: opts.sound,
                 stats: opts.stats.clone().and_then(StatsTag::cleaned),
                 extract_audio: opts.extract_audio,
@@ -604,6 +605,7 @@ impl Downloads {
                     "allowed_anyway": r.allowed_anyway,
                     "page_url": r.page_url,
                     "from_read": r.from_read,
+                    "origin": r.origin,
                     "sound": r.sound,
                     "stats": r.stats,
                     "size": r.size,

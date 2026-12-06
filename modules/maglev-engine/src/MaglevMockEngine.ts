@@ -64,6 +64,9 @@ import type {
   UpdateResultEvent,
   UrlProbe,
   VideoQueueRequest,
+  LinkQueueRequest,
+  LinkQueueCounts,
+  VideoQueueEntry,
   SignInMode,
   SignInUse,
   SignInStatus,
@@ -72,7 +75,7 @@ import type {
   VideoQueue,
   VideoJob,
 } from './MaglevEngine.types.ts';
-import { HEALTH_TAGS, subtitleError } from './MaglevEngine.types.ts';
+import { HEALTH_TAGS, LINK_QUEUE_MAX_ENTRIES, subtitleError } from './MaglevEngine.types.ts';
 import { blocksChanged } from './blocksDiff.ts';
 import {
   AUTO_RETRY_DELAYS,
@@ -332,6 +335,16 @@ function mockUnzipSubtitles(base64: string): SubtitleZipEntry[] {
   return out;
 }
 
+function countResults(entries: VideoQueueEntry[]): LinkQueueCounts {
+  const c: LinkQueueCounts = { added: 0, duplicate: 0, failed: 0, timeout: 0, noSpace: 0, stopped: 0, listStopped: 0, removed: 0, waiting: 0 };
+  for (const e of entries) {
+    if (e.result === 'reading' || e.result === 'adding' || e.result === 'waiting') c.waiting++;
+    else if (e.result === 'no_space') c.noSpace++;
+    else c[e.result]++;
+  }
+  return c;
+}
+
 export class MaglevMockEngine implements MaglevEngineApi {
   private meta: Map<string, TorrentMeta> = new Map();
   private snapshotListeners: Set<(e: TelemetryEvent) => void> = new Set();
@@ -353,6 +366,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
   private defaultStoragePath = '/storage/emulated/0/Android/data/com.maglev/files/Download';
 
   /** URL downloads. They follow the same governance as torrents. */
+  private batches = new Map<string, { queue: VideoQueue; entries: VideoQueueEntry[]; added: { kind: 'torrent' | 'download'; id: string }[] }>();
+  private batchSeq = 0;
   private downloads: MockDownloads = new MockDownloads({
     blockedReason: () => {
       if (this.socketsClamped) return 'wifi_only';
@@ -1081,8 +1096,79 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public videoQueueStart(_queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
-  public videoQueueStop(_id: string): Promise<EngineResult<{}>> {
+  public videoQueueStop(id: string): Promise<EngineResult<{}>> {
+    const b = this.batches.get(id);
+    if (b && b.queue.state === 'running') b.queue.state = 'stopped';
     return Promise.resolve({ ok: true });
+  }
+
+  /** Dev and web only. A batch is worked through at once; video pages can't be read here, so they fail. */
+  public async linkQueueStart(req: LinkQueueRequest): Promise<EngineResult<{ id: string }>> {
+    if (req.entries.length === 0 || req.entries.length > LINK_QUEUE_MAX_ENTRIES) return { ok: false, code: 'INVALID_ARGUMENT', debugMessage: `A batch holds 1 to ${LINK_QUEUE_MAX_ENTRIES} links.` };
+    const id = `lq_${(++this.batchSeq).toString(16).padStart(6, '0')}`;
+    const entries: VideoQueueEntry[] = req.entries.map((e, i) => ({ id: `e${i}`, title: e.title ?? e.url, url: e.url, kind: e.kind, result: 'waiting' }));
+    const added: { kind: 'torrent' | 'download'; id: string }[] = [];
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (e.kind === 'video') {
+        e.result = 'failed';
+        e.code = 'VIDEO_SITES_UNAVAILABLE';
+        continue;
+      }
+      const res =
+        e.kind === 'torrent'
+          ? await this.addTorrent(e.url, { paused: req.paused, ...(req.folder ? { outputFolder: req.folder } : {}) })
+          : await this.addDownload(e.url, { paused: req.paused, origin: `${id}:${e.id}`, ...(req.folder ? { folder: req.folder } : {}) });
+      if (res.ok) {
+        e.result = 'added';
+        added.push({ kind: e.kind === 'torrent' ? 'torrent' : 'download', id: res.id });
+      } else {
+        e.result = res.code === 'DUPLICATE' ? 'duplicate' : 'failed';
+        if (e.result === 'duplicate') e.preexisting = true;
+        else e.code = res.code;
+      }
+    }
+    const queue: VideoQueue = {
+      id,
+      title: req.title,
+      pageUrl: '',
+      state: 'done',
+      batch: true,
+      createdAt: Date.now(),
+      total: entries.length,
+      done: entries.length,
+      entries: [],
+      counts: countResults(entries),
+      stoppedSites: {},
+    };
+    this.batches.set(id, { queue, entries, added });
+    return { ok: true, id };
+  }
+  public async linkQueueUndo(id: string): Promise<EngineResult<{}>> {
+    const b = this.batches.get(id);
+    if (!b) return { ok: false, code: 'NOT_FOUND', debugMessage: 'No such batch.' };
+    if (b.queue.state === 'undone' || b.queue.state === 'undoing') return { ok: true };
+    for (const a of b.added) {
+      if (a.kind === 'torrent') this.deleteTorrent(a.id, true);
+      else await this.downloads.remove(a.id, true);
+    }
+    for (const e of b.entries) {
+      if (e.result === 'added') e.result = 'removed';
+      else if (e.result === 'waiting') e.result = 'stopped';
+    }
+    b.added = [];
+    b.queue.state = 'undone';
+    b.queue.counts = countResults(b.entries);
+    return { ok: true };
+  }
+  public linkQueueGet(id: string): Promise<EngineResult<{ queue: VideoQueue }>> {
+    const b = this.batches.get(id);
+    if (!b) return Promise.resolve({ ok: false, code: 'NOT_FOUND', debugMessage: 'No such batch.' });
+    return Promise.resolve({ ok: true, queue: { ...b.queue, entries: b.entries.map((e) => ({ ...e })) } });
+  }
+  /** Dev and web only. Nothing shares text into the simulator. */
+  public linkShareTake(_id: string): Promise<EngineResult<{ text: string }>> {
+    return Promise.resolve({ ok: false, code: 'NOT_FOUND', debugMessage: 'No shared text.' });
   }
   public videoQueueStartAll(_id: string): Promise<EngineResult<{ started: number }>> {
     return Promise.resolve({ ok: true, started: 0 });
@@ -1127,9 +1213,12 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
   public videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>> {
-    return Promise.resolve({ ok: true, queues: [], jobs: [] });
+    return Promise.resolve({ ok: true, queues: [...this.batches.values()].map((b) => ({ ...b.queue })), jobs: [] });
   }
-  public videoWorkDismiss(_id: string): Promise<EngineResult<{}>> {
+  public videoWorkDismiss(id: string): Promise<EngineResult<{}>> {
+    const b = this.batches.get(id);
+    if (b?.queue.state === 'undoing') return Promise.resolve({ ok: false, code: 'INVALID_STATE', debugMessage: 'Still removing.' });
+    this.batches.delete(id);
     return Promise.resolve({ ok: true });
   }
   public videoWorkCancel(_id: string): Promise<EngineResult<{}>> {

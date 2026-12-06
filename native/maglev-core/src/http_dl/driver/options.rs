@@ -64,6 +64,9 @@ pub struct DownloadOptions {
     pub allow_lan: bool,
     /// The page the link was found on (in-app browser). Kept as `page_url` on the record.
     pub page_url: Option<String>,
+    /// A mark the caller wants kept with the download and handed back in the list, so it can find its own add again after
+    /// Android closed the app mid-add. Opaque to the engine; trimmed and cut to a short length.
+    pub origin: Option<String>,
     /// Save an HLS or DASH stream: which variant and audio track.
     pub stream: Option<StreamSpec>,
     /// Save a video and an audio file from a video site and join them. Not with `stream`.

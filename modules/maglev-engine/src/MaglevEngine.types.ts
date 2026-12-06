@@ -743,6 +743,8 @@ export interface DownloadSnapshot {
   allowedAnyway?: boolean;
   /** The page a browser download was found on, or null. Without its query when that looked like a secret. */
   pageUrl?: string | null;
+  /** The mark the batch queue saved with this download (`<batchId>:<entryId>`), or null for any other add. */
+  origin?: string | null;
   /** Started from a video-site read (see handbook/engine-boundary.md). Absent or false on downloads from before the field. */
   fromRead?: boolean;
   /** Saves sound only (set by the video-site screens and jobs). Absent on downloads from before the field. */
@@ -999,6 +1001,8 @@ export interface DownloadOptions {
    * its query when the query looks like a secret. Also accepted by `refreshDownloadUrl`, to update it.
    */
   pageUrl?: string;
+  /** A mark the engine saves with the download and returns as `origin` in the list. The batch queue sets `<batchId>:<entryId>`. */
+  origin?: string;
   /**
    * Set by the screens and jobs that add a download from a video-site read, so an expired link can be read again from
    * `pageUrl` on any site. Needs `pageUrl`; ignored by `refreshDownloadUrl`.
@@ -1417,6 +1421,17 @@ export interface MaglevEngineApi {
    */
   videoQueueStart(queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>>;
   /**
+   * Starts a batch of mixed links (Add multiple links). The batch is on disk before this answers; `DISK_FULL` when it
+   * can't be saved. Torrents and files go in first, video pages after, one at a time.
+   */
+  linkQueueStart(req: LinkQueueRequest): Promise<EngineResult<{ id: string }>>;
+  /** Stops the batch and removes what it added. Idempotent: a batch that is undoing or undone answers ok and does nothing. */
+  linkQueueUndo(id: string): Promise<EngineResult<{}>>;
+  /** One batch with its entries (the list from `videoWorkList` carries counts only). */
+  linkQueueGet(id: string): Promise<EngineResult<{ queue: VideoQueue }>>;
+  /** Reads and deletes the text a share left for the review screen. The id must be letters, digits, `-` and `_`. */
+  linkShareTake(id: string): Promise<EngineResult<{ text: string }>>;
+  /**
    * A queue that is done: one grant per site its entries need, `signIn` to `auto`, and the entries that needed your
    * account (and any the list stopped after `SIGN_IN_MISSING`) run again. `INVALID_STATE` for any refusal.
    */
@@ -1671,8 +1686,40 @@ export interface VideoQueueRequest {
   entries: { id: string; title: string; url: string; kind?: 'photo' | 'video' }[];
 }
 
+export type LinkEntryKind = 'video' | 'torrent' | 'file' | 'stream' | 'link';
+
+export interface LinkQueueRequest {
+  /** What the batch is called in Transfers. */
+  title: string;
+  /** At most 500, in review order. A bare info hash arrives already as a magnet. */
+  entries: { kind: LinkEntryKind; url: string; title?: string }[];
+  /** For video pages and streams. */
+  quality: VideoQueueQuality;
+  /** The audio settings as they were at Add, when `quality` is `audio`. */
+  audio?: { audioFormat?: string; audioQuality?: string; mp3Bitrate?: string };
+  /** One folder for every link. Torrents get it as `outputFolder`. */
+  folder?: string | null;
+  /** Add paused. */
+  paused: boolean;
+}
+
+/** How many entries one batch holds. */
+export const LINK_QUEUE_MAX_ENTRIES = 500;
+
+export interface LinkQueueCounts {
+  added: number;
+  duplicate: number;
+  failed: number;
+  timeout: number;
+  noSpace: number;
+  stopped: number;
+  listStopped: number;
+  removed: number;
+  waiting: number;
+}
+
 export type VideoQueueEntryResult =
-  | 'waiting' | 'reading' | 'adding' | 'added' | 'duplicate' | 'failed' | 'timeout' | 'no_space' | 'stopped'
+  | 'waiting' | 'reading' | 'adding' | 'added' | 'duplicate' | 'failed' | 'timeout' | 'no_space' | 'stopped' | 'removed'
   /** The list stopped itself before this entry ran (see `listStoppedBy` on the queue). */
   | 'listStopped';
 
@@ -1680,21 +1727,31 @@ export interface VideoQueueEntry {
   id: string;
   title: string;
   url: string;
-  /** In a queue of a post's photos and videos (All): what the entry is. Absent in any other queue. */
-  kind?: 'photo' | 'video' | null;
+  /** In a queue of a post's photos and videos (All): what the entry is; in a link batch, the entry's kind. Absent in any other queue. */
+  kind?: 'photo' | 'video' | null | LinkEntryKind;
   result: VideoQueueEntryResult;
   /** The read's error code, set with `failed`. */
   code?: string | null;
   /** The site that asked for an account (`details.site`), set with a sign-in code. */
   site?: string | null;
   source?: SignInSource | null;
+  /** The link was already in Transfers before the batch; undo never removes it. */
+  preexisting?: boolean;
 }
 
 export interface VideoQueue {
   id: string;
   title: string;
   pageUrl: string;
-  state: 'running' | 'stopped' | 'full' | 'done';
+  state: 'running' | 'stopped' | 'full' | 'done' | 'waitingNetwork' | 'undoing' | 'undone';
+  /** True for an Add multiple links batch. Absent or false for a playlist queue. */
+  batch?: boolean;
+  /** Epoch ms when a batch was written. Transfers offers Undo until this plus the undo window. */
+  createdAt?: number;
+  /** A batch's results by kind of result. Its `entries` is empty in the list; `linkQueueGet` fills it. */
+  counts?: LinkQueueCounts;
+  /** A batch's sites that stopped themselves: site to the code that stopped it. */
+  stoppedSites?: Record<string, string>;
   total: number;
   done: number;
   entries: VideoQueueEntry[];
