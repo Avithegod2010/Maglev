@@ -1032,6 +1032,24 @@ class MaglevEngineModule : Module() {
             videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.stop(it, id) }
         }
 
+        // "Add multiple links": a batch of links of mixed kinds on the same queue. Undo stops it and removes what it added.
+        AsyncFunction("linkQueueStart") { queue: Map<String, Any?>, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.startLinks(it, queue) }
+        }
+
+        AsyncFunction("linkQueueUndo") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.undo(it, id) }
+        }
+
+        AsyncFunction("linkQueueGet") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.get(it, id) }
+        }
+
+        // Text a share wrote for the review list: read once, then deleted.
+        AsyncFunction("linkShareTake") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.share.LinkShare.take(it, id) }
+        }
+
         // Start all after a restore: the queue stops holding its adds and the downloads it already added are resumed.
         AsyncFunction("videoQueueStartAll") { id: String, promise: Promise ->
             videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.startAll(it, id) }

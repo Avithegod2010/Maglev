@@ -70,6 +70,9 @@ pub struct Snapshot {
     /// Why a `files_foreign` hold waits: `longer` when a file of the same name in its folder is bigger than the
     /// torrent's file. Null for an earlier install's files, and whenever the torrent isn't held.
     pub hold_reason: Option<String>,
+    /// True when some of its files were already on disk when it was added, false when none were, null until that
+    /// is known. Removing a batch's add with its files is safe only on false: the files were all written since.
+    pub files_were_there: Option<bool>,
     /// Sum of the lengths of the included, non-padding files. 0 until the metadata is known.
     pub included_bytes: u64,
     /// File name (last path part) of the largest included, non-padding file, so the list can

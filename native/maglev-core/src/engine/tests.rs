@@ -475,6 +475,34 @@ fn a_foreign_file_holds_the_torrent_until_a_folder_is_picked() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// An add records whether its files were already on disk, before librqbit opens them: a batch's Undo keeps
+// them then. A torrent whose file is new says false; one added over a file of its name says true.
+#[test]
+fn an_add_records_whether_its_files_were_already_on_disk() {
+    let (engine, base) = debrid_test_engine("files-were-there");
+    let dl = base.join("dl");
+    std::fs::create_dir_all(&dl).unwrap();
+    let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
+    let mut seen = Vec::new();
+    for (name, there) in [("n.bin", false), ("o.bin", true)] {
+        let bytes = format!("d4:infod6:lengthi16384e4:name5:{name}12:piece lengthi16384e6:pieces20:ffffffffffffffffffffee");
+        let tpath = base.join(format!("{name}.torrent"));
+        std::fs::write(&tpath, bytes).unwrap();
+        if there {
+            std::fs::write(dl.join(name), vec![7u8; 16384]).unwrap();
+        }
+        let added = engine.add_torrent(&tpath.to_string_lossy(), &opts).unwrap();
+        assert!(added.needs_choice.is_none());
+        seen.push(engine.meta.lock().get(&added.id).and_then(|m| m.files_were_there));
+        let list = engine.list().unwrap();
+        let row = list["torrents"].as_array().unwrap().iter().find(|t| t["id"] == added.id.as_str()).unwrap().clone();
+        assert_eq!(row["files_were_there"], serde_json::json!(there), "the list sends it");
+    }
+    assert_eq!(seen, vec![Some(false), Some(true)]);
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Waits until the torrent with `hash` is in the session, up to 20 seconds.
 fn wait_added(engine: &Arc<MaglevEngine>, hash: Id20) -> Option<Handle20> {
     let deadline = std::time::Instant::now() + Duration::from_secs(20);

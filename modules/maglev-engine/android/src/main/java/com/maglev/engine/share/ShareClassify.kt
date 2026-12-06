@@ -18,7 +18,8 @@ object ShareClassify {
     private val WEB_URL = Regex("https?://[^\\s\"'<>]+", I)
     private val LOCAL_URI = Regex("^(?:content|file)://[^\\s\"'<>]+", I)
     private val TRAILING = Regex("[.,;:!?)\\]}]+$")
-    private val BTIH = Regex("(?:^|[?&])xt=urn:btih:([a-z0-9]+)", I)
+    // A magnet may carry its colons percent-encoded; the add screen reads those too.
+    private val BTIH = Regex("(?:^|[?&])xt=urn(?::|%3A)btih(?::|%3A)([a-z0-9]+)", I)
     private val TORRENT_MIME = Regex("^application/x-(?:bittorrent|torrent)$")
     private val PAGE_MIME = Regex("^(?:text/html|application/xhtml\\+xml)$")
     /** A type a browser attaches to a download. Not text/: shared text arrives as text/plain, and that is not a file. */

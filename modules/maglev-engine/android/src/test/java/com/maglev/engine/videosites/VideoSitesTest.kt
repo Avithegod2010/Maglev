@@ -7,6 +7,7 @@ import com.maglev.engine.videosites.signin.SignInStore
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -389,5 +390,51 @@ class VideoSitesTest {
     @Test fun cookieValuesNeverSurviveTheScrub() {
         val e = VideoSites.classify("ERROR: Unable to connect: sapisid-value-1234", withYoutube, "youtube.com")
         assertFalse((e.message ?: "").contains("sapisid-value-1234"))
+    }
+
+    @Test fun aBatchTakesQuickLinksBeforeVideoPages() {
+        val kinds = listOf("video", "torrent", "video", "file")
+        assertEquals(1, BatchRules.nextIndex(List(4) { "waiting" }, kinds))
+        assertEquals(3, BatchRules.nextIndex(listOf("waiting", "added", "waiting", "waiting"), kinds))
+        assertEquals(0, BatchRules.nextIndex(listOf("waiting", "added", "waiting", "added"), kinds))
+        assertEquals(2, BatchRules.nextIndex(listOf("added", "added", "adding", "waiting"), kinds))
+        assertEquals(-1, BatchRules.nextIndex(listOf("added", "failed", "stopped", "removed"), kinds))
+    }
+
+    @Test fun aSiteStopOnlyStopsVideoPagesOnThatSite() {
+        assertEquals("youtube.com", BatchRules.siteOf("https://youtu.be/abc"))
+        assertEquals("example.org", BatchRules.siteOf("https://www.example.org/a"))
+        assertTrue(BatchRules.stoppedBy("video", "youtube.com", "youtube.com"))
+        assertFalse(BatchRules.stoppedBy("video", "vimeo.com", "youtube.com"))
+        assertFalse(BatchRules.stoppedBy("torrent", "youtube.com", "youtube.com"))
+        // A link that isn't a file on a stopped site (an embed page) fails with the stop's code instead of reading it.
+        assertEquals("youtube.com", BatchRules.siteOf("https://www.youtube.com/embed/abc"))
+        assertEquals(VideoSites.RATE_LIMITED, BatchRules.guessStoppedBy("youtube.com", VideoSites.RATE_LIMITED))
+        assertNull(BatchRules.guessStoppedBy("youtube.com", ""))
+        assertNull(BatchRules.guessStoppedBy("", VideoSites.RATE_LIMITED))
+    }
+
+    @Test fun batchCountsAndUndoTargets() {
+        val c = BatchRules.counts(listOf("added", "added", "duplicate", "removed", "waiting", "adding", "no_space"))
+        assertEquals(2, c["added"]); assertEquals(1, c["duplicate"]); assertEquals(2, c["waiting"]); assertEquals(1, c["noSpace"])
+        assertTrue(BatchRules.undoRemoves("added", false))
+        assertFalse(BatchRules.undoRemoves("added", true))
+        assertFalse(BatchRules.undoRemoves("duplicate", false))
+    }
+
+    @Test fun batchLinkRules() {
+        assertTrue(BatchRules.fitsKind("torrent", "magnet:?xt=urn:btih:abc"))
+        assertFalse(BatchRules.fitsKind("file", "magnet:?xt=urn:btih:abc"))
+        assertFalse(BatchRules.needsNetwork("torrent", "magnet:?xt=urn:btih:abc"))
+        assertTrue(BatchRules.needsNetwork("torrent", "https://a.test/x.torrent"))
+        assertEquals("q1:e3", BatchRules.mark("q1", "e3"))
+        // Undo deletes a torrent's files only when the engine found none of them on disk at the add.
+        assertTrue(BatchRules.torrentFilesOurs(mapOf("files_were_there" to false)))
+        assertFalse(BatchRules.torrentFilesOurs(mapOf("files_were_there" to true)))
+        assertFalse(BatchRules.torrentFilesOurs(mapOf("id" to "abc")))
+        assertFalse(BatchRules.torrentFilesOurs(null))
+        assertEquals(1080, BatchRules.heightOf("1080p"))
+        assertEquals(null, BatchRules.heightOf("audio"))
+        assertEquals("timeout", BatchRules.resultFor("METADATA_TIMEOUT"))
     }
 }
