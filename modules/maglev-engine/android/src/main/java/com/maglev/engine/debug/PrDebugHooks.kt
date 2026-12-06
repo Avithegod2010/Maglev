@@ -4,6 +4,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.webkit.WebView
 import com.maglev.engine.DebugLog
@@ -37,9 +39,21 @@ object PrDebugHooks {
         false
     }
 
-    /** Lets chrome://inspect reach every WebView of the app (the browser tab, sign-in pages). Process wide. */
+    /**
+     * Lets chrome://inspect reach every WebView of the app (the browser tab, sign-in pages). Process wide. WebView
+     * throws when this is toggled off the UI thread, and the module starts on the JS thread, so it is posted to the
+     * main looper; a failure here must never take the app down.
+     */
     fun install(c: Context) {
-        if (enabled(c)) WebView.setWebContentsDebuggingEnabled(true)
+        if (!enabled(c)) return
+        val turnOn = Runnable {
+            try {
+                WebView.setWebContentsDebuggingEnabled(true)
+            } catch (e: Throwable) {
+                Log.w(TAG, "WebView debugging not turned on: " + e.javaClass.simpleName)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) turnOn.run() else Handler(Looper.getMainLooper()).post(turnOn)
     }
 
     /** Where adb reads the dump: /sdcard/Android/data/<package>/files/debug/state.json. */
