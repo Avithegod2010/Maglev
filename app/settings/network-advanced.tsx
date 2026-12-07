@@ -84,6 +84,7 @@ export default function NetworkAdvancedSettings() {
       <Card>
         <ListRow title={copy.encryptionTitle} subtitle={encryption.title} pressableRef={encryptionRowRef} onPress={() => setEncryptionOpen(true)} />
       </Card>
+      <Caption>{copy.encryptionCaption}</Caption>
 
       <SectionHeader title="IP blocklist" />
       <Card>
