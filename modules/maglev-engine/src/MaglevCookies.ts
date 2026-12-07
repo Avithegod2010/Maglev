@@ -42,8 +42,3 @@ export async function clearCookies(urls: string[]): Promise<number> {
     return 0;
   }
 }
-
-/** True when a cookie header string contains a Cloudflare clearance. */
-export function hasClearanceCookie(cookies: string): boolean {
-  return /(^|;\s*)cf_clearance=/.test(cookies);
-}

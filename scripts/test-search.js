@@ -369,6 +369,10 @@ async function main() {
   const ch = await import('../utils/search/challenge.ts');
   const clr = await import('../utils/search/clearance.ts');
   const httpMod = await import('../utils/search/http.ts');
+  check('sheet: a clearance already in the jar does not close it', ch.solveVerdict('a=1; cf_clearance=OLD', 'OLD', false) === null);
+  check('sheet: a new clearance still on the check page does not close it', ch.solveVerdict('cf_clearance=NEW', 'OLD', true) === null && ch.solveVerdict('cf_clearance=NEW', null, null) === null);
+  check('sheet: a new clearance on a finished page closes it', ch.solveVerdict('cf_clearance=NEW', 'OLD', false) === 'new-clearance' && ch.solveVerdict('x=1; cf_clearance=NEW', null, false) === 'new-clearance');
+  check('sheet: no clearance keeps it open; check page titles are told apart', ch.solveVerdict('a=1', null, false) === null && ch.isCheckPageTitle('Just a moment...') && !ch.isCheckPageTitle('1337x - Home'));
   const headersFrom = (file) => {
     const h = new Headers();
     for (const line of fx(file).split(/\r?\n/).slice(1)) {

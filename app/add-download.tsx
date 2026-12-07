@@ -35,11 +35,12 @@ import { buildAsk } from '../utils/addedTray';
 import { videoSitesCopy } from '../constants/selfUpdateCopy';
 import { joinTrayIfShowing } from '../components/search/AddedTray';
 import {
-  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, engineHeaders, errorEndsHere, errorOffersBrowser,
+  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser,
   isNoVideoError, videoSiteErrorAction, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
+import { useBrowserPrefs } from '../utils/prefs/browser';
 import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
@@ -104,6 +105,10 @@ export default function AddDownloadScreen() {
   // A link to a video page: the qualities found on it, and the one picked.
   const [site, setSite] = useState<VideoSiteInfo | null>(null);
   const [optionId, setOptionId] = useState<string | null>(null);
+  // The Video quality setting, read through a ref because the page read below is a stable callback.
+  const [videoPrefs] = useBrowserPrefs();
+  const streamQualityRef = useRef(videoPrefs.streamQuality);
+  streamQualityRef.current = videoPrefs.streamQuality;
   const [soundOverride, setSoundOverride] = useState<SoundQuality | null>(null);
   // Parts default to the Settings > Downloads pref; the chips below override it for this download only.
   const [linkPrefs] = useLinkDownloadPrefs();
@@ -211,9 +216,11 @@ export default function AddDownloadScreen() {
       if (info && info.options.length > 0) {
         setSignInUse(res.signIn ?? null);
         setSite(info);
-        setOptionId(info.options[0].id);
+        // Start on the tallest row at or below the Video quality setting, not on the tallest row there is.
+        const start = defaultVideoOption(info.options, streamQualityRef.current) ?? info.options[0];
+        setOptionId(start.id);
         setSoundOverride(null);
-        setBaseName(suggestedBaseName(info, info.options[0]));
+        setBaseName(suggestedBaseName(info, start));
         setPhase('ready');
         return true;
       }

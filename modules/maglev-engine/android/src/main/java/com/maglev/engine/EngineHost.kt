@@ -755,9 +755,17 @@ object EngineHost {
     }
 
     /** Shutdown requested from the notification or by auto-exit: stop everything, tell JS, close the app task. */
-    private fun shutdownAndExit() {
+    private fun shutdownAndExit(userStop: Boolean = false) {
         scope.launch {
+            val c = ctx
+            if (userStop) {
+                com.maglev.engine.debug.PrDebugHooks.stopLog(c, "stop: pausing every download so they stay stopped on reopen")
+                // Rust resumes what was running when the engine starts again, so the stop has to leave them paused.
+                if (initialized) pauseAll()
+                c?.let { AutoRetry.cancelAll(it) }
+            }
             shutdownEngine()
+            com.maglev.engine.debug.PrDebugHooks.stopLog(c, "stop: engine shut down, finishing app tasks")
             emit("onNotificationAction", mapOf("action" to "shutdown"))
             finishAppTasks()
         }
@@ -1461,11 +1469,14 @@ object EngineHost {
 
     private fun stopService() {
         val c = ctx ?: return
+        com.maglev.engine.debug.PrDebugHooks.stopLog(c, "stopService: service up=${MaglevTorrentService.instance != null}")
         try {
             c.stopService(Intent(c, MaglevTorrentService::class.java))
         } catch (e: Exception) {
             Log.w(TAG, "stopService failed: ${e.message}")
         }
+        // Also from inside: removes the notification and ends the service even if the platform call was lost to a start in flight.
+        MaglevTorrentService.instance?.stopNow()
     }
 
     /** Called from the service on the Android 15 dataSync timeout. */
@@ -1507,7 +1518,10 @@ object EngineHost {
         }
     }
 
-    fun shutdownFromNotification() = shutdownAndExit()
+    fun shutdownFromNotification() = shutdownAndExit(userStop = true)
+
+    /** True while the engine session runs. The service's watchdog uses it to tell a started service with nothing to do. */
+    fun isRunning(): Boolean = initialized
 
     // endregion
 
@@ -3631,8 +3645,9 @@ object EngineHost {
     fun resolveRetry() {
         scope.launch {
             val c = ctx ?: return@launch
-            if (RestartPolicy.decide(RestartPrefs.input(c).copy(activeTorrents = RestartPolicy.UNKNOWN_COUNT)) == RestartDecision.StayStopped) return@launch
-            if (!initialized && !isOk(startEngine(""))) return@launch
+            // A worker started the service for this: when there is nothing to do the service must not stay up on its own.
+            if (RestartPolicy.decide(RestartPrefs.input(c).copy(activeTorrents = RestartPolicy.UNKNOWN_COUNT)) == RestartDecision.StayStopped) { stopService(); return@launch }
+            if (!initialized && !isOk(startEngine(""))) { stopService(); return@launch }
             val list = call { NativeCore.nativeListTorrents() }
             for (t in Json.list(list["torrents"])) {
                 if (t["health"] == "no_peers") (t["id"] as? String)?.let { setHealth(it, "") }

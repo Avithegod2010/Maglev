@@ -120,14 +120,6 @@ export function rangeCaption(r: StatsRange, today: number): string {
   return r.kind === 'week' && p === 'this week' ? 'downloaded this week so far' : `downloaded ${p}`;
 }
 
-/** The sheet's "Period" row: "November", "2026", "This week". */
-export function periodName(r: StatsRange, today: number): string {
-  const p = partsOf(r.start);
-  if (r.kind === 'year') return String(p.y);
-  if (r.kind === 'month') return `${MONTH_FULL[p.m]}${p.y === partsOf(today).y ? '' : ` ${p.y}`}`;
-  return weekName(r, today);
-}
-
 export const categoryLabel = (key: string): string => CATEGORY_LABELS[key] ?? (key === 'other' ? 'Other' : 'Unsorted');
 
 const SOURCE_WORDS: Record<string, string> = { link: 'links', share: 'shared to Maglev', torrent: 'torrents', video: 'video sites', browser: 'browser', debrid: 'debrid', feed: 'feeds', watch: 'watched pages', search: 'search' };

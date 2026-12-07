@@ -3081,6 +3081,22 @@ const ALL_SETTINGS: SettingEntry[] = [
     "App", { lead: ["stats","statistics"], route: "/stats" },
   ),
   e(
+    "stats-forget",
+    "Forget Stats history",
+    "stats",
+    "Stats",
+    ["forget stats", "delete stats", "clear stats", "stats history", "privacy", "what stats keeps"],
+    "App", { route: "/stats?sheet=privacy" },
+  ),
+  e(
+    "stats-year-ticket",
+    "Year ticket",
+    "stats",
+    "Stats",
+    ["year in review", "wrapped", "ticket", "share stats"],
+    "App", { route: "/stats?section=records" },
+  ),
+  e(
     "settings-stop-maglev",
     "Stop Maglev",
     "settings",
