@@ -31,8 +31,9 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackFact {
     pub role: String,
-    pub done: usize,
-    pub total: usize,
+    // u64, not usize: for a part file these are byte counts, which pass 4 GiB and would wrap on 32-bit phones.
+    pub done: u64,
+    pub total: u64,
 }
 
 /// What the download waits on: the app asks the user (Keep file / Download again, or Continue / Start over).

@@ -89,7 +89,7 @@ impl Downloads {
                         size: reply.info.size,
                         height: None,
                         duration_secs: None,
-                        tracks: vec![TrackFact { role: "main".into(), done: held as usize, total: reply.info.size.unwrap_or(0) as usize }],
+                        tracks: vec![TrackFact { role: "main".into(), done: held, total: reply.info.size.unwrap_or(0) }],
                     });
                 }
                 return Inspect::Fresh;
@@ -113,7 +113,7 @@ impl Downloads {
                 size: reply.info.size,
                 height: None,
                 duration_secs: None,
-                tracks: vec![TrackFact { role: "main".into(), done: size as usize, total: reply.info.size.unwrap_or(0) as usize }],
+                tracks: vec![TrackFact { role: "main".into(), done: size, total: reply.info.size.unwrap_or(0) }],
             });
         }
         let mut found = Existing { kind: Kind::Finished, own, checked: false, size: Some(size), height: None, duration_secs: None, tracks: Vec::new() };
@@ -166,7 +166,7 @@ impl Downloads {
             let same_shape = st.tracks.len() == tracks.len() && st.tracks.iter().zip(tracks).all(|(a, (_, n))| a.total == *n);
             let readable = part_names.iter().filter(|n| folder.join(n).is_file()).all(|n| File::open(folder.join(n)).is_ok());
             if same_shape && readable && st.tracks.iter().any(|t| t.done > 0) {
-                let facts = st.tracks.iter().zip(tracks).map(|(a, (role, n))| TrackFact { role: role.clone(), done: a.done, total: *n }).collect();
+                let facts = st.tracks.iter().zip(tracks).map(|(a, (role, n))| TrackFact { role: role.clone(), done: a.done as u64, total: *n as u64 }).collect();
                 return Inspect::Hold(Existing { kind: Kind::Part, own: true, checked: true, size: None, height: None, duration_secs: None, tracks: facts });
             }
             return Inspect::Fresh;
@@ -204,7 +204,7 @@ impl Downloads {
             Inspect::Hold(e) => {
                 rec.name = wanted.to_string();
                 rec.adopted = e.kind == Kind::Part;
-                rec.held = if e.kind == Kind::Part { e.tracks.iter().map(|t| t.done as u64).sum::<u64>().min(rec.size.unwrap_or(u64::MAX)) } else { 0 };
+                rec.held = if e.kind == Kind::Part { e.tracks.iter().map(|t| t.done).sum::<u64>().min(rec.size.unwrap_or(u64::MAX)) } else { 0 };
                 rec.existing = Some(e);
             }
             other => {
