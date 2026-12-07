@@ -31,6 +31,7 @@ data class BoostPrefs(
     /** A proxy is set: mobile data would bypass it, so Boost cannot run. */
     val proxySet: Boolean = false,
 ) {
+    /** 0 means no limit. */
     val limitBytes: Long get() = limitMb.toLong() * 1_000_000L
 
     companion object {
@@ -40,7 +41,8 @@ data class BoostPrefs(
             val d = BoostPrefs()
             return BoostPrefs(
                 enabled = m["enabled"] == true,
-                limitMb = (m["limitMb"] as? Number)?.toInt()?.takeIf { it > 0 } ?: d.limitMb,
+                // 0 is "No limit"; a negative or missing value reads as the default.
+                limitMb = (m["limitMb"] as? Number)?.toInt()?.takeIf { it == 0 || it in 50..1_000_000 } ?: d.limitMb,
                 period = if (m["period"] == "month") "month" else "day",
                 monthStartDay = ((m["monthStartDay"] as? Number)?.toInt() ?: d.monthStartDay).coerceIn(1, 31),
                 chargingOnly = m["chargingOnly"] == true,
@@ -149,7 +151,10 @@ internal object BoostPolicy {
     fun subText(state: String, downloading: Boolean, usedBytes: Long, limitBytes: Long, period: String): String? {
         if (!downloading) return null
         return when (state) {
-            BOOSTING -> "Boost · ${size(usedBytes)} of ${size(limitBytes)} ${if (period == "month") "this month" else "today"}"
+            BOOSTING -> {
+                val span = if (period == "month") "this month" else "today"
+                if (limitBytes > 0L) "Boost · ${size(usedBytes)} of ${size(limitBytes)} $span" else "Boost · ${size(usedBytes)} $span"
+            }
             WAITING, UNAVAILABLE -> "Boost · waiting for mobile data"
             LIMIT -> "Boost paused · limit reached"
             VPN -> "Boost off · VPN on"

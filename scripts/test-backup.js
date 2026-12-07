@@ -135,8 +135,12 @@ async function main() {
   const { toGovernance } = await import('../modules/maglev-engine/src/toNativeConfig.ts');
   const gb = toGovernance(settings).boost;
   check('governance carries Boost and whether a proxy is set', gb && gb.enabled === true && gb.limitMb === 2000 && gb.period === 'month' && gb.monthStartDay === 15 && gb.chargingOnly === true && gb.proxySet === true);
-  const oddBoost = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, settings: { version: 4, settings: { network: { boost: { enabled: true, limitMb: 777, period: 'week', monthStartDay: 40, chargingOnly: 'yes' } } } } }));
+  const oddBoost = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, settings: { version: 4, settings: { network: { boost: { enabled: true, limitMb: 10, period: 'week', monthStartDay: 40, chargingOnly: 'yes' } } } } }));
   const ob = oddBoost.ok && oddBoost.backup.settings.network.boost;
+  const noLimitBoost = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, settings: { version: 4, settings: { network: { boost: { enabled: true, limitMb: 0, period: 'day', monthStartDay: 1, chargingOnly: false } } } } }));
+  const customBoost = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, settings: { version: 4, settings: { network: { boost: { enabled: true, limitMb: 777, period: 'day', monthStartDay: 1, chargingOnly: false } } } } }));
+  check('Boost accepts any whole MB from 50 to 1,000,000', customBoost.ok && customBoost.backup.settings.network.boost.limitMb === 777);
+  check('Boost No limit (0) survives a backup read', noLimitBoost.ok && noLimitBoost.backup.settings.network.boost.limitMb === 0);
   check('odd Boost values fall back one by one', ob && ob.enabled === true && ob.limitMb === 1000 && ob.period === 'day' && ob.monthStartDay === 1 && ob.chargingOnly === false);
   check('import does not change onboarding state', F.mergeDeviceBound({ ...b.settings, onboarded: true }, { ...settings, onboarded: false }).onboarded === false);
 
