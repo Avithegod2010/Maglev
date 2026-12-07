@@ -175,7 +175,7 @@ check('AES-128: pinned crates, keys in memory only, 16 byte keys, PKCS#7 CBC', (
 
 check('segments go through the shared download rules', () => {
   const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
-  for (const needle of ['stall_step', 'stall_retry', 'after_break', 'transient(', 'pace_delay', 'prepare_for_download', 'free_space', 'client_for_id', 'pin_lan_host']) {
+  for (const needle of ['stall_step', 'stall_retry', 'after_break', 'transient(', 'pacer.reserve', 'prepare_for_download', 'free_space', 'client_for_id', 'pin_lan_host']) {
     assert(run.includes(needle), `${needle} must be used by the stream transfer`);
   }
   assert(/404 \| 410 =>/.test(run) && /Event::Auth/.test(run), '404/410 on a segment asks for a new link');

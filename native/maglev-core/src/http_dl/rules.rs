@@ -434,13 +434,35 @@ pub fn backoff_delay(attempt: u32, retry_after: Option<Duration>, jitter: f64) -
     }
 }
 
-/// How long to wait so that `bytes` transferred since `elapsed` stay at or under `limit_bps`. Zero limit = no wait.
-pub fn pace_delay(bytes: u64, elapsed: Duration, limit_bps: u64) -> Duration {
-    if limit_bps == 0 {
-        return Duration::ZERO;
+/// How much idle time a download may bank, so a pause in the body does not turn into a catch-up burst.
+const PACE_BURST: Duration = Duration::from_millis(250);
+
+/// The per-download speed limit: a schedule of when each byte may have arrived. Every chunk (from any part, on any
+/// network) books the time its bytes take at the limit and sleeps until that slot ends, so parts queue behind each
+/// other instead of all waking together. The schedule starts over when the limit changes: bytes sent before the
+/// limit was set are not a debt to pay off, which used to freeze the transfer and then release it in bursts.
+#[derive(Default)]
+pub struct Pacer {
+    next: Option<Instant>,
+    limit_bps: u64,
+}
+
+impl Pacer {
+    /// Books `bytes` at `limit_bps` and returns how long the caller sleeps. Zero limit = no wait.
+    pub fn reserve(&mut self, now: Instant, bytes: u64, limit_bps: u64) -> Duration {
+        if limit_bps != self.limit_bps {
+            self.limit_bps = limit_bps;
+            self.next = None;
+        }
+        if limit_bps == 0 {
+            return Duration::ZERO;
+        }
+        let floor = now.checked_sub(PACE_BURST).unwrap_or(now);
+        let start = self.next.map_or(floor, |n| n.max(floor));
+        let done = start + Duration::from_secs_f64(bytes as f64 / limit_bps as f64);
+        self.next = Some(done);
+        done.saturating_duration_since(now)
     }
-    let needed = Duration::from_secs_f64(bytes as f64 / limit_bps as f64);
-    needed.saturating_sub(elapsed)
 }
 
 // ---- slots ----
@@ -1196,10 +1218,28 @@ mod tests {
     }
 
     #[test]
-    fn pacing_waits_only_when_ahead_of_the_limit() {
-        assert_eq!(pace_delay(1000, Duration::from_secs(5), 0), Duration::ZERO);
-        assert_eq!(pace_delay(1000, Duration::from_millis(500), 1000), Duration::from_millis(500));
-        assert_eq!(pace_delay(1000, Duration::from_secs(2), 1000), Duration::ZERO);
+    fn pacing_queues_chunks_behind_each_other_at_the_limit() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        assert_eq!(p.reserve(t0, 1000, 0), Duration::ZERO);
+        // Four parts book 1000 bytes each at the same instant: they leave one second apart, not together.
+        let waits: Vec<_> = (0..4).map(|_| p.reserve(t0, 1000, 1000)).collect();
+        assert_eq!(waits[0], Duration::from_millis(750));
+        for w in waits.windows(2) {
+            assert_eq!(w[1] - w[0], Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn pacing_does_not_bank_idle_time_or_pay_old_debt_after_a_limit_change() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        // A long quiet spell banks at most the burst allowance.
+        let later = t0 + Duration::from_secs(60);
+        assert_eq!(p.reserve(later, 1000, 1000), Duration::from_millis(750));
+        // A big backlog at one limit is forgotten when the limit changes.
+        p.reserve(later, 100_000, 1000);
+        assert_eq!(p.reserve(later, 1000, 2000), Duration::from_millis(250));
     }
 
     // ---- slots ----
