@@ -297,6 +297,16 @@ pub fn resume_point(saved: Option<&TrackSide>, total_items: usize, file_len: u64
     }
 }
 
+/// Is the last whole segment of a track still what the part file holds? `fetched` is segment `done - 1` fetched again
+/// (decrypted and trimmed as it was when written); `on_disk` is the part file's last `last_len` bytes. A saved track with
+/// no `last_len`, or a segment that came back another length, is another rendition under the same name.
+pub fn last_segment_matches(saved: &TrackSide, fetched: &[u8], on_disk: &[u8]) -> bool {
+    match saved.last_len {
+        Some(n) => n > 0 && fetched.len() as u64 == n && on_disk.len() as u64 == n && fetched == on_disk,
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::hls::{self, Doc};
@@ -410,7 +420,7 @@ mod tests {
 
     #[test]
     fn resume_cuts_to_the_recorded_length() {
-        let side = TrackSide { done: 12, bytes: 5000, total: 100 };
+        let side = TrackSide { done: 12, bytes: 5000, total: 100, last_len: Some(400) };
         // The file has more bytes than the record (the last segments were written, the sidecar lagged): cut back.
         assert_eq!(resume_point(Some(&side), 100, 5600), (12, 5000));
         assert_eq!(resume_point(Some(&side), 100, 5000), (12, 5000));
@@ -418,8 +428,19 @@ mod tests {
         assert_eq!(resume_point(Some(&side), 100, 4999), (0, 0));
         assert_eq!(resume_point(Some(&side), 99, 6000), (0, 0));
         assert_eq!(resume_point(None, 100, 6000), (0, 0));
-        let odd = TrackSide { done: 101, bytes: 1, total: 100 };
+        let odd = TrackSide { done: 101, bytes: 1, total: 100, last_len: None };
         assert_eq!(resume_point(Some(&odd), 100, 10), (0, 0));
+    }
+
+    #[test]
+    fn the_last_segment_must_match_what_the_part_holds() {
+        let side = TrackSide { done: 3, bytes: 30, total: 9, last_len: Some(4) };
+        assert!(last_segment_matches(&side, b"abcd", b"abcd"));
+        // Another rendition: same length, other bytes; or another length.
+        assert!(!last_segment_matches(&side, b"abcd", b"abce"));
+        assert!(!last_segment_matches(&side, b"abcde", b"bcde"));
+        // A record with no length can't vouch for anything.
+        assert!(!last_segment_matches(&TrackSide { last_len: None, ..side.clone() }, b"abcd", b"abcd"));
     }
 
     fn dash(body: &str) -> Dash {

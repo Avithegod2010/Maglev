@@ -10,6 +10,7 @@
 
 pub mod content_disposition;
 pub mod driver;
+pub mod existing;
 pub mod machine;
 pub mod redirect;
 pub mod rules;

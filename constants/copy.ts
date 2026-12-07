@@ -1975,3 +1975,40 @@ export const torrentLinkCopy = {
   alreadySaved: 'That .torrent file is already in Transfers.',
   saveFailed: "Couldn't save the .torrent file.",
 };
+
+/**
+ * A file already in the folder when a link or video is added (the sheet on the download's page). One idea per sheet:
+ * a short title, one line, buttons that say what happens. No file-system words.
+ */
+export const existingFile = {
+  /** The card's status line, and its one button. */
+  status: 'Already here · choose',
+  choose: 'Choose',
+  /** Keep file on a file Maglev can't open adds nothing to Transfers; this says so. */
+  keptNotice: 'Kept the file already there.',
+  failed: "Couldn't do that. Try again.",
+  notNow: 'Not now',
+  finished: {
+    titleChecked: 'Already downloaded',
+    titleUnchecked: 'Same name already here',
+    keep: 'Keep file',
+    again: 'Download again',
+    /** What the check found, in the closed Details row. */
+    detailsLink: 'Same size as the link, and samples of it match. Download again saves a copy under a new name.',
+    detailsVideo: 'Same length and picture size as this video. Download again saves a copy under a new name.',
+    detailsOther: "Another app saved it, so Maglev can't check it. Download again saves a copy under a new name.",
+    detailsOwn: "Maglev couldn't check it. Download again saves a copy under a new name.",
+  },
+  part: {
+    title: 'Part already here',
+    continue: 'Continue',
+    startOver: 'Start over',
+    picture: 'Picture',
+    sound: 'Sound',
+    whole: 'Downloaded',
+    details: 'Maglev saved this part earlier. Start over deletes it and downloads again.',
+  },
+  details: 'Details',
+  percent: (n: number) => `${n}%`,
+  height: (h: number) => `${h}p`,
+};

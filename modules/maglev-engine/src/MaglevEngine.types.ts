@@ -727,8 +727,28 @@ export interface DownloadError {
   httpStatus?: number | null;
 }
 
+/** A file already in the folder when a link or video was added. */
+export interface ExistingFile {
+  /** `finished`: a file with the wanted name. `part`: Maglev's own unfinished files of this link or video. */
+  kind: 'finished' | 'part';
+  /** Maglev wrote it in this install and can open it. Another app's file can be seen but not read. */
+  own: boolean;
+  /** Its bytes were compared with the link, or its length and picture height with the site's. */
+  checked: boolean;
+  size: number | null;
+  height: number | null;
+  durationSecs: number | null;
+  /** For a part: how far each track got (`role` is main, video or audio). */
+  tracks: { role: 'main' | 'video' | 'audio'; done: number; total: number }[];
+}
+
+/** `keep` and `again` for a finished file; `continue` and `start_over` for a part. */
+export type ExistingAnswer = 'keep' | 'again' | 'continue' | 'start_over';
+
 export interface DownloadSnapshot {
   id: string;
+  /** Set while the download waits for the user to decide what to do with a file already in its folder. */
+  existing?: ExistingFile | null;
   /** Scheme, host and path only. Never a user name, password or query. A secret link shows its host only. */
   urlDisplay: string;
   /** The link is private to the user's debrid account: never copy, show or save it. Absent means false. */
@@ -1010,6 +1030,11 @@ export interface DownloadOptions {
   fromRead?: boolean;
   /** The download saves sound only, so a later video of the same page isn't taken for a duplicate. */
   sound?: boolean;
+  /**
+   * Which video this add is, so Maglev's own earlier files of it can be recognised: `origin` is the site and video id,
+   * `key` the quality. `skipExisting` is for a playlist: a finished file is skipped without asking.
+   */
+  video?: { origin: string; key: string; durationSec?: number; height?: number; skipExisting?: boolean };
   /** Where the add came from, for the Stats screen. Stored with the download and echoed on its snapshot. */
   stats?: StatsTag;
   /** Save an HLS or DASH stream. The link is the playlist. */
@@ -1486,6 +1511,8 @@ export interface MaglevEngineApi {
   resumeDownload(id: string): Promise<EngineResult>;
   /** The same for a link download. */
   resumeDownloadAnyway(id: string): Promise<EngineResult>;
+  /** Answers a download that waits on a file already in its folder (`DownloadSnapshot.existing`). */
+  resolveExistingDownload(id: string, action: ExistingAnswer): Promise<EngineResult>;
   /** After FILE_CHANGED this restarts from zero. */
   retryDownload(id: string): Promise<EngineResult>;
   removeDownload(id: string, deleteFiles: boolean): Promise<EngineResult>;

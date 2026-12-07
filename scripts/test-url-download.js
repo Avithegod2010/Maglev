@@ -262,6 +262,10 @@ async function main() {
   check('AUTH_REQUIRED error asks for the link again', copy.downloadStatus(err('AUTH_REQUIRED')).lead === 'This link needs you to sign in again. Paste the link again.' && kinds(err('AUTH_REQUIRED')) === 'newLink' && copy.needsNewLink(err('AUTH_REQUIRED')));
   check('codes match exactly', kinds(err('STALLED_X')) === 'retry' && copy.downloadStatus(err('STALLED_X')).lead === 'x');
 
+  const held = d({ state: 'paused', pausedBy: 'user', existing: { kind: 'finished', own: true, checked: true, size: 10, height: null, durationSecs: null, tracks: [] } });
+  check('a file already there says so and offers Choose, never Resume', copy.downloadStatus(held).text.startsWith('Already here · choose') && kinds(held) === 'chooseExisting' && copy.downloadAction(held).label === 'Choose');
+  check('without a file already there a user pause still offers Resume', kinds(d({ state: 'paused', pausedBy: 'user' })) === 'resume');
+
   if (failed) {
     console.error(`\n${failed} failed`);
     process.exit(1);

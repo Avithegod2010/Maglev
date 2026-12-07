@@ -624,3 +624,102 @@ async fn a_paused_stream_does_not_take_a_new_link() {
     assert_eq!(e.code, ErrorCode::InvalidState);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- files already in the folder ------------------------------------------------------------------------------
+
+fn only(d: &Arc<Downloads>) -> DlRecord {
+    d.inner.lock().records.values().next().cloned().unwrap()
+}
+
+async fn wait_until(d: &Arc<Downloads>, f: impl Fn(&DlRecord) -> bool) -> DlRecord {
+    let t0 = Instant::now();
+    loop {
+        let r = only(d);
+        if f(&r) {
+            return r;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(30), "timed out in {:?}", r.state);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finished_file_that_matches_the_link_waits_for_keep_or_download_again() {
+    let (dir, port) = (tmp("fin-same"), serve().await);
+    std::fs::write(dir.join("same.bin"), vec![7u8; LEN]).unwrap();
+    let d = build(&dir, &[]);
+    d.add(&format!("http://127.0.0.1:{port}/same.bin"), &format!(r#"{{"folder":"{}"}}"#, dir.display())).unwrap();
+    let r = wait_until(&d, |r| r.existing.is_some()).await;
+    let e = r.existing.clone().unwrap();
+    assert_eq!((r.name.as_str(), e.own, e.checked, e.size), ("same.bin", true, true, Some(LEN as u64)));
+    wait_for_paused(&d).await;
+    // A resume does not skip the question.
+    d.resume(&r.id).unwrap();
+    assert!(matches!(only(&d).state, State::Paused(_)));
+    d.resolve_existing(&r.id, "keep").unwrap();
+    let done = only(&d);
+    assert_eq!((done.state, done.existing.is_none(), done.name.as_str()), (State::Finished, true, "same.bin"));
+    assert_eq!(std::fs::read(dir.join("same.bin")).unwrap(), vec![7u8; LEN]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn wait_for_paused(d: &Arc<Downloads>) {
+    wait_until(d, |r| matches!(r.state, State::Paused(_))).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn download_again_saves_under_a_new_name_and_leaves_the_old_file() {
+    let (dir, port) = (tmp("fin-again"), serve().await);
+    std::fs::write(dir.join("same.bin"), vec![7u8; LEN]).unwrap();
+    let d = build(&dir, &[]);
+    d.add(&format!("http://127.0.0.1:{port}/same.bin"), &format!(r#"{{"folder":"{}"}}"#, dir.display())).unwrap();
+    let r = wait_until(&d, |r| r.existing.is_some()).await;
+    wait_for_paused(&d).await;
+    d.resolve_existing(&r.id, "again").unwrap();
+    let done = wait_until(&d, |r| r.state == State::Finished).await;
+    assert_eq!(done.name, "same (1).bin");
+    assert!(dir.join("same.bin").is_file() && dir.join("same (1).bin").is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_of_the_same_name_and_size_with_other_bytes_is_never_taken_for_the_link() {
+    let (dir, port) = (tmp("fin-diff"), serve().await);
+    std::fs::write(dir.join("same.bin"), vec![9u8; LEN]).unwrap();
+    let d = build(&dir, &[]);
+    d.add(&format!("http://127.0.0.1:{port}/same.bin"), &format!(r#"{{"folder":"{}"}}"#, dir.display())).unwrap();
+    let done = wait_until(&d, |r| r.state == State::Finished).await;
+    assert_eq!(done.name, "same (1).bin");
+    assert_eq!(std::fs::read(dir.join("same.bin")).unwrap(), vec![9u8; LEN]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn maglevs_own_part_of_the_same_link_is_continued_under_its_name() {
+    let (dir, port) = (tmp("part-adopt"), serve().await);
+    let url = format!("http://127.0.0.1:{port}/same.bin");
+    std::fs::write(part_path(&dir, "same.bin"), vec![7u8; LEN]).unwrap();
+    let mut sc = Sidecar::new(&url, "same.bin", Some(LEN as u64), Some("\"v1\"".into()));
+    sc.set_single_pos(1000);
+    sc.save(&sidecar_path(&dir, "same.bin")).unwrap();
+    let d = build(&dir, &[]);
+    d.add(&url, &format!(r#"{{"folder":"{}"}}"#, dir.display())).unwrap();
+    let done = wait_until(&d, |r| r.state == State::Finished).await;
+    assert_eq!(done.name, "same.bin");
+    assert!(done.existing.is_none());
+    let ranges: Vec<String> = RANGES.lock().unwrap().iter().filter(|(p, _)| p == "/same.bin").map(|x| x.1.clone()).collect();
+    assert!(ranges.iter().any(|r| r.starts_with("bytes=1000-")), "{ranges:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_playlist_add_skips_a_finished_video_file_without_asking() {
+    let (dir, port) = (tmp("skip"), serve().await);
+    std::fs::write(dir.join("clip.mp4"), vec![1u8; 10]).unwrap();
+    let d = build(&dir, &[]);
+    let opts = format!(r#"{{"folder":"{}","sort":false,"name":"clip.mp4","video":{{"origin":"youtube:a","key":"1080","skip_existing":true}}}}"#, dir.display());
+    let e = d.add(&format!("http://127.0.0.1:{port}/same.bin"), &opts).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Duplicate);
+    assert!(d.inner.lock().records.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

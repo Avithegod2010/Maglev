@@ -1245,6 +1245,11 @@ impl MaglevEngine {
         self.downloads.resume(id)
     }
 
+    /// The answer for a download that waits on a file already in its folder (Keep file, Download again, Continue, Start over).
+    pub fn resolve_existing_download(&self, id: &str, action: &str) -> Result<(), EngineError> {
+        self.downloads.resolve_existing(id, action)
+    }
+
     pub fn resume_download_anyway(&self, id: &str) -> Result<(), EngineError> {
         self.downloads.resume_anyway(id)
     }

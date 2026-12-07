@@ -1,5 +1,6 @@
 import type {
   ActiveBlock,
+  ExistingAnswer,
   SubtitleHashResult,
   SubtitleSaveResult,
   SubtitleZipEntry,
@@ -1241,6 +1242,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
   public async resumeDownload(id: string): Promise<EngineResult> {
     return this.downloads.resume(id);
+  }
+  public async resolveExistingDownload(_id: string, _action: ExistingAnswer): Promise<EngineResult> {
+    // The mock never finds a file already in a folder.
+    return { ok: true };
   }
   public async resumeDownloadAnyway(id: string): Promise<EngineResult> {
     return this.downloads.resumeAnyway(id);

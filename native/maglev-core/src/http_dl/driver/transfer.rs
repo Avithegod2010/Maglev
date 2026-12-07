@@ -10,11 +10,16 @@ impl Downloads {
         let outcome = self.do_probe(&id).await;
         match outcome {
             Ok(()) => {
+                // Playlist adds skip a finished file; any other file already there waits for an answer.
+                if self.auto_keep_if_skipped(&id) {
+                    return;
+                }
+                let held = self.is_held(&id);
                 // The hold is read, acted on and cleared under one lock, so a resume can't land between the read and
                 // the pause and be lost (`resume` takes the same lock).
                 let _start = self.start_lock.lock();
                 let (start_paused, space_ok) = self
-                    .update(&id, |r, _| (r.start_paused, fits(r.size, r.held, free_space(Path::new(&r.folder)))))
+                    .update(&id, |r, _| (r.start_paused || held, fits(r.size, r.held, free_space(Path::new(&r.folder)))))
                     .unwrap_or((false, true));
                 // The slot is checked and taken under one lock, so two starts can't both pass the cap.
                 let (state, _) = {
@@ -81,6 +86,20 @@ impl Downloads {
         let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
         let reply = probe_request(&client, &url, auth.as_ref(), &hdrs).await?;
         self.finalize_pending_sort(id, &reply.name, reply.content_type.as_deref())?;
+        // The name this download wants, and what the folder already holds under it.
+        let wanted = self
+            .update(id, |rec, _| {
+                let mut w = rec.requested_name.clone().unwrap_or_else(|| reply.name.clone());
+                if let Some(c) = rec.audio_convert.as_ref() {
+                    w = with_extension(&w, convert_ext(Some(c.format.as_str())).unwrap_or("mp3"));
+                }
+                (rec.name.is_empty()).then_some(w)
+            })
+            .flatten();
+        let found = match wanted.as_deref() {
+            Some(w) => self.inspect_link(id, &client, &reply, w).await,
+            None => Inspect::Fresh,
+        };
         // Pick a free name once, on the first probe. A resumed download keeps the name its part file has. The names
         // of the other downloads are read under the same lock that stores this one, so two downloads of the same
         // name can't both take it.
@@ -105,11 +124,14 @@ impl Downloads {
                 }
                 let folder = PathBuf::from(&rec.folder);
                 let key = rec.folder.clone();
-                rec.name = unique_name(&wanted, |n| {
+                let free = |n: &str| {
                     final_path(&folder, n).exists()
                         || part_path(&folder, n).exists()
                         || taken_by_others.contains(&format!("{key}\u{0}{n}"))
-                });
+                };
+                // A name another transfer of this list holds is never adopted.
+                let found = if taken_by_others.contains(&format!("{key}\u{0}{wanted}")) { Inspect::Fresh } else { found };
+                Downloads::apply_inspect(rec, found, &wanted, free);
             }
         }
         Ok(())
@@ -157,6 +179,9 @@ impl Downloads {
                         return;
                     }
                 }
+            }
+            if self.hold_if_existing(&id) {
+                return;
             }
         }
         // An allowed host is pinned before the first request (a restored download may not be yet).

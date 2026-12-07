@@ -325,6 +325,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("resumeDownload") { id: String, promise: Promise ->
             engine(promise) { EngineHost.resumeDownload(id) }
         }
+        AsyncFunction("resolveExistingDownload") { id: String, action: String, promise: Promise ->
+            engine(promise) { EngineHost.resolveExistingDownload(id, action) }
+        }
         AsyncFunction("resumeDownloadAnyway") { id: String, promise: Promise ->
             engine(promise) { EngineHost.resumeDownloadAnyway(id) }
         }

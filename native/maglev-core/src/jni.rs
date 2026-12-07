@@ -798,6 +798,20 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResumeDownload(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResolveExistingDownload(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    action: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &action)) {
+        (Some(id), Some(a)) => guarded(|| with_engine(|e| result_envelope(e.resolve_existing_download(&id, &a)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResumeDownloadAnyway(
     mut env: JNIEnv,
     _class: JClass,
