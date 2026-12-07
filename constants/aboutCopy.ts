@@ -4,6 +4,7 @@ export const LICENCE_URL = `${REPO_URL}/blob/main/LICENSE`;
 
 export const SPONSORS_URL = 'https://github.com/sponsors/Kaos599';
 export const KOFI_URL = 'https://ko-fi.com/kaos599';
+export const REDDIT_URL = 'https://www.reddit.com/r/MaglevDownloader/';
 export const UPI_ID = 'dayal.28@superyes';
 // The UPI ID stays literal: its @ must not be escaped. Name and note are escaped. No amount, so the payer chooses it.
 export const UPI_URL = `upi://pay?pa=${UPI_ID}&pn=${encodeURIComponent('Maglev')}&tn=${encodeURIComponent('Maglev tip')}&cu=INR`;
@@ -11,6 +12,7 @@ export const UPI_URL = `upi://pay?pa=${UPI_ID}&pn=${encodeURIComponent('Maglev')
 export const aboutExtrasCopy = {
   tagline: 'Downloads almost any link: videos, files, magnets and torrents.',
   licence: { title: 'Open-source licence', value: 'GPL-3.0', hint: 'Opens the licence page' },
+  reddit: { title: 'Reddit community', subtitle: 'r/MaglevDownloader', hint: 'Opens the Maglev community on Reddit' },
   releaseNotes: 'Release notes',
   releaseNotesFor: (version: string) => `Release notes for ${version}`,
   licences: {

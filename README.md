@@ -269,6 +269,10 @@ CI also runs Rust unit tests and checks every engine build for `librqbit` symbol
 
 ---
 
+## Community
+
+Questions, tips and show-and-tell live on Reddit at [r/MaglevDownloader](https://www.reddit.com/r/MaglevDownloader/). You can also open it from **Settings → About → Reddit community**.
+
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md), the [handbook](handbook/README.md), and [DESIGN.md](DESIGN.md) before opening a pull request. Report bugs via **About → Report a bug** or the [bug form](https://github.com/Kaos599/Maglev/issues/new?template=bug.yml), and security issues via [Security Advisories](https://github.com/Kaos599/Maglev/security/advisories/new) ([SECURITY.md](SECURITY.md)). All participants follow the [Code of Conduct](CODE_OF_CONDUCT.md).

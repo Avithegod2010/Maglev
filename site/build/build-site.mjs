@@ -72,6 +72,7 @@ const aboutConst = (name) => {
 const SPONSORS_URL = aboutConst('SPONSORS_URL');
 const KOFI_URL = aboutConst('KOFI_URL');
 const UPI_ID = aboutConst('UPI_ID');
+const REDDIT_URL = aboutConst('REDDIT_URL');
 /** Same as UPI_URL in aboutCopy.ts: the ID stays literal, the name and note are escaped, no amount. */
 const UPI_URL = `upi://pay?pa=${UPI_ID}&pn=${encodeURIComponent('Maglev')}&tn=${encodeURIComponent('Maglev tip')}&cu=INR`;
 
@@ -272,6 +273,7 @@ const footer = (home, { compare = true } = {}) => `<footer class="foot">
       <li><a href="${REPO}" rel="noopener">Source code</a></li>${compare ? `\n      <li><a href="${COMPARE}">Compare apps</a></li>` : ''}
       <li><a href="${home}#faq">FAQ</a></li>
       <li><a href="${ISSUES}" rel="noopener">Report a bug</a></li>
+      <li><a href="${REDDIT_URL}" rel="noopener">Reddit</a></li>
       <li><a href="${SPONSOR}">Sponsor</a></li>
       <li><a href="${BASE_PATH}/privacy">Privacy</a></li>
       <li><a href="${BRAND}">Brand</a></li>

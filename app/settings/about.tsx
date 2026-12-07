@@ -17,7 +17,7 @@ import { REPO_URL } from '../../components/settings/StarTicket';
 import { AboutCarousel } from '../../components/settings/AboutCarousel';
 import { SupportSheet } from '../../components/settings/SupportSheet';
 import { PixelIcon } from '../../components/PixelIcon';
-import { aboutExtrasCopy } from '../../constants/aboutCopy';
+import { REDDIT_URL, aboutExtrasCopy } from '../../constants/aboutCopy';
 import { openBugReport } from '../../utils/update/reportBug';
 import { useHasUpdate } from '../../components/settings/updates/useHasUpdate';
 
@@ -111,6 +111,14 @@ export default function AboutSettings() {
           icon="code"
           onPress={() => void Linking.openURL(REPO_URL)}
           accessibilityHint="Opens the Maglev source code on GitHub"
+        />
+        <ListRow
+          title={aboutExtrasCopy.reddit.title}
+          subtitle={aboutExtrasCopy.reddit.subtitle}
+          icon="peers"
+          accessory={external}
+          onPress={() => void Linking.openURL(REDDIT_URL)}
+          accessibilityHint={aboutExtrasCopy.reddit.hint}
         />
         <ListRow
           title={aboutExtrasCopy.licence.title}
