@@ -17,6 +17,8 @@ import { useSettings } from '../../context/SettingsContext';
 import { SaveToChoice, useSaveRoot } from './SaveToChoice';
 import { saveFolder } from './saveTo';
 import { pageUrlOption } from './pageUrlOption';
+import { getBrowserPrefs } from '../../utils/prefs/browser';
+import { browserTag, statsOption } from '../../utils/stats/tag';
 import { playlistKind, preferredFoundFileName } from './defaultName';
 import { categoryIdForFolder } from '../../utils/sortDestination';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
@@ -230,6 +232,7 @@ export function FoundDownloadSheet({
       headers,
       ...partsSegments(),
       ...pageUrlOption(t.pageUrl),
+      ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
       ...(edited ? { name: clean } : {}),
       ...(folder ? { folder } : {}),
       sort: !folder && sortEnabled,

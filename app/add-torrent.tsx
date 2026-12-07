@@ -31,6 +31,7 @@ import { torrentLinkCopy, addMenu, addTorrentFilterCopy, banners, linkBatchCopy,
 import { recognisedLink } from '../utils/linkRecognised';
 import { providerMap } from '../components/search/meta';
 import { getSearchPrefs } from '../utils/prefs/search';
+import { statsOption } from '../utils/stats/tag';
 import { riskyNotice } from '../utils/watch/logic';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { buildSavePreview, categoryIdForFolder, largestSelectedFileName } from '../utils/sortDestination';
@@ -86,7 +87,7 @@ export default function AddTorrentScreen() {
   const insets = useSafeAreaInsets();
   // Edge-to-edge Android does not resize for the keyboard, so lift the action bar by what the keyboard covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
-  const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string; multiple?: string }>();
+  const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string; multiple?: string; from?: string }>();
   const { telemetry, downloads, defaultStoragePath, storageStatus, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   const risky = useMemo(() => (params.risky ? riskyNotice(params.risky, providerMap(getSearchPrefs())) : null), [params.risky]);
@@ -172,6 +173,9 @@ export default function AddTorrentScreen() {
   const tempTorrents = useRef<Set<string>>(new Set());
   const rawSource = params.source ? cachedTorrentSource(params.source) : undefined;
   if (params.source && rawSource) tempTorrents.current.add(params.source);
+  // Opened by Android's share or open-with and still on the link that came in: Stats files it under "Shared to Maglev".
+  const shareStats = () =>
+    params.from === 'share' && sourceRef.current === (params.source || params.uri || params.magnet || '').trim() ? statsOption({ via: 'share' }) : {};
   useEffect(
     () => () => {
       tempTorrents.current.forEach((p) => removeCachedTorrent(p));
@@ -696,6 +700,7 @@ export default function AddTorrentScreen() {
         outputFolder: folder?.uri ?? null /* null: the default folder; a picked folder is this download only */,
         sort: !folder && settings.storage.sortByType.enabled,
         ...(categoryId ? { category: categoryId } : {}),
+        ...shareStats(),
       });
     } catch (e) {
       setAddError(e instanceof Error ? e.message : notices.addTorrent.addFailed);
@@ -741,6 +746,7 @@ export default function AddTorrentScreen() {
         filePriorities: null,
         outputFolder: folder?.uri ?? null,
         sort: !folder && settings.storage.sortByType.enabled,
+        ...shareStats(),
       });
     } catch (e) {
       setStarting(false);

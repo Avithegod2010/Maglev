@@ -304,13 +304,76 @@ async function main() {
   rf.setNow(T0 + 1000);
   await rf.r.onSnapshot([tsnap({ sessionBytes: 400, bytesWifi: 400, activeSecs: 5, finishedAt: S(T0) + 1, mainFile: 'show.mkv' })], [lsnap({ id: 'd7', name: 'song.mp3', sessionBytes: 100, bytesWifi: 100, activeSecs: 2, finishedAt: S(T0) + 1 })]);
   const fr = await rf.st.listRecords();
-  check('finish rows carry media and unknown via', fr.length === 2 && fr.find((r) => r.id === 'h1').media === 'video' && fr.find((r) => r.id === 'd7').media === 'audio' && fr.every((r) => r.via === null && r.host === null));
+  check('finish rows carry media and the guessed via', fr.length === 2 && fr.find((r) => r.id === 'h1').media === 'video' && fr.find((r) => r.id === 'd7').media === 'audio' && fr.find((r) => r.id === 'h1').via === 'torrent' && fr.find((r) => r.id === 'd7').via === 'link' && fr.find((r) => r.id === 'd7').host === 'example.com' && fr.find((r) => r.id === 'h1').host === null, JSON.stringify(fr.map((r) => [r.id, r.via, r.host, r.media])));
   const rd = await rf.dbx.all('SELECT downloaded, torrent_downloaded t, blocked, finished FROM stats_daily');
   check('the torrent part of the day is only the torrent bytes', rd.length === 1 && rd[0].downloaded === 500 && rd[0].t === 400 && rd[0].blocked === 0 && rd[0].finished === 2, JSON.stringify(rd));
   check('the baseline lives in the database after a finish', Object.keys((await rf.getBaseline()) ?? {}).sort().join() === 'd7,h1');
   const Blk = await import('../utils/stats/blocker.ts');
   const Der = await import('../utils/stats/derive.ts');
-  check('hook stubs return unknown and 0', Blk.takeBlocked() === 0 && eq(Der.deriveStats({}, {}), { via: null, host: null, format: null, durationSecs: null, batch: null, boostMobileBytes: 0, noSite: 0 }));
+  check('nothing blocked reads 0, an item nobody tagged is a plain link', Blk.takeBlocked() === 0 && eq(Der.deriveStats({ id: 'zz', kind: 'link', urlDisplay: '' }, {}), { via: 'link', host: null, format: null, durationSecs: null, batch: null, boostMobileBytes: 0, noSite: 0 }));
+
+  // ---- capture: siteHost, statsTag, deriveStats
+  const Site = await import('../utils/stats/site.ts');
+  const Tag = await import('../utils/stats/tag.ts');
+  const sh = Site.siteHost;
+  check('siteHost: host only, lowercase, no userinfo, port, www or m', sh('https://User:pw@WWW.Example.com:8443/a/b?q=1') === 'example.com' && sh('http://m.youtube.com/watch?v=1') === 'youtube.com' && sh('https://www.www.x.org/') === 'www.x.org');
+  check('siteHost: a trailing dot is dropped', sh('https://cdn.example.com./f') === 'cdn.example.com');
+  check('siteHost: capped at 253 characters', sh('https://' + 'a'.repeat(300) + '.com/').length === 253);
+  check('siteHost: private and loopback addresses are never kept', ['http://10.1.2.3/', 'http://172.16.0.1/', 'http://172.31.9.9/', 'http://192.168.1.5:8080/f', 'http://127.0.0.1/', 'http://169.254.1.1/', 'http://[::1]/', 'http://[fc00::1]/', 'http://[fd12:3456::1]/', 'http://[fe80::1]/'].every((u) => sh(u) === null));
+  check('siteHost: public addresses are kept', sh('http://8.8.8.8/x') === '8.8.8.8' && sh('http://172.32.0.1/') === '172.32.0.1' && sh('http://[2001:db8::1]:80/') === '2001:db8::1');
+  check('siteHost: local names and names with no dot are never kept', ['http://nas.local/', 'http://box.lan/', 'http://x.home/', 'http://svc.internal/', 'http://a.localhost/', 'http://nas/', 'http://localhost:3000/'].every((u) => sh(u) === null));
+  check('siteHost: no address, no host', sh('magnet:?xt=urn:btih:abc') === null && sh('') === null && sh(null) === null && sh('not a url') === null);
+
+  check('statsTag: off attaches nothing', Tag.statsTag({ via: 'video', format: '1080p' }, false) === undefined);
+  check('statsTag: long text and bad lengths are dropped', eq(Tag.statsTag({ via: 'video', format: 'x'.repeat(25), durationSec: 172801, batch: 'abcdef012345' }, true), { via: 'video', batch: 'abcdef012345' }) && eq(Tag.statsTag({ durationSec: 0 }, true), undefined) && Tag.statsTag({ durationSec: 90.4 }, true).durationSec === 90);
+  check('statsTag: a site name up to 253 characters stays', Tag.statsTag({ via: 'debrid', site: 's'.repeat(253) }, true).site.length === 253 && Tag.statsTag({ site: 's'.repeat(254) }, true) === undefined);
+  check('statsOption spreads nothing when off', eq(Tag.statsOption({ via: 'link' }, false), {}) && eq(Tag.statsOption({ via: 'link' }, true), { stats: { via: 'link' } }));
+  check('browserTag marks private browsing as no site', eq(Tag.browserTag(true), { via: 'browser', noSite: true }) && eq(Tag.browserTag(false), { via: 'browser' }));
+  check('formats: height, audio and conversions', Tag.videoFormat(1080) === '1080p' && Tag.videoFormat(null) === undefined && Tag.audioFormatOf('mp3', true, 'mp3') === 'mp3' && Tag.audioFormatOf(null, true, 'webm') === 'original' && Tag.audioFormatOf(null, false, 'm4a') === 'm4a' && Tag.audioFormatOf(null, false, 'opus') === 'opus');
+
+  const base = { errored: false, activeSecs: 0, finishedAt: 1, sessionBytes: 0, uploaded: 0, bytesWifi: 0, bytesMobile: 0, addedAt: 0, downloading: false, size: 1, name: 'f', fileName: 'f' };
+  const dsnap = (o) => ({ id: 'dd', urlDisplay: 'https://cdn.test/x/f.bin', ...o });
+  const derive = (kind, snap, tsn) => { Der.rememberSnapshots(tsn ? [snap] : [], tsn ? undefined : [snap]); return Der.deriveStats({ ...base, id: snap.id, kind, urlDisplay: snap.urlDisplay ?? '' }, {}); };
+  check('derive: a tagged video is video and the host is the page, never the CDN', (() => { const x = derive('link', dsnap({ pageUrl: 'https://www.youtube.com/watch?v=1', fromRead: true, stats: { via: 'video', format: '1080p', durationSec: 212, batch: 'ab12' } })); return x.via === 'video' && x.host === 'youtube.com' && x.format === '1080p' && x.durationSecs === 212 && x.batch === 'ab12' && x.noSite === 0; })());
+  check('derive: noSite stores no host whatever else is known', (() => { const a = derive('link', dsnap({ pageUrl: 'https://youtube.com/watch?v=1', fromRead: true, stats: { via: 'video', noSite: true } })); const b = derive('link', dsnap({ pageUrl: 'https://news.test/a', stats: { via: 'browser', noSite: true } })); return a.host === null && a.noSite === 1 && b.via === 'browser' && b.host === null && b.noSite === 1; })());
+  check('derive: a browser file takes the page host', (() => { const x = derive('link', dsnap({ pageUrl: 'https://files.example.org/get', stats: { via: 'browser' } })); return x.via === 'browser' && x.host === 'files.example.org'; })());
+  check('derive: a link and a share take the host of the add address', (() => { const a = derive('link', dsnap({ stats: { via: 'link' } })); const b = derive('link', dsnap({ stats: { via: 'share' } })); return a.via === 'link' && a.host === 'cdn.test' && b.via === 'share' && b.host === 'cdn.test'; })());
+  check('derive: a LAN address is never a site', derive('link', dsnap({ urlDisplay: 'http://192.168.1.9/f.zip', stats: { via: 'link' } })).host === null);
+  check('derive: debrid takes the service name from the tag, else none', (() => { const a = derive('link', dsnap({ debridJobId: 'j1', stats: { via: 'debrid', site: 'TorBox' } })); const b = derive('link', dsnap({ debridJobId: 'j1' })); return a.via === 'debrid' && a.host === 'TorBox' && b.via === 'debrid' && b.host === null; })());
+  check('derive: precedence debrid, video, browser, share, torrent or link', derive('link', dsnap({ debridJobId: 'j', fromRead: true, pageUrl: 'https://a.test/', stats: { via: 'share' } })).via === 'debrid' && derive('link', dsnap({ fromRead: true, pageUrl: 'https://a.test/', stats: { via: 'share' } })).via === 'video' && derive('link', dsnap({ pageUrl: 'https://a.test/', stats: { via: 'share' } })).via === 'browser' && derive('link', dsnap({ stats: { via: 'share' } })).via === 'share');
+  check('derive: no tag falls back by what the snapshot says', derive('link', dsnap({ debridJobId: 'j' })).via === 'debrid' && derive('link', dsnap({ fromRead: true })).via === 'video' && derive('link', dsnap({ pageUrl: 'https://a.test/' })).via === 'browser' && derive('link', dsnap({})).via === 'link' && derive('torrent', { id: 'tt' }, true).via === 'torrent');
+  check('derive: a shared magnet is share with no host', (() => { const x = derive('torrent', { id: 'tt', stats: { via: 'share' } }, true); return x.via === 'share' && x.host === null; })());
+  check('derive: junk in the tag is ignored', (() => { const x = derive('link', dsnap({ stats: { via: 'nope', durationSec: 999999 } })); return x.via === 'link' && x.durationSecs === null; })());
+
+  // ---- blocker counter: view ids, private and off gates, blocked_since
+  Blk.takeBlocked();
+  Blk.noteBlockedTotal('t1', 'v1', 5, false);
+  Blk.noteBlockedTotal('t1', 'v1', 9, false);
+  check('blocker adds only the change of a running total', Blk.takeBlocked() === 9);
+  Blk.noteBlockedTotal('t1', 'v1', 12, false);
+  Blk.noteBlockedTotal('t1', 'v2', 3, false);
+  check('a new view id means the count restarted, so its whole total is new', Blk.takeBlocked() === 3 + 3);
+  Blk.noteBlockedTotal('t1', 'v2', 10, true);
+  Blk.noteBlockedTotal('t1', 'v2', 14, false);
+  check('blocks made while private are never counted later', Blk.takeBlocked() === 4);
+  Prefs.setStatsPrefs({ keepStats: false });
+  Blk.noteBlockedTotal('t1', 'v2', 40, false);
+  Prefs.setStatsPrefs({ keepStats: true });
+  Blk.noteBlockedTotal('t1', 'v2', 41, false);
+  check('blocks made while Stats are off are never counted later', Blk.takeBlocked() === 1);
+  Blk.noteBlockedTotal('t2', 'v9', 7, false);
+  Blk.noteBlockedTotal('t2', 'v9', 7, false);
+  check('a repeated total adds nothing and a total that fell is ignored', Blk.takeBlocked() === 7 && (Blk.noteBlockedTotal('t2', 'v9', 2, false), Blk.takeBlocked() === 0));
+  const metaMem = new Map();
+  Blk.attachBlockerStore({ getMeta: async (k) => metaMem.get(k) ?? null, setMeta: async (k, v) => { metaMem.set(k, v); } });
+  Blk.noteBlockedTotal('t3', 'v1', 2, false);
+  Blk.takeBlocked();
+  await new Promise((r) => setTimeout(r, 20));
+  const since = metaMem.get('blocked_since');
+  Blk.noteBlockedTotal('t3', 'v1', 5, false);
+  Blk.takeBlocked();
+  await new Promise((r) => setTimeout(r, 20));
+  check('blocked_since is the first day a count was kept and stays', /^\d{4}-\d\d-\d\d$/.test(since) && metaMem.get('blocked_since') === since);
 
   // ---- origin tags
   check('originKey magnet', Src.originKey('magnet:?xt=urn:btih:' + 'AB'.repeat(20) + '&dn=x') === 'h:' + 'ab'.repeat(20));

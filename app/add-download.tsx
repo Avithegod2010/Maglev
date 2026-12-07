@@ -40,6 +40,7 @@ import {
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
+import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
 type Phase = 'input' | 'probing' | 'reading' | 'ready' | 'adding' | 'error';
@@ -65,9 +66,13 @@ export default function AddDownloadScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const params = useLocalSearchParams<{ url?: string; source?: string; from?: string }>();
+  const params = useLocalSearchParams<{ url?: string; source?: string; from?: string; private?: string }>();
   const { defaultStoragePath, storageStatus, downloads, probeUrl, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
+  // The browser adds `private=1` when it hands a video over from private browsing: Stats then stores no site for it.
+  const privateOpen = params.private === '1';
+  // Still the link a share opened this screen with (not one typed or pasted over it): Stats files it under "Shared to Maglev".
+  const shareHere = () => isShareOpen({ url: params.url, from: params.from }) && [(params.url ?? '').trim(), normalizeIncoming((params.url ?? '').trim())].includes(urlRef.current);
 
   const [text, setText] = useState('');
   const [phase, setPhase] = useState<Phase>('input');
@@ -489,6 +494,7 @@ export default function AddDownloadScreen() {
         ? baseName.trim() + splitName(probe.name).ext
         : null;
       const res = await startDownload(urlRef.current, {
+        ...statsOption({ via: shareHere() ? 'share' : 'link', ...(privateOpen ? { noSite: true } : {}) }),
         ...(allowLanRef.current ? { allowLan: true } : {}),
         ...linkHeadersRef.current,
         ...(renamed ? { name: renamed } : {}),
@@ -546,6 +552,12 @@ export default function AddDownloadScreen() {
         headers: engineHeaders(picked.video),
         pageUrl: urlRef.current,
         fromRead: true,
+        ...statsOption({
+          via: 'video',
+          format: picked.audioOnly ? audioFormatOf(null, !picked.extractAudio, picked.ext) : videoFormat(picked.height),
+          durationSec: site.durationSec ?? undefined,
+          ...(privateOpen ? { noSite: true } : {}),
+        }),
         name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
         ...(folderPath ? { folder: folderPath } : {}),
         sort: !folderPath && sortEnabled,

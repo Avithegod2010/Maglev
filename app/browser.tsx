@@ -54,6 +54,8 @@ import { useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
 import { runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
+import { noteBlockedTotal } from '../utils/stats/blocker';
+import { browserTag, statsOption } from '../utils/stats/tag';
 import { fillPageTitle, isInstaller, isNewDocument, mergeFound, pruneToPage } from '../components/browser/foundFilter';
 import { activeLabel, activeSummary, matchTransfers } from '../components/browser/foundTransfers';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
@@ -118,6 +120,11 @@ const UNDO_MS = 5000;
 let mountedScreens = 0;
 
 /** A bare lower-case site name such as `vimeo.com`, or null. The route can carry anything, so nothing else gets a sign-in tab. */
+/** The Add screen tags a video as private (no site stored) when this goes along. */
+function privateParam(): { private?: string } {
+  return getBrowserPrefs().privateBrowsing ? { private: '1' } : {};
+}
+
 function normalSite(raw: string): string | null {
   const site = raw.trim().toLowerCase();
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(site) ? site : null;
@@ -888,7 +895,11 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) for (const it of e.items) privateSession.note(it.url);
       patch(id, (d) => void (d.found = mergeFound(d.found, e.items)));
     },
-    onBlockedCount: (id, e) => patch(id, (d) => void (d.blocked = e.page)),
+    onBlockedCount: (id, e) => {
+      // Private browsing is checked on the pref, not per tab: a block made while it was on is never counted later.
+      noteBlockedTotal(id, e.view, e.total, getBrowserPrefs().privateBrowsing);
+      patch(id, (d) => void (d.blocked = e.page));
+    },
     onBlockedPage: (id, e) => patch(id, (d) => void (d.blockedPage = e)),
     onReloadState: (id, e) => {
       if (e.state === 'start' && getData(id).blockedRedirects?.length) {
@@ -1092,7 +1103,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const deps = { headersFor: downloadHeaders, probeUrl, startDownload };
       const userAgent = page?.userAgent ?? '';
       const result = await runBatch(items, (item) =>
-        startFound(deps, { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer }),
+        startFound(deps, { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer }, statsOption(browserTag(getBrowserPrefs().privateBrowsing))),
       );
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
       showNotice(
@@ -1118,7 +1129,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     // a file. The add sheet reads the page through Video sites and lists qualities, like long-press does (mediaHit.ts).
     const sitePage = isVideoSiteUrl(item.url) ? item.url : isVideoSiteUrl(item.pageUrl || page?.url || '') ? item.pageUrl || page?.url || '' : '';
     if (item.kind === 'video' && sitePage) {
-      router.push({ pathname: '/add-download', params: { url: sitePage } });
+      router.push({ pathname: '/add-download', params: { url: sitePage, ...privateParam() } });
       return;
     }
     openTarget({
@@ -1639,7 +1650,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           Share.share({ message: u }).catch(() => {});
         }}
         onShowFound={() => setTrayOpen(true)}
-        onDownloadPage={(u) => router.push({ pathname: '/add-download', params: { url: u } })}
+        onDownloadPage={(u) => router.push({ pathname: '/add-download', params: { url: u, ...privateParam() } })}
         onLinkOptions={(href) => afterSheetCloses(() => setLinkTarget({ kind: 'link', url: href, imageUrl: null, text: null }))}
       />
       <PopupCard prompt={prompt} onAllowOnce={popupOpen} onBlock={popupBlock} onAlwaysAllow={popupAlways} onDismiss={popupDismiss} />

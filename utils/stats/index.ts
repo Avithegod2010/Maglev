@@ -7,6 +7,8 @@ import { openStatsDb } from './db.ts';
 import { getStatsPrefs } from './prefs.ts';
 import { createRecorder, type LiveCounts } from './recorder.ts';
 import { originTags } from './sourceStore.ts';
+import { attachBlockerStore } from './blocker.ts';
+import { rememberSnapshots } from './derive.ts';
 import { createStatsStore, type StatsStore } from './store.ts';
 
 let storePromise: Promise<StatsStore> | null = null;
@@ -43,6 +45,7 @@ export function getStatsStore(): Promise<StatsStore> {
     storePromise = openStatsDb()
       .then(async (db) => {
         const store = createStatsStore(db, getStatsPrefs);
+        attachBlockerStore(store);
         void store.foldOld(Date.now()).catch(() => {});
         return store;
       })
@@ -62,6 +65,7 @@ export async function recordSnapshot(torrents: readonly Snapshot[], downloads?: 
   try {
     if (downloads) lastDownloads = [...downloads];
     if (!lastDownloads) return;
+    rememberSnapshots(torrents, lastDownloads);
     if (!getStatsPrefs().keepStats && !recorder) {
       if (!offCleared) {
         const store = await getStatsStore();
