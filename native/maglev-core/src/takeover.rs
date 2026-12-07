@@ -419,12 +419,12 @@ impl Journal {
 /// the name, beside it under a free name: a later copy must never be written over the only one. A copy whose delete
 /// may not have happened goes back to `Copied`, so the next run looks at the original again before deleting it.
 /// Returns the names copies were put aside under, for the user.
-pub fn recover_journal(j: &mut Journal) -> Vec<String> {
+pub fn recover_journal(j: &mut Journal, tag: &str) -> Vec<String> {
     let mut keep = BTreeMap::new();
     let mut aside = Vec::new();
     for (i, mut e) in std::mem::take(&mut j.files) {
         let real = PathBuf::from(&e.path);
-        let temp = temp_path(&real, "");
+        let temp = temp_path(&real, tag);
         if !real.parent().is_some_and(|p| p.is_dir()) {
             // The folder, or the card it is on, can't be seen: a missing file says nothing about the copy, so the
             // entry waits as it is until the storage is back.
@@ -477,7 +477,7 @@ pub fn recover(session_dir: &Path) -> Recovered {
         let p = ent.path();
         let Some(id) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else { continue };
         let mut j = Journal::load(&p);
-        for name in recover_journal(&mut j) {
+        for name in recover_journal(&mut j, &run_tag(id)) {
             out.aside.push((id.to_string(), name));
         }
         let _ = j.save(&p);
@@ -638,18 +638,18 @@ mod tests {
         let entry = |name: &str, step: Step| Entry { path: d.join(name).to_string_lossy().into_owned(), step, stamp: Stamp::default() };
         // copying: the copy is cut short and deleted, the original stays.
         std::fs::write(d.join("a"), b"orig").unwrap();
-        std::fs::write(temp_path(&d.join("a"), ""), b"or").unwrap();
+        std::fs::write(temp_path(&d.join("a"), "id1"), b"or").unwrap();
         // copied: kept for the next run.
         std::fs::write(d.join("b"), b"orig").unwrap();
-        std::fs::write(temp_path(&d.join("b"), ""), b"orig").unwrap();
+        std::fs::write(temp_path(&d.join("b"), "id1"), b"orig").unwrap();
         // deleting, original still there: back to copied, looked at again before any delete.
         std::fs::write(d.join("c"), b"orig").unwrap();
-        std::fs::write(temp_path(&d.join("c"), ""), b"orig").unwrap();
+        std::fs::write(temp_path(&d.join("c"), "id1"), b"orig").unwrap();
         // gone: the copy is the only one and is renamed first.
-        std::fs::write(temp_path(&d.join("e"), ""), b"only").unwrap();
+        std::fs::write(temp_path(&d.join("e"), "id1"), b"only").unwrap();
         // gone, with a file made again at the name: the only copy goes beside it, never under it or over it.
         std::fs::write(d.join("g"), b"theirs").unwrap();
-        std::fs::write(temp_path(&d.join("g"), ""), b"only g").unwrap();
+        std::fs::write(temp_path(&d.join("g"), "id1"), b"only g").unwrap();
         let mut j = Journal::default();
         j.files.insert(0, entry("a", Step::Copying));
         j.files.insert(1, entry("b", Step::Copied));
@@ -663,14 +663,14 @@ mod tests {
         assert_eq!(got.aside, vec![("id1".to_string(), "g (1)".to_string())]);
         assert_eq!(std::fs::read(d.join("g")).unwrap(), b"theirs");
         assert_eq!(std::fs::read(d.join("g (1)")).unwrap(), b"only g");
-        assert!(!temp_path(&d.join("g"), "").exists());
+        assert!(!temp_path(&d.join("g"), "id1").exists());
         let after = Journal::load(&journal_path(&session, "id1"));
         assert_eq!(after.files.keys().copied().collect::<Vec<_>>(), vec![1, 2]);
         assert_eq!(after.files[&2].step, Step::Copied);
-        assert!(!temp_path(&d.join("a"), "").exists());
+        assert!(!temp_path(&d.join("a"), "id1").exists());
         assert_eq!(std::fs::read(d.join("a")).unwrap(), b"orig");
         assert_eq!(std::fs::read(d.join("e")).unwrap(), b"only");
-        assert!(!temp_path(&d.join("e"), "").exists());
+        assert!(!temp_path(&d.join("e"), "id1").exists());
         // Storage that can't be seen (a card taken out): every entry waits as it was, the only copy included.
         let card = d.join("card");
         let mut j2 = Journal::default();

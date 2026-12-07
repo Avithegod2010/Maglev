@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::takeover::{
-    copy_and_hash, journal_path, put_aside, recover_journal, rename_no_replace, temp_path, unchanged, Entry, Journal,
-    Layout, Source, Stamp, Step, TakeoverFailed, SPACE_MARGIN,
+    claim, copy_and_hash, journal_path, put_aside, recover_journal, rename_no_replace, run_tag, temp_path, unchanged,
+    Entry, Journal, Layout, Source, Stamp, Step, TakeoverFailed, SPACE_MARGIN,
 };
 pub use crate::takeover::ProviderIo;
 use std::sync::atomic::AtomicU64;
@@ -131,13 +131,14 @@ impl MaglevEngine {
         }
         // A run before this one may have stopped past a delete. Its copy is the only one of that file: it goes into
         // place (or beside a file that came back at the name) before anything here is copied.
-        self.keep_aside(id, recover_journal(&mut journal));
+        let tag = run_tag(id);
+        self.keep_aside(id, recover_journal(&mut journal, &tag));
         save(&journal)?;
         // Drops every copy not yet swapped: the originals still hold the bytes.
         let drop_copies = |j: &mut Journal| {
             j.files.retain(|_, e| {
                 if matches!(e.step, Step::Copying | Step::Copied) {
-                    let _ = std::fs::remove_file(temp_path(Path::new(&e.path), ""));
+                    let _ = std::fs::remove_file(temp_path(Path::new(&e.path), &tag));
                     false
                 } else {
                     true
@@ -166,7 +167,7 @@ impl MaglevEngine {
                 // Copied before Android closed Maglev: the copy is complete, and the original is opened only to be
                 // looked at again before it is deleted.
                 foreign.push(i);
-                Source::Own(temp_path(&path, ""))
+                Source::Own(temp_path(&path, &tag))
             } else {
                 match std::fs::metadata(&path) {
                     Ok(m) if m.is_file() && m.len() > 0 => {
@@ -195,6 +196,12 @@ impl MaglevEngine {
             };
             sources.push(src);
         }
+        // Another torrent, or a file link, may be taking over one of these very files: one run per file, or each
+        // would delete what the other still needs.
+        let paths: Vec<String> = foreign.iter().map(|i| plan.dir.join(&plan.layout.files[*i].rel).to_string_lossy().into_owned()).collect();
+        let Some(_claim) = claim(paths) else {
+            return Err(EngineError::new(ErrorCode::InvalidState, "These files are already being checked."));
+        };
         self.meta.lock().update(id, |m| {
             m.takeover = foreign.iter().map(|i| *i as u32).collect();
             m.takeover_failed = None;
@@ -218,7 +225,7 @@ impl MaglevEngine {
                     return Ok(TakeoverEnd::Cancelled);
                 }
                 let real = plan.dir.join(&plan.layout.files[i].rel);
-                let temp = temp_path(&real, "");
+                let temp = temp_path(&real, &tag);
                 let Source::Fd(fd) = &sources[i] else { continue };
                 let stamp = Stamp::of(fd).map_err(|_| EngineError::internal("Couldn't read one of the files."))?;
                 let free = crate::http_dl::driver::free_space(&plan.dir).unwrap_or(u64::MAX);
@@ -270,7 +277,7 @@ impl MaglevEngine {
                 }
                 let Some(entry) = journal.files.get(&key).cloned() else { continue };
                 let real = PathBuf::from(&entry.path);
-                let temp = temp_path(&real, "");
+                let temp = temp_path(&real, &tag);
                 if real.symlink_metadata().is_ok() {
                     // Looked at again: the other app may have changed it since the copy started.
                     // Not opened: the folder grant is gone or the provider failed. That says nothing about the file, so

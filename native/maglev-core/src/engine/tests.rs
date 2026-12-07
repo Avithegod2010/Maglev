@@ -1047,7 +1047,7 @@ fn continue_takes_over_matching_files_and_leaves_the_rest_for_the_question() {
     assert!(can_open_for_write(&dir.join("a.bin")), "now Maglev's own");
     assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![1u8; 16_384]);
     assert_eq!(std::fs::read(dir.join("b.bin")).unwrap(), theirs, "byte for byte as it was");
-    assert!(!crate::takeover::temp_path(&dir.join("a.bin"), "").exists());
+    assert!(!crate::takeover::temp_path(&dir.join("a.bin"), &crate::takeover::run_tag(&id)).exists());
     assert!(!crate::takeover::journal_path(&engine.session_dir, &id).exists());
     let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
     wait_added(&engine, hash).expect("added after the take-over");
@@ -1125,8 +1125,23 @@ fn a_provider_that_fails_on_the_second_look_never_marks_the_file_different() {
     assert_eq!(m.health.as_deref(), Some(HEALTH_FILES_FOREIGN), "still waits for a choice");
     assert!(m.pending.unwrap().foreign_left.is_empty(), "never called different");
     assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![1u8; 16_384]);
-    assert!(!crate::takeover::temp_path(&dir.join("a.bin"), "").exists());
+    assert!(!crate::takeover::temp_path(&dir.join("a.bin"), &crate::takeover::run_tag(&id)).exists());
     assert!(!crate::takeover::journal_path(&engine.session_dir, &id).exists());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Another run (a second torrent, or a file link) is taking over the same file: this one waits, touching nothing.
+#[test]
+fn one_file_is_taken_over_by_one_run_at_a_time() {
+    let (engine, base, id, dir) = add_over_foreign("take-over-shared", &[("a.bin", vec![1u8; 16_384])]);
+    let other = crate::takeover::claim(vec![dir.join("a.bin").to_string_lossy().into_owned()]).unwrap();
+    assert_eq!(engine.take_over(&id, &mut PathIo).unwrap_err().code, ErrorCode::InvalidState);
+    assert!(!can_open_for_write(&dir.join("a.bin")), "still the other app's");
+    assert!(!crate::takeover::temp_path(&dir.join("a.bin"), &crate::takeover::run_tag(&id)).exists());
+    assert!(engine.meta.lock().get(&id).unwrap().takeover.is_empty(), "not shown as checking");
+    drop(other);
+    assert_eq!(engine.take_over(&id, &mut PathIo).unwrap(), TakeoverEnd::Done { taken: 1, different: 0 });
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
