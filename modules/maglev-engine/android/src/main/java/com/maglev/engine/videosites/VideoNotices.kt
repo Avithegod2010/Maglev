@@ -27,8 +27,20 @@ object VideoNotices {
     private const val CH_TRANSFERS = "transfers"
     private const val CH_COMPLETED = "completed"
 
+    /**
+     * The one id every "Added …" confirmation shares, so a new batch replaces the last one instead of leaving another
+     * notice in the shade. It sits outside [idFor]'s band (8000 and up) and the other fixed ids, so it can't collide.
+     */
+    const val ID_ADDED = 4100
+
+    /** How long a plain confirmation stays: it asks for nothing, and the download already shows in Transfers. */
+    const val ADDED_TIMEOUT_MS = 10_000L
+
     /** One notification per queue or job, so its progress, then its result, replace each other in place. */
     fun idFor(workId: String): Int = 8000 + (workId.hashCode() and 0x3FFF)
+
+    /** The result notice's id: the one shared [ID_ADDED] for a plain confirmation, the queue's own otherwise. */
+    fun resultId(queueId: String, allAdded: Boolean): Int = if (allAdded) ID_ADDED else idFor(queueId)
 
     /**
      * True when a job's failure would reach the user: Maglev's notifications are on (POST_NOTIFICATIONS granted on
@@ -107,18 +119,23 @@ object VideoNotices {
         val counts = QueueText.counts(q)
         // An Undo ends with the app's own notice; nothing is posted for it.
         if (q.optString("state") == "undone") return
+        val state = q.optString("state")
+        val allAdded = QueueText.allAdded(state, counts)
         val problem = counts.added < counts.total
-        post(
-            c, idFor(id),
-            NotificationCompat.Builder(c, if (problem) CH_PROBLEMS else CH_COMPLETED)
-                .setSmallIcon(if (problem) android.R.drawable.stat_sys_warning else R.drawable.ic_tile_maglev)
-                .setContentTitle(QueueText.result(q.optString("state"), counts, q.optBoolean("batch")))
-                .setAutoCancel(true)
-                .setCategory(if (problem) NotificationCompat.CATEGORY_ERROR else NotificationCompat.CATEGORY_STATUS)
-                .setContentIntent(open(c, queueRoute(id), idFor(id)))
-                .addAction(0, "Show details", open(c, queueRoute(id), idFor(id) + 1))
-                .build(),
-        )
+        val b = NotificationCompat.Builder(c, if (problem) CH_PROBLEMS else CH_COMPLETED)
+            .setSmallIcon(if (problem) android.R.drawable.stat_sys_warning else R.drawable.ic_tile_maglev)
+            .setContentTitle(QueueText.result(state, counts, q.optBoolean("batch")))
+            .setAutoCancel(true)
+            .setCategory(if (problem) NotificationCompat.CATEGORY_ERROR else NotificationCompat.CATEGORY_STATUS)
+            .setContentIntent(open(c, queueRoute(id), resultId(id, allAdded)))
+            .addAction(0, "Show details", open(c, queueRoute(id), resultId(id, allAdded) + 1))
+        // A notice that only says everything was added is confirmation, not work: it goes by itself, and a later
+        // batch's confirmation takes its place under the same id. A result that needs the user keeps its queue's id.
+        if (allAdded) b.setTimeoutAfter(ADDED_TIMEOUT_MS)
+        post(c, resultId(id, allAdded), b.build())
+        // The confirmation has an id of its own, so the queue's own progress notice has to go by hand. A result that
+        // needs the user keeps the queue's id and replaces that progress in place.
+        if (allAdded) cancel(c, id)
     }
 
     /** A background job's Try again: the service puts the job back to read again. Not exported, so only Maglev sends it. */
@@ -205,4 +222,12 @@ object QueueText {
             "Added ${n.added} of ${n.total}. $couldnt"
         }
     }
+
+    /**
+     * True when the result only confirms the adds: at least one thing was queued and everything got in. "Storage full"
+     * and "Stopped" are never a plain confirmation, even when nothing failed: the user needs to see why the queue
+     * ended. A failed entry, a timeout or a stopped site also leaves [Counts.notAdded] above zero.
+     */
+    fun allAdded(state: String, n: Counts): Boolean =
+        n.total > 0 && n.notAdded == 0 && state != "full" && state != "stopped"
 }
