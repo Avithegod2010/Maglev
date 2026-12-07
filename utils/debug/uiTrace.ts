@@ -23,6 +23,8 @@ export interface UiTraceState {
   focused: string | null;
   /** Labels of the buttons on the open sheets and dialogs, which the debug "sheet" action can press. Short copy only. */
   buttons: string[];
+  /** Labels of the pressable controls on open sheets and dialogs only (a dump fills it; `buttons` then lists every pressable control on screen). */
+  sheetButtons?: string[];
   /** When anything last changed, in ms since 1970. */
   at: number;
 }

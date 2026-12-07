@@ -214,8 +214,9 @@ assert(/WANT_RECEIVER/.test(ci) && /DebugDumpReceiver/.test(ci) && /PR_DEBUG_LEV
   assert(/uiTraceOn\(\) \? uiTrace\(\)\.openSheet/.test(read('utils/overlayTracker.ts')), 'the sheet stack is touched only at level 2');
   assert(/native\?\.setUiTrace\?\.\(json\)/.test(src) && (src.match(/\.setUiTrace\?\.\(/g) || []).length === 1, 'one bridge call, in one place');
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/debug/PrDebugHooks.kt');
-  assert(/fun setUi\(c: Context, json: String\) \{\s*if \(level\(c\) < 2/.test(kt), 'setUi does nothing below level 2');
-  assert(/if \(level\(c\) >= 2\) out\.put\("ui"/.test(kt), 'only level 2 dumps ui');
+  assert(/fun setUi\(c: Context, json: String\) \{\s*if \(level\(c\) < 1/.test(kt), 'setUi does nothing when hooks are off');
+  assert(/if \(level\(c\) >= 1\) out\.put\("ui"/.test(kt), 'the dump carries ui in builds with hooks (a dump asks the app for it at level 1)');
+  assert(/fun setAppSettings\(c: Context, json: String\) \{\s*if \(level\(c\) >= 1/.test(kt), 'app settings are kept only in builds with hooks');
   assert(/fun enabled\(c: Context\): Boolean = level\(c\) >= 1/.test(kt), 'hooks stay on at level 1 and 2');
 }
 

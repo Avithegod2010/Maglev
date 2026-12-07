@@ -1,5 +1,6 @@
 package com.maglev.engine.debug
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -7,6 +8,7 @@ import com.maglev.engine.DebugLogRedactor
 import com.maglev.engine.EngineHost
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -30,6 +32,12 @@ object DebugActions {
     private const val MAX_RESULT_CHARS = 30000
     private const val APP_WAIT_SECS = 120L
     private const val MAX_SHARE_CHARS = 4000
+
+    /** How long an app action waits for Maglev to come to the front before it answers app_not_ready. */
+    private const val FRONT_WAIT_MS = 2500L
+
+    /** How long a dump waits for the app to send a fresh screen state before it writes what it has. */
+    private const val UI_REFRESH_WAIT_MS = 1500L
     private val ID_OK = Regex("[A-Za-z0-9_.-]{1,48}")
 
     /** One catalog line: what an action is called, its arguments, and whether it runs here or in the app. */
@@ -37,17 +45,17 @@ object DebugActions {
 
     /** The JS handlers in utils/debug/debugActions.ts must name exactly the "app" entries (scripts/test-debug-log.js checks). */
     private val catalog = listOf(
-        Entry("open", "route (a path like /settings/network), params? {k:v}; or link (a maglev:// link)", "app", "Go to a screen through the router, or open a maglev:// link the way Android would."),
+        Entry("open", "route (a path like /settings/network), params? {k:v}; or link (a maglev:// link)", "app", "Go to a screen through the router and answer with the route it landed on. Fails with unknown_route for a path no screen has, and with redirected when the app sent you elsewhere (onboarding, for one); the landed route is in result."),
         Entry("add_link", "url, quality? (a height like 720, or audio), parts? (1, 2, 4, 8, 16 or 32), folder? (a path), start? (default true)", "app", "Add a link through the Add a link screen: read it, set the options, press Start."),
         Entry("add_links", "urls [..], review? (stop at the review list), quality?, paused?", "app", "Add several links through Add multiple links and its review list."),
-        Entry("add_torrent", "source (magnet, .torrent link or file path), start? (default true)", "app", "Open Add torrent with the source and press its start button."),
+        Entry("add_torrent", "source (magnet, .torrent link or file path), start? (default true), anyway? (press Add anyway when the screen offers it, for a duplicate or a magnet with no metadata yet)", "app", "Open Add torrent with the source and press its start button. A torrent the app starts by itself (Add without asking) counts as started."),
         Entry("share_text", "text", "native", "Send text to Maglev's share entry, as a share from another app does."),
-        Entry("set_setting", "key (a dotted path in the settings store, like appearance.theme), value", "app", "Change one setting that exists in the settings store; unknown keys are refused."),
+        Entry("set_setting", "key (a dotted path in the settings store, like appearance.theme; browser.<pref> for a browser pref like browser.privateBrowsing; tabs.<tab> for a tab, like tabs.browse), value", "app", "Change one setting that exists in the settings, browser prefs or tab prefs; unknown keys are refused. The dump's appSettings section shows the current values."),
         Entry("transfer", "id (from the dump), op (pause|resume|remove|remove_keep_files|retry)", "app", "Act on one torrent or link download the way its row does."),
-        Entry("undo", "none", "app", "Press the Undo on the notice or bar that offers it now."),
+        Entry("undo", "none", "app", "Press the Undo on the notice or bar that offers it. Waits up to 3 s for it to show, so it can follow add_links at once."),
         Entry("stop_maglev", "none", "native", "Settings > Stop Maglev, without the dialog."),
         Entry("sheet", "button (the label of a button on the open sheet or dialog)", "app", "Press a named button of the sheet or dialog that is open now."),
-        Entry("press", "button (the label of a button or a settings row on the screen)", "app", "Press a named button or row, as a tap would."),
+        Entry("press", "button (a label: the visible text or the accessibility label of a button, icon button, switch row, tab or settings row; the whole label, or a prefix that only one control has)", "app", "Press a named control as a tap would. A switch row is toggled and the answer says what it was. A label that is not found, or a prefix that fits several, fails and lists what is pressable."),
         Entry("back", "none", "app", "Go back one screen."),
         Entry("list_actions", "none", "native", "This list."),
     )
@@ -62,9 +70,53 @@ object DebugActions {
     @Volatile
     var toApp: ((Map<String, Any?>) -> Unit)? = null
 
+    /** Asks JS for a fresh screen state (a dump calls it), set by [MaglevDebugModule] like [toApp]. */
+    @Volatile
+    var refreshApp: (() -> Unit)? = null
+
     /** True once the JS handler is listening. Reset when the module goes away. */
     @Volatile
     var appReady = false
+
+    @Volatile
+    private var refreshLatch: CountDownLatch? = null
+
+    /**
+     * Asks the app for its screen state and waits a moment for it, so a dump shows the screen as it is now and not as it
+     * was at the last action. Gives up quietly: the dump then carries the state the app sent last. Never on the main thread.
+     */
+    fun refreshUi() {
+        val ask = refreshApp ?: return
+        if (!appReady) return
+        val latch = CountDownLatch(1)
+        refreshLatch = latch
+        try {
+            ask()
+            latch.await(UI_REFRESH_WAIT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {
+            // A dump must not fail because the app did not answer.
+        } finally {
+            if (refreshLatch === latch) refreshLatch = null
+        }
+    }
+
+    /** The app has sent its last part of a fresh state. */
+    fun uiRefreshed() {
+        refreshLatch?.countDown()
+    }
+
+    /**
+     * True when Maglev has a screen the user can see (foreground or visible). A background process still runs its
+     * engine service, but its JS side is throttled and an action sent to it would hang until the timeout.
+     */
+    private fun inFront(c: Context): Boolean = try {
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+            info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+    } catch (_: Throwable) {
+        true
+    }
 
     /**
      * Called by the receiver on the main thread. Everything runs on a worker (an answer file is written, and the saved
@@ -109,6 +161,12 @@ object DebugActions {
         val send = toApp
         if (send == null || !appReady) {
             return finish(c, id, name, false, "app_not_ready: the Maglev app is not running or its screens have not started; open the app and send it again", null)
+        }
+        // A cold start or a screen that has just come up needs a moment; after that a background app answers at once, not in 120 s.
+        val frontBy = System.currentTimeMillis() + FRONT_WAIT_MS
+        while (!inFront(c) && System.currentTimeMillis() < frontBy) Thread.sleep(100)
+        if (!inFront(c)) {
+            return finish(c, id, name, false, "app_not_ready: Maglev is in the background or the screen is off; bring it to the front (adb shell monkey -p " + c.packageName + " -c android.intent.category.LAUNCHER 1) and send it again", null)
         }
         val timeout = timers.schedule(Runnable {
             if (running.remove(id) != null) finish(c, id, name, false, "app_no_answer: the app did not answer in $APP_WAIT_SECS s", null)

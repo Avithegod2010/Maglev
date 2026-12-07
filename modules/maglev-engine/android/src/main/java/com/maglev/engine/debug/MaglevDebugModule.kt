@@ -16,19 +16,29 @@ class MaglevDebugModule : Module() {
         Name("MaglevDebug")
 
         // A debug action for the app (see DebugActions). JS listens only in pull request builds.
-        Events("debugAction")
-        OnCreate { DebugActions.toApp = { body -> sendEvent("debugAction", body) } }
+        // debugUiRefresh: a dump asks JS for the screen state as it is now.
+        Events("debugAction", "debugUiRefresh")
+        OnCreate {
+            DebugActions.toApp = { body -> sendEvent("debugAction", body) }
+            DebugActions.refreshApp = { sendEvent("debugUiRefresh", emptyMap<String, Any?>()) }
+        }
         OnDestroy {
             DebugActions.toApp = null
+            DebugActions.refreshApp = null
             DebugActions.appReady = false
         }
 
         // How much debugging this build carries (see PrDebugHooks.level): 0 in the released app. JS reads it once.
         Function("debugLevel") { context?.let { PrDebugHooks.level(it) } ?: 0 }
 
-        // Level 2 only: JS sends the screen state, and PrDebugHooks drops it at any other level.
+        // JS sends the screen state (on every change at level 2, when a dump asks at level 1); PrDebugHooks drops it at level 0.
         Function("setUiTrace") { json: String ->
             context?.let { PrDebugHooks.setUi(it, json) }
+        }
+
+        // JS sends its settings after a dump asked for the state; this also lets the waiting dump go on.
+        Function("setAppSettings") { json: String ->
+            context?.let { PrDebugHooks.setAppSettings(it, json) }
         }
 
         // JS says its action handler is listening, so a debug action is not sent into nothing.

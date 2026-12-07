@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion } from '../../constants/theme';
 import { animateTo, useReduceMotion } from '../motion';
 import { haptic } from '../../constants/haptics';
+import { useDebugSwitch } from '../../utils/debug/debugControls';
 
 export interface ToggleProps {
   value: boolean;
@@ -23,6 +24,7 @@ export function Toggle({ value, onValueChange, accessibilityLabel, disabled = fa
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const reduce = useReduceMotion();
   const x = useRef(new Animated.Value(value ? 1 : 0)).current;
+  useDebugSwitch(accessibilityLabel, value, onValueChange, disabled);
 
   useEffect(() => {
     animateTo(x, value ? 1 : 0, motion.duration.fast, reduce);

@@ -26,13 +26,15 @@ import org.json.JSONObject
  * does nothing.
  *
  * How much a build carries is its level, chosen by a label on the pull request: 0 none, 1 the state dump and WebView
- * inspection (the marker alone), 2 also the screen and open sheets (the level meta-data below).
+ * inspection and a screen state sent when a dump asks (the marker alone), 2 also a screen state kept up to date with the
+ * open sheets (the level meta-data below).
  */
 object PrDebugHooks {
     private const val TAG = "MaglevDebug"
     private const val MARKER = "com.maglev.engine.PR_DEBUG_HOOKS"
     private const val LEVEL = "com.maglev.engine.PR_DEBUG_LEVEL"
-    private const val MAX_UI_CHARS = 4000
+    private const val MAX_UI_CHARS = 6000
+    private const val MAX_APP_SETTINGS_CHARS = 20000
     private const val MAX_ERROR_LINES = 40
     private const val MAX_FOUND = 100
 
@@ -55,16 +57,21 @@ object PrDebugHooks {
         if (c != null && enabled(c)) Log.i("MaglevStop", msg)
     }
 
-    /** The screen state JS last sent (level 2 only), as JSON text. */
+    /** The screen state JS last sent, as JSON text. */
     @Volatile
     private var ui: String? = null
 
+    /** The app's own settings JS last sent (plain values only), as JSON text. */
+    @Volatile
+    private var appSettings: String? = null
+
     /**
-     * Keeps the screen state the app reports: the route, open sheets, keyboard and focused field. Does nothing below
-     * level 2, and JS does not call it there. Only objects of limited size are kept, and the dump cleans the text again.
+     * Keeps the screen state the app reports: the route, open sheets, keyboard, focused field and pressable buttons.
+     * At level 2 JS sends it on every change; at level 1 only when a dump asks. Only objects of limited size are kept,
+     * and the dump cleans the text again.
      */
     fun setUi(c: Context, json: String) {
-        if (level(c) < 2 || json.length > MAX_UI_CHARS) return
+        if (level(c) < 1 || json.length > MAX_UI_CHARS) return
         try {
             val o = JSONObject(json)
             ui = o.toString()
@@ -73,6 +80,21 @@ object PrDebugHooks {
         } catch (_: Exception) {
             Log.w(TAG, "ui state ignored")
         }
+    }
+
+    /**
+     * Keeps the app settings JS reports (the settings store, browser prefs and tab prefs, plain values only) and tells a
+     * waiting dump the state is complete. JS sends this last, after the screen state.
+     */
+    fun setAppSettings(c: Context, json: String) {
+        if (level(c) >= 1 && json.length <= MAX_APP_SETTINGS_CHARS) {
+            try {
+                appSettings = JSONObject(json).toString()
+            } catch (_: Exception) {
+                Log.w(TAG, "app settings ignored")
+            }
+        }
+        DebugActions.uiRefreshed()
     }
 
     /**
@@ -98,6 +120,8 @@ object PrDebugHooks {
         val dir = File(c.getExternalFilesDir(null) ?: return null, "debug")
         if (!dir.isDirectory && !dir.mkdirs()) return null
         val file = File(dir, "state.json")
+        // The screen state would otherwise be as old as the last action or route change; ask the app for it now.
+        DebugActions.refreshUi()
         val text = dump(c).toString(2)
         file.writeText(text, Charsets.UTF_8)
         Log.i(TAG, summary(text))
@@ -134,11 +158,12 @@ object PrDebugHooks {
         out.put("boost", section { EngineHost.boostStatus() })
         out.put("network", section { EngineHost.networkState() })
         out.put("settings", section { settings() })
+        if (level(c) >= 1) out.put("appSettings", section { appSettings?.let { JSONObject(it) } })
         out.put("browser", section { browser() })
         out.put("channels", section { channels(c) })
         out.put("notifications", section { notifications(c) })
         out.put("recentErrors", JSONArray(recentErrors()))
-        if (level(c) >= 2) out.put("ui", section { ui?.let { JSONObject(it) } })
+        if (level(c) >= 1) out.put("ui", section { ui?.let { JSONObject(it) } })
         // A saved debrid key is removed by its exact text too, wherever it ended up.
         val secrets = try {
             com.maglev.engine.debrid.DebridTokenStore.usableKeys(c).values
