@@ -1146,6 +1146,35 @@ fn one_file_is_taken_over_by_one_run_at_a_time() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// The last look at the original and its delete follow each other with nothing saved between: the journal already says
+// "deleting" when the original is looked at, so Android closing Maglev in between sends start-up to look again.
+#[test]
+fn the_journal_says_deleting_before_the_last_look() {
+    struct Watch {
+        journal: std::path::PathBuf,
+        opens: u32,
+        seen: Option<crate::takeover::Step>,
+    }
+    impl ProviderIo for Watch {
+        fn open(&mut self, path: &str) -> Option<std::fs::File> {
+            self.opens += 1;
+            if self.opens == 2 {
+                self.seen = crate::takeover::Journal::load(&self.journal).files.get(&0).map(|e| e.step);
+            }
+            std::fs::File::open(path).ok()
+        }
+        fn delete(&mut self, path: &str) -> bool {
+            std::fs::remove_file(path).is_ok()
+        }
+    }
+    let (engine, base, id, _dir) = add_over_foreign("take-over-order", &[("a.bin", vec![1u8; 16_384])]);
+    let mut io = Watch { journal: crate::takeover::journal_path(&engine.session_dir, &id), opens: 0, seen: None };
+    assert_eq!(engine.take_over(&id, &mut io).unwrap(), TakeoverEnd::Done { taken: 1, different: 0 });
+    assert_eq!(io.seen, Some(crate::takeover::Step::Deleting));
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // No access through the provider: nothing changes and the sheet can say why.
 #[test]
 fn continue_without_access_changes_nothing() {

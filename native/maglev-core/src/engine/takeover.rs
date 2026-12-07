@@ -279,10 +279,20 @@ impl MaglevEngine {
                 let real = PathBuf::from(&entry.path);
                 let temp = temp_path(&real, &tag);
                 if real.symlink_metadata().is_ok() {
+                    // `deleting` is saved before the look, so the look and the delete follow each other with no save
+                    // between. Android closing Maglev anywhere here leaves `deleting` with the original there, which
+                    // start-up turns back into `copied`: the original is looked at again before any delete.
+                    if let Some(e) = journal.files.get_mut(&key) {
+                        e.step = Step::Deleting;
+                    }
+                    save(&journal)?;
                     // Looked at again: the other app may have changed it since the copy started.
                     // Not opened: the folder grant is gone or the provider failed. That says nothing about the file, so
                     // it is never called different; the run stops as "No access" and the copies go.
                     let Some(fresh) = io.open(&entry.path) else {
+                        if let Some(e) = journal.files.get_mut(&key) {
+                            e.step = Step::Copied;
+                        }
                         drop_copies(&mut journal);
                         return Ok(TakeoverEnd::Failed(TakeoverFailed::new("access", 0)));
                     };
@@ -298,10 +308,6 @@ impl MaglevEngine {
                         }
                         continue;
                     }
-                    if let Some(e) = journal.files.get_mut(&key) {
-                        e.step = Step::Deleting;
-                    }
-                    save(&journal)?;
                     // The provider's answer alone isn't trusted (it says yes for a file it couldn't find): the name is
                     // looked at again. The copy is dropped only while the file there still is the one it copied; a
                     // different file there means the original went and another came back, and the copy is the only one.

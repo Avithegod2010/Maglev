@@ -81,7 +81,8 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 
 ## What the model leaves out
 
-- The journal has one more step than the model: `deleting`, written just before the delete through the provider. On start, `deleting` with the original still there goes back to `copied` (the delete may not have happened, so the original is looked at again first); with the original gone it is `gone`. The model's `SwapOut` is the delete and its `gone` record as one step.
+- The journal has one more step than the model: `deleting`, written before the last look at the original, so the look (`unchanged`) and the delete through the provider follow each other with no save between. On start, `deleting` with the original still there goes back to `copied` (the delete may not have happened, so the original is looked at again first); with the original gone it is `gone`. The model's `SwapOut` is the look, the delete and the `gone` record as one step.
+- The gap that is left: between the look and the provider's delete (one provider call), the other app can still write the file, and those new bytes would be deleted. The document provider has no "delete only if unchanged", so the code can only keep that window as short as it is; the model treats look and delete as one step and doesn't show it.
 - A file the other app changed between its copy and its delete is copied again up to twice, then left as it is and asked about; the model reads it again without a limit.
 - The provider failing to open a file (the grant taken back, the provider busy) is not modelled: it stops the run as "No access" and drops every copy whose original is still there, the same end as `YouStopCheck`. It is never read as the file having changed, so a matching file is never left out as different.
 
