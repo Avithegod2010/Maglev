@@ -3,8 +3,8 @@
  * streak card's flag and the fire it draws. No React. Every figure comes from stats rows; unknown stays unknown.
  */
 import { fmtSize, periodPhrase } from './format.ts';
-import { rangeHolds, type RangeStats, type StatsRange } from './insights.ts';
-import { dayNumber } from './time.ts';
+import { rangeHolds, stepRange, type RangeStats, type StatsRange } from './insights.ts';
+import { dayNumber, partsOf as partsOfDay } from './time.ts';
 import type { DailyRow } from './types.ts';
 import { zeroDay } from './types.ts';
 import type { LiveCounts } from './recorder.ts';
@@ -83,6 +83,28 @@ export function vsLastWeek(daily: readonly DailyRow[], range: StatsRange, today:
   return { dir: diff > 0 ? 'up' : 'down', bytes, text: `${fmtSize(bytes)} ${diff > 0 ? 'more' : 'less'} than ${tail}` };
 }
 
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * Month and year ranges against the one before, the same rule as the week. While the range is open it compares the same number of
+ * days ("so far"). Null when the previous range has no bytes. `all` never compares; it says "Since <first day>" in the screen.
+ */
+export function vsPrevious(daily: readonly DailyRow[], range: StatsRange, today: number): VsLast | null {
+  if (range.kind === 'week') return vsLastWeek(daily, range, today);
+  const prev = stepBack(range);
+  if (sumDays(daily, prev.start, prev.end) <= 0) return null;
+  const open = rangeHolds(range, today);
+  const span = open ? today - range.start : range.end - range.start;
+  const now = sumDays(daily, range.start, range.start + span);
+  const before = sumDays(daily, prev.start, Math.min(prev.end, prev.start + span));
+  const p = partsOfDay(prev.start);
+  const what = range.kind === 'month' ? MONTH_NAMES[p.m] : String(p.y);
+  const diff = now - before;
+  if (diff === 0) return { dir: 'same', bytes: 0, text: `Same as ${what}${open ? ' so far' : ''}` };
+  const bytes = Math.abs(diff);
+  return { dir: diff > 0 ? 'up' : 'down', bytes, text: `${fmtSize(bytes)} ${diff > 0 ? 'more' : 'less'} than ${what}${open ? ' so far' : ''}` };
+}
+
 /** Adds what the recorder has counted but not written yet to the stored rows, so today moves while a download runs. */
 export function mergeLive(daily: readonly DailyRow[], live: LiveCounts): DailyRow[] {
   const keys = Object.keys(live.days);
@@ -97,3 +119,5 @@ export function mergeLive(daily: readonly DailyRow[], live: LiveCounts): DailyRo
   }
   return [...by.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
 }
+
+const stepBack = (r: StatsRange): StatsRange => stepRange(r, -1);

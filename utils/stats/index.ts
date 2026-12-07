@@ -7,6 +7,7 @@ import { openStatsDb } from './db.ts';
 import { getStatsPrefs } from './prefs.ts';
 import { createRecorder, type LiveCounts } from './recorder.ts';
 import { originTags } from './sourceStore.ts';
+import { AppState } from 'react-native';
 import { attachBlockerStore } from './blocker.ts';
 import { rememberSnapshots } from './derive.ts';
 import { createStatsStore, type StatsStore } from './store.ts';
@@ -14,6 +15,7 @@ import { createStatsStore, type StatsStore } from './store.ts';
 let storePromise: Promise<StatsStore> | null = null;
 let recorder: ReturnType<typeof createRecorder> | null = null;
 let lastDownloads: DownloadSnapshot[] | null = null;
+let lastTorrents: Snapshot[] = [];
 const removedIds = new Set<string>();
 /** True once a stale baseline was cleared while Stats are off, so the check runs once. */
 let offCleared = false;
@@ -46,7 +48,8 @@ export function getStatsStore(): Promise<StatsStore> {
       .then(async (db) => {
         const store = createStatsStore(db, getStatsPrefs);
         attachBlockerStore(store);
-        void store.foldOld(Date.now()).catch(() => {});
+        // Rollup first, then the milestone check, so a month folded now is already in the parts the check reads.
+        void store.foldOld(Date.now()).then(() => store.checkMilestones(Date.now())).catch(() => {});
         return store;
       })
       .catch((e) => {
@@ -63,6 +66,7 @@ export function getStatsStore(): Promise<StatsStore> {
  */
 export async function recordSnapshot(torrents: readonly Snapshot[], downloads?: readonly DownloadSnapshot[]): Promise<void> {
   try {
+    lastTorrents = [...torrents];
     if (downloads) lastDownloads = [...downloads];
     if (!lastDownloads) return;
     rememberSnapshots(torrents, lastDownloads);
@@ -89,4 +93,33 @@ export async function recordSnapshot(torrents: readonly Snapshot[], downloads?: 
   } catch {
     // Stats never break the transfer list.
   }
+}
+
+/** The rollup when the local month has changed since the last one. Call when the app comes back to the foreground. Never throws. */
+export async function rollupIfDue(): Promise<void> {
+  try {
+    const store = await getStatsStore();
+    if (await store.foldDue(Date.now())) await store.foldOld(Date.now());
+  } catch {
+    // The next foreground try runs it again.
+  }
+}
+
+/** Starts the foreground rollup check. Returns the stop function. */
+export function watchRollup(): () => void {
+  const sub = AppState.addEventListener('change', (next) => {
+    if (next === 'active') void rollupIfDue();
+  });
+  return () => sub.remove();
+}
+
+/**
+ * Forget history: deletes every stats row, day, month, record and milestone, and the remembered origins. Downloaded files and the
+ * transfer list are untouched. Goes through the recorder's queue when there is one.
+ */
+export async function forgetHistory(): Promise<void> {
+  const store = await getStatsStore();
+  if (recorder) await recorder.forget(lastDownloads ? lastTorrents : null, lastDownloads);
+  else await store.forget(null);
+  originTags.clear();
 }
