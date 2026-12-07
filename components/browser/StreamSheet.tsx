@@ -21,6 +21,7 @@ import { pageUrlOption } from './pageUrlOption';
 import { audioLabel, buildSelection, defaultAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
+import { browserTag, statsOption } from '../../utils/stats/tag';
 
 type Phase = 'probing' | 'ready' | 'error' | 'adding';
 
@@ -172,6 +173,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     const res = await startDownload(startUrl, {
       headers,
       ...pageUrlOption(it.pageUrl || pageUrl),
+      ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
       ...(clean ? { name: clean } : {}),
       ...(folder ? { folder } : {}),
       sort: !folder && sortEnabled,

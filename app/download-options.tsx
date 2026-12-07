@@ -20,6 +20,8 @@ import { effectiveLanguages } from '../utils/subtitles/prefs';
 import { isPlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { useBrowserPrefs } from '../utils/prefs/browser';
+import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
+import { photoFormatOf } from '../utils/stats/media';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
 import { isSignInCode, openSignInTab, startFailureText } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
@@ -440,7 +442,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     const all = activeMode === 'all';
     if (!all && photos.length === 1) {
       const p = photoPicks[0];
-      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, name: `${base}.${p.ext}`, ...folder });
+      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, name: `${base}.${p.ext}`, ...folder, ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined }) });
       if (res.ok) {
         haptic('commit');
         router.dismissTo('/');
@@ -531,6 +533,12 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           headers: engineHeaders(picked.video),
           pageUrl: url,
           fromRead: true,
+          // Sound saves say how they were saved; a picture save says its height. Kept for the Stats screen.
+          ...statsOption({
+            via: 'video',
+            format: activeMode === 'audio' ? audioFormatOf(convertTo, !(audioFormat === 'm4a' || audioSave?.extractAudio || picked.extractAudio), outExt) : videoFormat(picked.height),
+            durationSec: durationSec ?? undefined,
+          }),
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
           ...(folderPath ? { folder: folderPath } : {}),
         };

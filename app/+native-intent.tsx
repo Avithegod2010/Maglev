@@ -19,7 +19,8 @@ import { isSafeShareId } from '../utils/linkBatch';
 const ADD_ROUTE = '/add-torrent';
 
 function addRoute(source: string): string {
-  return `${ADD_ROUTE}?source=${encodeURIComponent(source)}`;
+  // Everything routed here came in through Android's share or open-with, so Stats files it under "Shared to Maglev".
+  return `${ADD_ROUTE}?source=${encodeURIComponent(source)}&from=share`;
 }
 
 function isTorrentLocation(url: string): boolean {
