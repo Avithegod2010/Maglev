@@ -259,6 +259,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('HDR: a picture with no sound to join lists nothing', hdrNoSound.options.length === 0);
   check('HDR: the same rule is in Kotlin: only profile 0 8-bit and profile 2 10-bit VP9 are joined', /fun vp9Joinable\(profile: Int, bitDepth: Int\): Boolean =\s+\(profile == 0 && bitDepth == 8\) \|\| \(profile == 2 && bitDepth == 10\)/.test(kJoin) && /COLOR_TRANSFER_ST2084/.test(kJoin));
   check('HDR: the Kotlin Quick-card list stays SDR-only (it never offers an HDR row)', /Option\(\s*"\$\{str\(video\.f, "format_id"\)/.test(kInfo) && /if \(range\.isNotEmpty\(\) && range != "SDR"\) return false/.test(kInfo));
+  check('Add a link starts on the Video quality setting, not on the tallest row', /defaultVideoOption\(info\.options, streamQualityRef\.current\)/.test(fs.readFileSync(path.join(__dirname, '..', 'app', 'add-download.tsx'), 'utf8')));
   check('the quality setting still caps the pick when 2160p is listed', defaultVideoOption(yt.options, '1080').height === 1080 && defaultVideoOption(yt.options, '2160').height === 2160);
   check('a picture only joins with AAC: a video with only Opus sound lists no joined rows', V.buildVideoSiteInfo({ formats: [opusOnly, ytf('a', 'avc1.640028', 1080, 3000)] }).options.every((o) => !o.audio));
   const subs = V.buildVideoSiteInfo({ ...dubbed, subtitles: { en: ['vtt'], fr: ['vtt'] }, automatic_captions: { es: ['vtt'] } });

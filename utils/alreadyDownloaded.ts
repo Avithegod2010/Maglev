@@ -25,7 +25,7 @@ export function linkKey(url: string): string {
  * The finished download whose page or link is the one being added, or null. A download keeps the page it came from
  * (a video page) or its own link without the query; the second only counts when the link being added has no query either.
  */
-export function findFinishedDownload(link: string, downloads: readonly DownloadSnapshot[]): DownloadSnapshot | null {
+export function findFinishedDownload<T extends Pick<DownloadSnapshot, 'state' | 'pageUrl' | 'urlDisplay'>>(link: string, downloads: readonly T[]): T | null {
   const key = linkKey(link);
   if (!key) return null;
   const hasQuery = key.includes('?');

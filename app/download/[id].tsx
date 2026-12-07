@@ -42,7 +42,7 @@ import { useFlowClock } from '../../components/transfers/useStatusOpts';
 import { useSettings } from '../../context/SettingsContext';
 import { WhyHeld } from '../../components/transfers/WhyHeld';
 import { TimeRows } from '../../components/detail/TimeRows';
-import { DownloadStats } from '../../components/transfers/DownloadStats';
+import { DownloadStats, OneConnectionNote } from '../../components/transfers/DownloadStats';
 import { useDownloadActions } from '../../components/transfers/useDownloadActions';
 import { SubtitleSheet } from '../../components/subtitles/SubtitleSheet';
 import { SubtitlesRow } from '../../components/subtitles/SubtitlesRow';
@@ -539,7 +539,11 @@ export default function DownloadScreen() {
         <View style={styles.block}>
           <DownloadStats download={d} />
         </View>
-      ) : null}
+      ) : (
+        <View style={styles.block}>
+          <OneConnectionNote boostOff={d.boostOff} />
+        </View>
+      )}
 
       {/* Rows */}
       <View style={[styles.block, styles.stack]}>

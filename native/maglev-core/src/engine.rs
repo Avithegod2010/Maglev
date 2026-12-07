@@ -933,7 +933,7 @@ impl MaglevEngine {
         crate::meta::sweep_stale_tmp(&session_dir, std::time::Duration::from_secs(24 * 60 * 60));
         // A take-over of another app's files cut short by Android: a copy whose original is already deleted is renamed
         // into place before librqbit restores anything, and a half-written copy is deleted (its original is untouched).
-        crate::takeover::recover(&session_dir);
+        let recovered = crate::takeover::recover(&session_dir);
         // Boost's mobile data count lives next to the session; read before any download may spend from it.
         crate::boost::init(&session_dir);
         let mut meta = MetaStore::load(&session_dir);
@@ -960,6 +960,9 @@ impl MaglevEngine {
         };
         meta.data.config = Some(cfg.clone());
         sweep_held_torrents(&session_dir, &meta);
+        for (id, name) in &recovered.aside {
+            meta.update(id, |m| m.kept_aside.push(name.clone()));
+        }
         // Files deleted while Maglev was closed: the torrent stops in Needs your choice, and librqbit is told
         // not to make the files again when it restores the session.
         let mut hold: HashSet<Id20> = HashSet::new();

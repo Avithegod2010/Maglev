@@ -1110,6 +1110,7 @@ impl MaglevEngine {
                 self.meta.lock().update(&id, |m| {
                     m.health = None;
                     m.mismatch.clear();
+                    m.kept_aside.clear();
                     // The planner paused it under this tag; clearing the tag lets it queue again.
                     if m.paused_by.as_deref() == Some(HEALTH_FILES_MISMATCH) {
                         m.paused_by = None;

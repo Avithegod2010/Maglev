@@ -84,6 +84,9 @@ pub struct Snapshot {
     pub taking_over: bool,
     /// Why the last take-over stopped, while the torrent waits again: the "Can't use these files" sheet.
     pub take_over_failed: Option<crate::takeover::TakeoverFailed>,
+    /// Names Maglev's copies were saved under because a file came back at their own name during a take-over: the
+    /// question about that file says so.
+    pub kept_aside: Vec<String>,
     /// True when some of its files were already on disk when it was added, false when none were, null until that
     /// is known. Removing a batch's add with its files is safe only on false: the files were all written since.
     pub files_were_there: Option<bool>,

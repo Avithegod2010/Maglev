@@ -138,6 +138,10 @@ pub struct TorrentMeta {
     /// Why the last take-over stopped, for the "Can't use these files" sheet. Cleared by the next one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takeover_failed: Option<crate::takeover::TakeoverFailed>,
+    /// Names Maglev's copies were saved under when a file came back at their own name during a take-over, so the
+    /// question about that file can say where Maglev's copy is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_aside: Vec<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

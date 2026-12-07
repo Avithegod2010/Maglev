@@ -31,6 +31,11 @@ object PrDebugHooks {
     private const val MAX_ERROR_LINES = 40
     private const val MAX_FOUND = 100
 
+    /** One line per step of Stop Maglev, under its own tag, in pull request builds only. */
+    fun stopLog(c: Context?, msg: String) {
+        if (c != null && enabled(c)) Log.i("MaglevStop", msg)
+    }
+
     /** True only in a pull request build: the manifest carries the marker. */
     fun enabled(c: Context): Boolean = try {
         val info = c.packageManager.getApplicationInfo(c.packageName, PackageManager.GET_META_DATA)

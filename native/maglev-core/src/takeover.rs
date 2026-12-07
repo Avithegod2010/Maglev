@@ -4,7 +4,8 @@
 //! opened, so librqbit can't read it. Once the user has allowed the folder, Kotlin opens each such file read-only
 //! through the document provider and hands the descriptor here. The bytes are copied into a temporary file Maglev
 //! owns (`.<name>.maglev-take`) while the torrent's pieces are hashed, reading across file ends in torrent order so a
-//! piece shared by two files is checked whole. A file with at least one matching piece is swapped in: the original is
+//! piece shared by two files is checked whole. A file most of whose checked pieces match (pieces of only zeros don't
+//! count) is swapped in: the original is
 //! looked at again (size, date, first and last MiB), deleted through the provider, and the copy renamed to the real
 //! name without replacing anything. A file with nothing checkable stays as it is and is asked about.
 //!
@@ -37,10 +38,46 @@ pub trait ProviderIo {
     fn delete(&mut self, path: &str) -> bool;
 }
 
-/// The temporary copy of `real`: a hidden file next to it.
-pub fn temp_path(real: &Path) -> PathBuf {
+/// The temporary copy of `real` for the run tagged `tag` (from its download or torrent id, so two runs never share
+/// one): a hidden file next to it.
+pub fn temp_path(real: &Path, tag: &str) -> PathBuf {
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    real.with_file_name(format!(".{name}{TEMP_SUFFIX}"))
+    let tag = if tag.is_empty() { String::new() } else { format!(".{tag}") };
+    real.with_file_name(format!(".{name}{tag}{TEMP_SUFFIX}"))
+}
+
+/// A short tag for temporary names from a download or torrent id: its last 10 letters and digits, enough to tell
+/// runs apart without making a long file name longer.
+pub fn run_tag(id: &str) -> String {
+    let chars: Vec<char> = id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    chars[chars.len().saturating_sub(10)..].iter().collect()
+}
+
+/// Ids and real paths a take-over is working on, across every run in this process.
+static BUSY: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Holds keys in `BUSY` until dropped.
+#[derive(Debug)]
+pub struct Claim(Vec<String>);
+
+/// Claims every key, or none when one is already claimed: two runs on one file would each delete what the other
+/// still needs.
+pub fn claim(keys: Vec<String>) -> Option<Claim> {
+    let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    if keys.iter().any(|k| busy.contains(k)) {
+        return None;
+    }
+    busy.extend(keys.iter().cloned());
+    Some(Claim(keys))
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        for k in &self.0 {
+            busy.remove(k);
+        }
+    }
 }
 
 /// One file of the torrent, in torrent order.
@@ -156,10 +193,18 @@ pub fn piece_ok(layout: &Layout, sources: &[Source], p: usize, buf: &mut Vec<u8>
 /// What copying one file found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CopyResult {
-    /// Pieces touching the file that hashed right.
+    /// Pieces touching the file that hashed right. Pieces of only zeros are counted in neither field.
     pub good: u32,
     /// Pieces touching the file that could be checked at all.
     pub checked: u32,
+}
+
+impl CopyResult {
+    /// The file is the torrent's: most of its checked pieces match. One matching piece among many wrong ones is a
+    /// different file that happens to share a piece (a common intro, a run of the same bytes), not this one.
+    pub fn is_match(&self) -> bool {
+        self.good > 0 && self.good * 2 > self.checked
+    }
 }
 
 /// Copies file `index` (its source must be `Source::Fd`) into `temp`, hashing the pieces it holds. `progress` gets the
@@ -177,7 +222,9 @@ pub fn copy_and_hash(
     };
     let f = &layout.files[index];
     let size = src.metadata()?.len().min(f.len);
-    let out = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(temp)?;
+    // Never opened over a file already there: a copy at this name may be the only one of a file whose original is
+    // deleted, and truncating it would lose that file.
+    let out = std::fs::OpenOptions::new().write(true).create_new(true).open(temp)?;
     let mut result = CopyResult::default();
     let mut buf = Vec::new();
     let mut piece = Vec::new();
@@ -196,12 +243,15 @@ pub fn copy_and_hash(
         out.write_all_at(&buf, a - f.offset)?;
         // A piece that lies wholly in what was just read is hashed from it. One that reaches into another file, or
         // past what is on disk, is read whole from every file it touches.
-        let verdict = if a == ps && b == pe {
-            Some(layout.hashes.get(p) == Some(&sha1(&buf)))
+        let (verdict, blank) = if a == ps && b == pe {
+            (Some(layout.hashes.get(p) == Some(&sha1(&buf))), buf.iter().all(|x| *x == 0))
         } else {
-            piece_ok(layout, sources, p, &mut piece)
+            let v = piece_ok(layout, sources, p, &mut piece);
+            (v, piece.iter().all(|x| *x == 0))
         };
-        if let Some(ok) = verdict {
+        // A piece of only zeros says nothing: a file another app made and never filled holds exactly that, and it
+        // matches any torrent whose piece is zeros too.
+        if let (Some(ok), false) = (verdict, blank) {
             result.checked += 1;
             result.good += u32::from(ok);
         }
@@ -271,6 +321,24 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
         Err(_) if to.symlink_metadata().is_err() => std::fs::rename(from, to),
         Err(_) => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
     }
+}
+
+/// Puts a complete copy whose original is deleted beside a file that came back at the real name: renamed to the first
+/// free name like `A (1).mkv`, never over anything. Returns the new path.
+pub fn put_aside(temp: &Path, real: &Path) -> io::Result<PathBuf> {
+    let dir = real.parent().ok_or_else(|| io::Error::other("no folder"))?;
+    let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // Another app may take the free name between the look and the rename; the rename never replaces, so look again.
+    for _ in 0..5 {
+        let free = crate::http_dl::content_disposition::unique_name(&name, |n| dir.join(n).symlink_metadata().is_ok());
+        let to = dir.join(free);
+        match rename_no_replace(temp, &to) {
+            Ok(()) => return Ok(to),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::from(io::ErrorKind::AlreadyExists))
 }
 
 /// Why a take-over stopped without finishing. Shown as the "Can't use these files" sheet.
@@ -346,14 +414,23 @@ impl Journal {
     }
 }
 
-/// Puts one journal straight after Android closed Maglev. A copy cut short is deleted (the original is untouched). A
-/// complete copy whose original is gone is renamed into place. A copy whose delete may not have happened goes back to
-/// `Copied`, so the next run looks at the original again before deleting it. Returns the journal as it is now.
-pub fn recover_journal(mut j: Journal) -> Journal {
+/// Puts one journal straight after Android closed Maglev, and before every run. A copy cut short is deleted (the
+/// original is untouched). A complete copy whose original is gone is renamed into place, or, when a file came back at
+/// the name, beside it under a free name: a later copy must never be written over the only one. A copy whose delete
+/// may not have happened goes back to `Copied`, so the next run looks at the original again before deleting it.
+/// Returns the names copies were put aside under, for the user.
+pub fn recover_journal(j: &mut Journal, tag: &str) -> Vec<String> {
     let mut keep = BTreeMap::new();
+    let mut aside = Vec::new();
     for (i, mut e) in std::mem::take(&mut j.files) {
         let real = PathBuf::from(&e.path);
-        let temp = temp_path(&real);
+        let temp = temp_path(&real, tag);
+        if !real.parent().is_some_and(|p| p.is_dir()) {
+            // The folder, or the card it is on, can't be seen: a missing file says nothing about the copy, so the
+            // entry waits as it is until the storage is back.
+            keep.insert(i, e);
+            continue;
+        }
         match e.step {
             Step::Copying => {
                 let _ = std::fs::remove_file(&temp);
@@ -368,32 +445,81 @@ pub fn recover_journal(mut j: Journal) -> Journal {
                     }
                 } else if e.step == Step::Deleting {
                     e.step = Step::Copied;
+                } else if let Ok(to) = put_aside(&temp, &real) {
+                    // `Gone` with a file back at the name: the copy is the only one of the file that was deleted.
+                    aside.push(to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                    continue;
                 }
-                // `Gone` with a file back at the name: the copy keeps its temporary name and stays listed.
+                // Not moved yet (storage busy, no free name): the copy keeps its temporary name and stays listed.
             }
         }
         keep.insert(i, e);
     }
     j.files = keep;
-    j
+    aside
+}
+
+/// A torrent is removed: its take-over record goes, and nothing of it is left behind. A copy whose original is deleted
+/// is put in place (or beside a file at the name) first, since it is the only one; a copy whose original is still there
+/// is deleted. Entries on storage that can't be seen stay listed, so a later start or the same torrent added again puts
+/// them straight before anything is copied.
+pub fn forget(session_dir: &Path, id: &str) {
+    let path = journal_path(session_dir, id);
+    let tag = run_tag(id);
+    let mut j = Journal::load(&path);
+    recover_journal(&mut j, &tag);
+    j.files.retain(|_, e| {
+        let real = PathBuf::from(&e.path);
+        let seen = real.parent().is_some_and(|p| p.is_dir());
+        if seen && e.step == Step::Copied && real.symlink_metadata().is_ok() {
+            let _ = std::fs::remove_file(temp_path(&real, &tag));
+            return false;
+        }
+        true
+    });
+    let _ = j.save(&path);
+}
+
+/// Ids with a saved take-over record, empty ones aside.
+pub fn journal_ids(session_dir: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(journal_dir(session_dir)) else { return Vec::new() };
+    let mut ids: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| e.path().file_name()?.to_str()?.strip_suffix(".json").map(str::to_string))
+        .filter(|id| !Journal::load(&journal_path(session_dir, id)).files.is_empty())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// What start-up found in the saved journals.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Recovered {
+    /// Ids whose take-over still has entries waiting.
+    pub waiting: Vec<String>,
+    /// `(id, name)` of each copy put aside beside a file that came back at its name.
+    pub aside: Vec<(String, String)>,
 }
 
 /// Runs `recover_journal` on every saved journal, before the session starts and before anything sweeps temporary
-/// files. Returns the ids whose take-over still has complete copies waiting.
-pub fn recover(session_dir: &Path) -> Vec<String> {
-    let dir = journal_dir(session_dir);
-    let Ok(rd) = std::fs::read_dir(&dir) else { return Vec::new() };
-    let mut waiting = Vec::new();
+/// files.
+pub fn recover(session_dir: &Path) -> Recovered {
+    let mut out = Recovered::default();
+    let Ok(rd) = std::fs::read_dir(journal_dir(session_dir)) else { return out };
     for ent in rd.flatten() {
         let p = ent.path();
         let Some(id) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else { continue };
-        let j = recover_journal(Journal::load(&p));
+        let mut j = Journal::load(&p);
+        for name in recover_journal(&mut j, &run_tag(id)) {
+            out.aside.push((id.to_string(), name));
+        }
         let _ = j.save(&p);
         if !j.files.is_empty() {
-            waiting.push(id.to_string());
+            out.waiting.push(id.to_string());
         }
     }
-    waiting
+    out.waiting.sort();
+    out
 }
 
 #[cfg(test)]
@@ -431,18 +557,59 @@ mod tests {
         let r = copy_and_hash(&l, &sources, 0, &d.join("a.take"), &no, &|_| {}).unwrap().unwrap();
         assert_eq!(r, CopyResult { good: 2, checked: 2 });
         assert_eq!(std::fs::read(d.join("a.take")).unwrap(), &data[..6], "the copy holds every byte");
+        // A copy already at the temporary name is never written over: it may be the only one of some file.
+        let sources = vec![Source::Fd(fd()), Source::Own(d.join("b"))];
+        assert!(copy_and_hash(&l, &sources, 0, &d.join("a.take"), &no, &|_| {}).is_err());
+        assert_eq!(std::fs::read(d.join("a.take")).unwrap(), &data[..6], "left as it was");
+        std::fs::remove_file(d.join("a.take")).unwrap();
         // b missing: the shared piece can't be checked yet.
         let sources = vec![Source::Fd(fd()), Source::Missing];
         let r = copy_and_hash(&l, &sources, 0, &d.join("a.take"), &no, &|_| {}).unwrap().unwrap();
         assert_eq!(r, CopyResult { good: 1, checked: 1 });
         // b holds other bytes: the shared piece is checked and is wrong.
+        std::fs::remove_file(d.join("a.take")).unwrap();
         std::fs::write(d.join("b"), [0u8; 6]).unwrap();
         let sources = vec![Source::Fd(fd()), Source::Own(d.join("b"))];
         let r = copy_and_hash(&l, &sources, 0, &d.join("a.take"), &no, &|_| {}).unwrap().unwrap();
         assert_eq!(r, CopyResult { good: 1, checked: 2 });
         // Cancel stops the copy.
+        std::fs::remove_file(d.join("a.take")).unwrap();
         let yes = AtomicBool::new(true);
         assert_eq!(copy_and_hash(&l, &sources, 0, &d.join("a.take"), &yes, &|_| {}).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_most_pieces_matching_counts_and_zeros_never_do() {
+        let d = tmp("evidence");
+        let data: Vec<u8> = (1..=12).collect();
+        let one = |hashes: Vec<[u8; 20]>| Layout {
+            piece_len: 4,
+            hashes,
+            files: vec![LayoutFile { offset: 0, len: 12, padding: false, rel: "a".into() }],
+        };
+        let no = AtomicBool::new(false);
+        let run = |l: &Layout, bytes: &[u8]| {
+            std::fs::write(d.join("a"), bytes).unwrap();
+            let _ = std::fs::remove_file(d.join("a.take"));
+            let sources = vec![Source::Fd(File::open(d.join("a")).unwrap())];
+            copy_and_hash(l, &sources, 0, &d.join("a.take"), &no, &|_| {}).unwrap().unwrap()
+        };
+        let l = one(data.chunks(4).map(sha1).collect());
+        // One matching piece and two wrong ones: another file that shares a piece, never taken over.
+        let mut b = data.clone();
+        b[4..].fill(9);
+        let r = run(&l, &b);
+        assert_eq!(r, CopyResult { good: 1, checked: 3 });
+        assert!(!r.is_match());
+        // Two of three: the torrent's file, with a piece another app got wrong.
+        b[4..8].copy_from_slice(&data[4..8]);
+        assert!(run(&l, &b).is_match());
+        // A torrent of zeros and a file of zeros: nothing to go on.
+        let zeros = one(vec![sha1(&[0u8; 4]); 3]);
+        let r = run(&zeros, &[0u8; 12]);
+        assert_eq!(r, CopyResult { good: 0, checked: 0 });
+        assert!(!r.is_match());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -504,30 +671,47 @@ mod tests {
         let entry = |name: &str, step: Step| Entry { path: d.join(name).to_string_lossy().into_owned(), step, stamp: Stamp::default() };
         // copying: the copy is cut short and deleted, the original stays.
         std::fs::write(d.join("a"), b"orig").unwrap();
-        std::fs::write(temp_path(&d.join("a")), b"or").unwrap();
+        std::fs::write(temp_path(&d.join("a"), "id1"), b"or").unwrap();
         // copied: kept for the next run.
         std::fs::write(d.join("b"), b"orig").unwrap();
-        std::fs::write(temp_path(&d.join("b")), b"orig").unwrap();
+        std::fs::write(temp_path(&d.join("b"), "id1"), b"orig").unwrap();
         // deleting, original still there: back to copied, looked at again before any delete.
         std::fs::write(d.join("c"), b"orig").unwrap();
-        std::fs::write(temp_path(&d.join("c")), b"orig").unwrap();
+        std::fs::write(temp_path(&d.join("c"), "id1"), b"orig").unwrap();
         // gone: the copy is the only one and is renamed first.
-        std::fs::write(temp_path(&d.join("e")), b"only").unwrap();
+        std::fs::write(temp_path(&d.join("e"), "id1"), b"only").unwrap();
+        // gone, with a file made again at the name: the only copy goes beside it, never under it or over it.
+        std::fs::write(d.join("g"), b"theirs").unwrap();
+        std::fs::write(temp_path(&d.join("g"), "id1"), b"only g").unwrap();
         let mut j = Journal::default();
         j.files.insert(0, entry("a", Step::Copying));
         j.files.insert(1, entry("b", Step::Copied));
         j.files.insert(2, entry("c", Step::Deleting));
         j.files.insert(3, entry("e", Step::Gone));
+        j.files.insert(4, entry("g", Step::Gone));
         let session = d.join("session");
         j.save(&journal_path(&session, "id1")).unwrap();
-        assert_eq!(recover(&session), vec!["id1".to_string()]);
+        let got = recover(&session);
+        assert_eq!(got.waiting, vec!["id1".to_string()]);
+        assert_eq!(got.aside, vec![("id1".to_string(), "g (1)".to_string())]);
+        assert_eq!(std::fs::read(d.join("g")).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(d.join("g (1)")).unwrap(), b"only g");
+        assert!(!temp_path(&d.join("g"), "id1").exists());
         let after = Journal::load(&journal_path(&session, "id1"));
         assert_eq!(after.files.keys().copied().collect::<Vec<_>>(), vec![1, 2]);
         assert_eq!(after.files[&2].step, Step::Copied);
-        assert!(!temp_path(&d.join("a")).exists());
+        assert!(!temp_path(&d.join("a"), "id1").exists());
         assert_eq!(std::fs::read(d.join("a")).unwrap(), b"orig");
         assert_eq!(std::fs::read(d.join("e")).unwrap(), b"only");
-        assert!(!temp_path(&d.join("e")).exists());
+        assert!(!temp_path(&d.join("e"), "id1").exists());
+        // Storage that can't be seen (a card taken out): every entry waits as it was, the only copy included.
+        let card = d.join("card");
+        let mut j2 = Journal::default();
+        j2.files.insert(0, Entry { path: card.join("x").to_string_lossy().into_owned(), step: Step::Copying, stamp: Stamp::default() });
+        j2.files.insert(1, Entry { path: card.join("y").to_string_lossy().into_owned(), step: Step::Gone, stamp: Stamp::default() });
+        j2.save(&journal_path(&session, "id2")).unwrap();
+        assert_eq!(recover(&session).waiting, vec!["id1".to_string(), "id2".to_string()]);
+        assert_eq!(Journal::load(&journal_path(&session, "id2")), j2);
         // An empty journal is removed.
         Journal::default().save(&journal_path(&session, "id1")).unwrap();
         assert!(!journal_path(&session, "id1").exists());
