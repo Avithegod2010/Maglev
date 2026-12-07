@@ -68,7 +68,7 @@ const dotExt = (ext: string) => (ext ? `.${ext}` : '');
  * this download only.
  */
 export default function DownloadOptionsScreen() {
-  const params = useLocalSearchParams<{ url?: string; holder?: string; since?: string; signInTicket?: string }>();
+  const params = useLocalSearchParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; private?: string }>();
   const router = useRouter();
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   const ticket = typeof params.signInTicket === 'string' ? params.signInTicket.trim() : '';
@@ -87,10 +87,24 @@ export default function DownloadOptionsScreen() {
   const since = typeof params.since === 'string' && /^\d{1,15}$/.test(params.since) ? Number(params.since) : null;
   // A second link opened while this screen is on top may only change the params: the key starts the screen over, so
   // one video's answer is never used for another link.
-  return <DownloadOptions key={`${url}|${holder ?? ''}`} url={url} holder={holder} since={since} />;
+  // Add a link hands a post with photos over with `from=add-link`. The app's own links never carry `from` from outside
+  // (the native intent strips it), so it vouches for the link like the Quick card does: the read starts without a second tap.
+  // `account=on` is the account choice that read already succeeded with, and `private=1` keeps the host out of Stats.
+  const handoff = params.from === 'add-link';
+  return (
+    <DownloadOptions
+      key={`${url}|${holder ?? ''}`}
+      url={url}
+      holder={holder}
+      since={since}
+      handoff={handoff}
+      account={handoff && params.account === 'on' ? 'on' : null}
+      privateOpen={params.private === '1'}
+    />
+  );
 }
 
-function DownloadOptions({ url, holder, since }: { url: string; holder: string | null; since: number | null }) {
+function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: { url: string; holder: string | null; since: number | null; handoff: boolean; account: SignInMode | null; privateOpen: boolean }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
@@ -343,6 +357,10 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       return;
     }
     let alive = true;
+    if (handoff) {
+      void startRead(false, holder, false, false, account ?? undefined);
+      return;
+    }
     void consumeTrustedShare(url).then((trusted) => {
       if (alive && trusted) void startRead(false, holder);
     });
@@ -442,7 +460,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     const all = activeMode === 'all';
     if (!all && photos.length === 1) {
       const p = photoPicks[0];
-      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, name: `${base}.${p.ext}`, ...folder, ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined }) });
+      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, name: `${base}.${p.ext}`, ...folder, ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined, ...(privateOpen ? { noSite: true } : {}) }) });
       if (res.ok) {
         haptic('commit');
         router.dismissTo('/');
@@ -538,6 +556,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
             via: 'video',
             format: activeMode === 'audio' ? audioFormatOf(convertTo, !(audioFormat === 'm4a' || audioSave?.extractAudio || picked.extractAudio), outExt) : videoFormat(picked.height),
             durationSec: durationSec ?? undefined,
+            ...(privateOpen ? { noSite: true } : {}),
           }),
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
           ...(folderPath ? { folder: folderPath } : {}),
