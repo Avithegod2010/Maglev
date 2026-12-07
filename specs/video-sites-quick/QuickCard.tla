@@ -76,15 +76,16 @@ VARIABLES
   recent,     \* TRUE while this process remembers which download the job added (in memory, 30 s)
   leftBehind, \* TRUE once an Undo left a download in Transfers, or let one be added after it
   extraJob,   \* TRUE once a second live job was written for the same page link
-  pending     \* rejected design only: shares that checked "no job for this link" and haven't written yet
+  pending,    \* rejected design only: shares that checked "no job for this link" and haven't written yet
+  addRead     \* Add a link: the read the open screen is waiting for, 0 for none (the screen is closed or not reading)
 
 vars == <<card, cardRead, errCode, shownFrom, cardAge, proc, killing, owner, nextRead, shares, via,
           answer, speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
           jobAdds, deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead,
-          usedStale, browser, fromBrowser, silent, bar, recent, leftBehind, extraJob, pending>>
+          usedStale, browser, fromBrowser, silent, bar, recent, leftBehind, extraJob, pending, addRead>>
 
 \* What only the shares with no card change. Every other step leaves them as they are.
-shareVars == <<bar, recent, leftBehind, extraJob, pending>>
+shareVars == <<bar, recent, leftBehind, extraJob, pending, addRead>>
 
 \* Reads 1..MaxReads are for the card, Try again and Download options. One more
 \* slot is the job's own read (a stale card, or after Android closed Maglev). A
@@ -153,6 +154,7 @@ TypeOK ==
   /\ leftBehind \in BOOLEAN
   /\ extraJob \in BOOLEAN
   /\ pending \in 0..MaxShares
+  /\ addRead \in 0..JobSlot
 
 Init ==
   /\ card = "none"
@@ -195,6 +197,7 @@ Init ==
   /\ leftBehind = FALSE
   /\ extraJob = FALSE
   /\ pending = 0
+  /\ addRead = 0
 
 \* ---- Helpers: dropping reads and starting one --------------------------------
 
@@ -215,8 +218,13 @@ ProcAfter(n) == [r \in Reads |-> IF r = n THEN "starting" ELSE proc[r]]
 
 CanStart == nextRead <= MaxReads
 
-\* The reads Download options is waiting for.
-AppReads == {r \in Reads : owner[r] = "app"}
+\* The reads Download options is waiting for. The Add a link screen's own read is owned the same way
+\* ("app") but is its own thing: leaving Download options never touches it.
+AppReads == {r \in Reads : owner[r] = "app" /\ r # addRead}
+
+\* The shipped design with the Add a link hand-off on (AddLinkHandoff.cfg). Off in the other .cfg files,
+\* which keeps their state spaces as they were.
+AddLinkOn == DESIGN = "addLink"
 
 \* ---- You ------------------------------------------------------------------
 
@@ -250,7 +258,7 @@ YouShare(w, a, s) ==
   /\ UNCHANGED <<quality, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded, picker,
                  handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, silent>>
   /\ bar' = "none"
-  /\ UNCHANGED <<recent, leftBehind, extraJob, pending>>
+  /\ UNCHANGED <<recent, leftBehind, extraJob, pending, addRead>>
 
 \* You close the card: the X, Back, a tap outside it. Its read is killed.
 YouClose ==
@@ -532,6 +540,7 @@ CardReadCanAnswer == speed = "quick" \/ (speed = "slow" /\ late)
 
 ReadAnswers(r, a) ==
   /\ proc[r] = "running"
+  /\ r # addRead   \* the Add a link screen's read answers in AddLinkAnswers
   /\ proc' = [proc EXCEPT ![r] = "gone"]
   /\ killing' = [killing EXCEPT ![r] = FALSE]
   /\ CASE owner[r] = "card" /\ r = cardRead /\ ~killing[r] ->
@@ -747,7 +756,7 @@ JobAdds(ok) ==
                  bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser,
                  fromBrowser, silent>>
   /\ recent' = ((DirectOn /\ ok) \/ recent)  \* only Undo reads it; card-only designs keep it off
-  /\ UNCHANGED <<bar, leftBehind, extraJob, pending>>
+  /\ UNCHANGED <<bar, leftBehind, extraJob, pending, addRead>>
 
 \* After a restart, a job left at "adding" looks in Transfers for its page link
 \* first: there, it's added; otherwise it adds now. The rejected "jobResumeBlind"
@@ -806,7 +815,7 @@ YouShareDirect(a, s) ==
                    /\ UNCHANGED pending
   /\ UNCHANGED <<cardRead, errCode, shownFrom, proc, nextRead, via, answer, speed, late, quality, picked,
                  deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale,
-                 browser, fromBrowser, silent, leftBehind, extraJob>>
+                 browser, fromBrowser, silent, leftBehind, extraJob, addRead>>
 
 \* Rejected design only: a share that checked earlier writes its job now, whether
 \* or not another share wrote one for the same link in between.
@@ -821,7 +830,7 @@ ShareWrites ==
             /\ UNCHANGED extraJob
   /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, killing, owner, nextRead, shares, via,
                  answer, speed, late, quality, picked, armed, deaths, bulkAdded, picker, handoff, options,
-                 optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser, silent, leftBehind>>
+                 optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser, silent, leftBehind, addRead>>
 
 \* Undo on the bar takes the share back at any state. Under the job lock the job
 \* file is deleted (and, for a job that already added, the added download's id is
@@ -843,7 +852,7 @@ YouUndo ==
   /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, nextRead, shares, via, answer, speed, late,
                  quality, picked, armed, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded,
                  picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
-                 silent, extraJob, pending>>
+                 silent, extraJob, pending, addRead>>
 
 \* Cancel on a live job's banner in Transfers: the same function as Undo, on a
 \* job still on disk (also after Android closed Maglev, when the bar is gone).
@@ -860,7 +869,7 @@ YouCancel ==
   /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, nextRead, shares, via, answer, speed, late,
                  quality, picked, armed, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded,
                  picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
-                 silent, bar, recent, leftBehind, extraJob, pending>>
+                 silent, bar, recent, leftBehind, extraJob, pending, addRead>>
 
 \* The bar goes: its few seconds pass, you tap outside it, Back, or Open.
 BarCloses ==
@@ -869,7 +878,7 @@ BarCloses ==
   /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, killing, owner, nextRead, shares, via,
                  answer, speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
                  jobAdds, deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead,
-                 usedStale, browser, fromBrowser, silent, recent, leftBehind, extraJob, pending>>
+                 usedStale, browser, fromBrowser, silent, recent, leftBehind, extraJob, pending, addRead>>
 
 \* The record of the add is forgotten 30 s after the add. The bar never stays
 \* longer than that, so the record outlives every bar that can still Undo it.
@@ -880,7 +889,7 @@ RecordExpires ==
   /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, killing, owner, nextRead, shares, via,
                  answer, speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
                  jobAdds, deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead,
-                 usedStale, browser, fromBrowser, silent, bar, leftBehind, extraJob, pending>>
+                 usedStale, browser, fromBrowser, silent, bar, leftBehind, extraJob, pending, addRead>>
 
 \* ---- Android ----------------------------------------------------------------
 
@@ -914,7 +923,63 @@ AndroidKillsMaglev ==
   /\ bar' = "none"
   /\ recent' = FALSE
   /\ pending' = 0
+  /\ addRead' = 0   \* the Add a link screen dies with the process, and its read with it
   /\ UNCHANGED <<leftBehind, extraJob>>
+
+\* ---- Add a link: a post with photos handed to Download options --------------
+
+\* You tap Get info on Add a link (or a link that auto-reads). The screen reads the link itself:
+\* a read of its own, killed if you leave. Code: app/add-download.tsx, videoSitesOptions.
+YouGetInfo ==
+  /\ AddLinkOn
+  /\ addRead = 0
+  /\ CanStart
+  /\ owner' = OwnerAfter({}, nextRead, "app")
+  /\ proc' = ProcAfter(nextRead)
+  /\ nextRead' = nextRead + 1
+  /\ addRead' = nextRead
+  /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, killing, shares, via, answer, speed, late,
+                 quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths,
+                 bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser,
+                 fromBrowser, silent, bar, recent, leftBehind, extraJob, pending>>
+
+\* The read answers while the screen is still open (addRead # 0 is "not leftRef"): a link that is
+\* a video (a post with photos is a video-kind answer here) replaces the screen with Download
+\* options, which opens on the answer the read just cached, so it starts no read of its own and
+\* the hand-off is fresh. Any other answer stays on Add a link. A screen that was left has no
+\* addRead, so a finished read opens nothing. Options is only replaced while it isn't busy.
+AddLinkAnswers(a) ==
+  /\ addRead # 0
+  /\ proc[addRead] = "running"
+  /\ ~killing[addRead]
+  /\ speed # "hangs"
+  /\ a = answer
+  /\ options = "no"
+  /\ proc' = [proc EXCEPT ![addRead] = "gone"]
+  /\ owner' = OwnerAfter({addRead}, 0, "none")
+  /\ addRead' = 0
+  /\ IF a = "video"
+       THEN /\ options' = "open"
+            /\ handoff' = "fresh"
+            /\ optAnswer' = a
+            /\ optSpeed' = speed
+       ELSE UNCHANGED <<options, handoff, optAnswer, optSpeed>>
+  /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, killing, nextRead, shares, via, answer,
+                 speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
+                 jobAdds, deaths, bulkAdded, picker, extraRead, usedStale, browser, fromBrowser, silent,
+                 bar, recent, leftBehind, extraJob, pending>>
+
+\* You leave Add a link before the read answers (Back, or a new link): the read is killed.
+\* Code: the screen's cancel, videoSitesCancel on its read id.
+YouLeaveAddLink ==
+  /\ addRead # 0
+  /\ owner' = OwnerAfter({addRead}, 0, "none")
+  /\ killing' = KillingAfter({addRead})
+  /\ addRead' = 0
+  /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, nextRead, shares, via, answer, speed,
+                 late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds,
+                 deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale,
+                 browser, fromBrowser, silent, bar, recent, leftBehind, extraJob, pending>>
 
 \* Nothing more happens: no process is alive and nothing waits.
 Done ==
@@ -928,6 +993,7 @@ Next ==
   \/ \E w \in Ways, a \in Answers, s \in Speeds : YouShare(w, a, s)
   \/ YouClose \/ YouTryAgain \/ YouPickQuality \/ YouTapDownload \/ YouChooseVideos
   \/ YouTapMoreOptions \/ YouDownloadFromOptions \/ YouRetryOptions \/ YouLeaveOptions
+  \/ YouGetInfo \/ YouLeaveAddLink \/ \E a \in Answers : AddLinkAnswers(a)
   \/ YouOpenBrowser \/ YouTapFoundStream
   \/ ServerAnswers
   \/ \E r \in Reads : ProcessStarts(r) \/ KillerTries(r)
@@ -973,7 +1039,7 @@ ReadsDieOrBelong ==
     \/ owner[r] = "card" /\ r = cardRead /\ card \in OpenCards
     \/ owner[r] = "oldCard"
     \/ owner[r] = "job" /\ r = jobRead /\ job = "reading"
-    \/ owner[r] = "app" /\ options = "reading"
+    \/ owner[r] = "app" /\ (options = "reading" \/ r = addRead)
 
 \* There's one card, and at most one card read is alive and not being killed.
 OneLiveReadPerCard ==
