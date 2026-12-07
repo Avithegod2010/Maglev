@@ -338,7 +338,7 @@ export interface Bucket {
   /** Inclusive day numbers, clipped to the range. */
   start: number;
   end: number;
-  noun: 'day' | 'week';
+  noun: 'day' | 'week' | 'month' | 'quarter';
   downloaded: number;
   finished: number;
   failed: number;
@@ -469,6 +469,11 @@ function activeSecsIn(daily: readonly DailyRow[], records: readonly StatsRecord[
   let total = 0;
   for (const n of new Set([...stored.keys(), ...finished.keys()])) total += Math.max(stored.get(n) ?? 0, finished.get(n) ?? 0);
   return total;
+}
+
+/** Seconds spent downloading in a range, as `activeSecsIn`, plus the folded months' own seconds. */
+export function activeSecsOf(daily: readonly DailyRow[], records: readonly StatsRecord[], r: StatsRange, monthly: readonly MonthlyRow[] = [], tz?: number): number {
+  return activeSecsIn(daily, records, r, tz) + monthly.reduce((s, m) => s + m.activeSecs, 0);
 }
 
 /** Finished items per local hour inside the range, and the hour most finished in (null with none). */

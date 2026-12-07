@@ -76,6 +76,15 @@ export function createOriginTags(storage: OriginStorage, max: number = MAX_ORIGI
         // Kept in memory only.
       }
     },
+    /** Forget history: drops every remembered origin. */
+    clear(): void {
+      map = new Map();
+      try {
+        storage.set(ORIGIN_KEY, '[]');
+      } catch {
+        // Memory is already empty.
+      }
+    },
     /** The noted origin for an engine item, or nulls. Torrents match by id (their info hash); links by address. */
     lookup(kind: StatsKind, id: string, urlDisplay: string): Origin {
       const m = load();
