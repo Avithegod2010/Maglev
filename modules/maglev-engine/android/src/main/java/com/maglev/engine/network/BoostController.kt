@@ -153,16 +153,16 @@ internal object BoostPolicy {
         return when (state) {
             BOOSTING -> {
                 val span = if (period == "month") "this month" else "today"
-                if (limitBytes > 0L) "Boost · ${size(usedBytes)} of ${size(limitBytes)} $span" else "Boost · ${size(usedBytes)} $span"
+                if (limitBytes > 0L) "Boost mode · ${size(usedBytes)} of ${size(limitBytes)} $span" else "Boost mode · ${size(usedBytes)} $span"
             }
-            WAITING, UNAVAILABLE -> "Boost · waiting for mobile data"
-            LIMIT -> "Boost paused · limit reached"
-            VPN -> "Boost off · VPN on"
-            ROAMING -> "Boost off · roaming"
-            BATTERY_SAVER -> "Boost paused · battery saver"
-            HOT -> "Boost paused · phone is warm"
-            DATA_SAVER -> "Boost off · Data Saver on"
-            CHARGING -> "Boost paused · not charging"
+            WAITING, UNAVAILABLE -> "Boost mode · waiting for mobile data"
+            LIMIT -> "Boost mode paused · limit reached"
+            VPN -> "Boost mode off · VPN on"
+            ROAMING -> "Boost mode off · roaming"
+            BATTERY_SAVER -> "Boost mode paused · battery saver"
+            HOT -> "Boost mode paused · phone is warm"
+            DATA_SAVER -> "Boost mode off · Data Saver on"
+            CHARGING -> "Boost mode paused · not charging"
             else -> null
         }
     }

@@ -19,7 +19,7 @@ export const FRAMES = [
   { id: 'feeds', l1: 'Get new releases', l2: 'automatically', sub: 'Follow a feed, and new items download for you.', screen: core.feedsScreen, key: ['.flist .frow'], scale: 1.25, site: 'feeds' },
   { id: 'ad-blocker', l1: 'Browse without', l2: 'the ads', sub: 'Ads and trackers stop before they load.', screen: more.adblockScreen, key: ['.sect', '.adrow'], scale: 1.15, pad: 4, bg: '#0D1117', pinned: true, lift: 14, site: 'ad-blocker' },
   { id: 'debrid', l1: 'Fetch torrents', l2: 'in the cloud', sub: 'Your debrid service gets it, then you save it.', screen: more.debridScreen, key: ['.seg', '.cap', '.ready'], scale: 1.12, pad: 6, bg: '#05070A', pinned: true },
-  { id: 'boost', l1: 'Faster downloads', l2: 'with Boost', sub: 'Wi-Fi and mobile data together, with a daily limit.', screen: more.boostScreen, key: ['.boost'], scale: 1.15, site: 'boost' },
+  { id: 'boost', l1: 'Faster downloads', l2: 'with Boost mode', sub: 'Wi-Fi and mobile data together, with a daily limit.', screen: more.boostScreen, key: ['.boost'], scale: 1.15, site: 'boost' },
   { id: 'photos', l1: 'Save the photos', l2: 'you want', sub: 'Pick from a post, one by one or all at once.', screen: more.photosScreen, key: ['.crow', '.plist'], scale: 1.08, pad: 6, bg: '#05070A', site: 'photos' },
   { id: 'share-download', l1: 'Share it,', l2: 'it downloads', sub: 'Share a video to Maglev and keep watching.', screen: more.shareScreen, key: ['.qbar'], scale: 1.2, pad: 4, pinned: true, lift: 0, site: 'share-download' },
   { id: 'streams-mp4', l1: 'Streams saved', l2: 'as MP4', sub: 'Video that plays in pieces becomes one file.', screen: more.mp4Screen, key: ['.list .card:nth-child(2)'], scale: 1.25 },

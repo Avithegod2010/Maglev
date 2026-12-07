@@ -94,7 +94,7 @@ async function main() {
   check('look inside before propose_add', /get_result_details before you propose adding it/.test(p));
   check('sharing, not seeders', /Say "sharing"/.test(p));
   check('no year added to the search', p.includes('Never add a year'));
-  check('knows where Boost, notifications, links, encryption and Stop Maglev live', /Boost \(Network\)/.test(p) && /one per download/.test(p) && /Open links from other apps/.test(p) && /Encryption \(Network, Advanced\)/.test(p) && /Stop Maglev/.test(p));
+  check('knows where Boost, notifications, links, encryption and Stop Maglev live', /Boost mode \(Network\)/.test(p) && /one per download/.test(p) && /Open links from other apps/.test(p) && /Encryption \(Network, Advanced\)/.test(p) && /Stop Maglev/.test(p));
 
   console.log('prompt: size');
   const tokens = estimateTokens(p);
