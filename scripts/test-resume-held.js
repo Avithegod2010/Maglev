@@ -60,6 +60,11 @@ const row = (o = {}) => ({
     const u = model.torrentCardAction(row({ pausedBy: 'user', health: tag }));
     check(`card: user pause over ${tag} still offers Choose folder`, !!u && u.kind === 'choose', JSON.stringify(u));
   }
+  // Files that were there and match nothing: the card says Choose (the answer is Skip them or Replace, not a folder).
+  const mm = model.torrentCardAction(row({ pausedBy: 'files_mismatch', health: 'files_mismatch' }));
+  check('card: files_mismatch offers Choose', !!mm && mm.kind === 'choose' && mm.label === 'Choose', JSON.stringify(mm));
+  check('files_mismatch holds the torrent and needs a choice', model.isHeldByFiles({ health: 'files_mismatch' }) && model.needsChoice({ pausedBy: 'files_mismatch' }));
+  check('finished + files_mismatch: "Done · Needs your choice"', model.torrentStatus(row({ pausedBy: 'files_mismatch', health: 'files_mismatch', finished: true }), '—').lead === 'Done · Needs your choice');
   check('card: user pause over a files_changed tag has no button', model.torrentCardAction(row({ pausedBy: 'user' })) === null);
   check('card: a plain user pause still resumes', model.torrentCardAction(row({ pausedBy: 'user', health: null }))?.kind === 'resume');
   check('swipe: no right swipe for a held torrent', swipePlan({ action: model.torrentCardAction(row({ pausedBy: 'user' })), busy: false, selectionMode: false, enabled: true }).right === null);
@@ -102,7 +107,7 @@ const row = (o = {}) => ({
   check('the detail page hides the header Resume when held', /MOVING' \|\| heldByFiles \? null/.test(read('app/torrent/[id].tsx')));
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
   const ra = kt.slice(kt.indexOf('fun resumeAll('), kt.indexOf('fun resumeAll(') + 4000);
-  check('Kotlin resumeAll (app and notification) skips file-health holds', /heldByFiles/.test(ra) && /files_changed/.test(ra) && /files_missing/.test(ra) && /files_foreign/.test(ra) && /!heldByFiles/.test(ra));
+  check('Kotlin resumeAll (app and notification) skips file-health holds', /heldByFiles/.test(ra) && /files_changed/.test(ra) && /files_missing/.test(ra) && /files_foreign/.test(ra) && /files_mismatch/.test(ra) && /!heldByFiles/.test(ra));
   // Resume all on the notification starts only what Pause all stopped: a download paused by hand stays paused.
   const pa = kt.slice(kt.indexOf('fun pauseAll()'), kt.indexOf('fun pauseAll()') + 2400);
   const rn = kt.slice(kt.indexOf('fun resumeAllFromNotification()'), kt.indexOf('fun resumeAllFromNotification()') + 500);

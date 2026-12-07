@@ -2,3 +2,6 @@
 # A pull request that changes one of these gets a warning naming this model: check the action table still holds.
 modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt
 native/maglev-core/src/engine.rs
+native/maglev-core/src/engine/add.rs
+native/maglev-core/src/engine/gate.rs
+native/maglev-core/src/engine/tick.rs

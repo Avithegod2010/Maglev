@@ -1893,6 +1893,65 @@ export const longerFileCopy = {
   body: "Maglev left it alone, so nothing in it is lost. Pick a different folder for this download.",
 } as const;
 
+/**
+ * The sheets for files that are already in the folder: a torrent's files from another app, files that were there and
+ * don't match, files Maglev can't use, and the file-link and video versions. One idea per sheet: a short title, at most
+ * one line, short buttons that say what happens, anything more behind Details. No "provider", "hash", "piece" or "SAF".
+ */
+export const existingFilesCopy = {
+  // The card's lead for the first minute after files that were already there were counted.
+  readyLead: (ready: number, toGo: number) => `${ready} ready · ${toGo} to go`,
+  filesHere: {
+    title: (n: number) => (n === 1 ? '1 file already here' : `${n} files already here`),
+    // Both sentences stay true whoever saved the files: nothing differing is ever changed without asking.
+    detailsContinue: 'Another app saved them. Android will ask you to open this folder for Maglev. Files that differ are never changed without asking.',
+    detailsNoAccess: "Another app saved them, so Maglev can't open them. A new folder keeps them as they are.",
+  },
+  differ: {
+    title: (n: number) => (n === 1 ? '1 file is different' : `${n} files are different`),
+    more: (n: number) => `and ${n} more`,
+  },
+  cantUse: {
+    title: "Can't use these files",
+    space: (more: string) => `Not enough space · ${more} more`,
+    access: 'No access to this folder',
+    removed: 'Storage was removed',
+  },
+  buttons: {
+    continue: 'Continue',
+    newFolder: 'New folder',
+    notNow: 'Not now',
+    skip: 'Skip them',
+    replace: 'Replace',
+    keep: 'Keep file',
+    again: 'Download again',
+    startOver: 'Start over',
+  },
+  file: {
+    doneTitle: 'Already downloaded',
+    sampled: (newName: string) => `Same size as the link, and 3 samples of it match. Download again saves ${newName}.`,
+    notChecked: (newName: string) => `Maglev couldn't check it. Download again saves ${newName}.`,
+    partTitle: 'Part already here',
+  },
+  video: {
+    otherAppTitle: 'Same name already here',
+    otherAppDetails: (newName: string) => `Another app saved it, so Maglev can't check it. Download again saves ${newName}.`,
+    picture: 'Picture',
+    sound: 'Sound',
+    parts: (done: number, total: number) => `${done} of ${total} parts`,
+  },
+  checking: {
+    title: 'Checking files',
+    bar: (done: string, total: string) => `${done} of ${total} checked`,
+    notHere: (n: number) => (n === 1 ? '1 file' : `${n} files`),
+    ready: 'Ready',
+    different: 'Different',
+    checking: 'Checking',
+    waiting: 'Waiting',
+    toDownload: 'Not here',
+  },
+} as const;
+
 /** Audio defaults (Settings › Video sites) and the Audio section of Download options. Codec names stay; nothing else is jargon. */
 export const audioCopy = {
   qualityLabel: 'Audio quality',

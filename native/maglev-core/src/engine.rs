@@ -52,7 +52,7 @@ use crate::priority::{
 };
 use crate::scheduler::{
     accumulate_seed_ms, carry_resolving_since, derive_state, finished_is_real, is_health_tag, is_waiting_for_peers,
-    no_peers_due, peer_timeout_ms, pending_view, plan, resolving_secs, stall_step, StallInputs, uploaded_total, Action, RqState, StateInputs, TorrentFacts, TorrentState, HEALTH_FILES_CHANGED, HEALTH_FILES_FOREIGN, HEALTH_FILES_MISSING, HEALTH_NO_PEERS,
+    no_peers_due, peer_timeout_ms, pending_view, plan, resolving_secs, stall_step, StallInputs, uploaded_total, Action, RqState, StateInputs, TorrentFacts, TorrentState, HEALTH_FILES_CHANGED, HEALTH_FILES_FOREIGN, HEALTH_FILES_MISMATCH, HEALTH_FILES_MISSING, HEALTH_NO_PEERS,
     HEALTH_STORAGE_FULL, HEALTH_STORAGE_UNAVAILABLE, PAUSED_BY_SEED_LIMIT, PAUSED_BY_USER,
 };
 use crate::readiness::{file_readiness, have_piece, torrent_bytes, FileBytes};
@@ -70,8 +70,8 @@ use crate::trackers::{
     TrackerStore, validate_tracker_url,
 };
 use crate::types::{
-    can_open_for_write, choose_torrent_dir, foreign_file_in, longer_file_in, subfolder_for, AddOptions, Detail, ErrorInfo, FileDetail, FileEntry, Metadata, PeerDetail,
-    Snapshot, TrackerDetail,
+    can_open_for_write, choose_torrent_dir, existing_in, file_is_blank, foreign_file_in, longer_file_in, subfolder_for, AddOptions, Detail, ErrorInfo,
+    ExistingFiles, FileDetail, FileEntry, Metadata, PeerDetail, ReadyFiles, Snapshot, TrackerDetail,
 };
 
 mod snapshot;
@@ -82,6 +82,7 @@ mod settings;
 mod storage;
 mod tick;
 mod health;
+mod gate;
 
 type Handle20 = Arc<ManagedTorrent>;
 
@@ -394,6 +395,9 @@ pub struct AddResult {
     /// file, rather than an earlier install's files. Missing otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold_reason: Option<String>,
+    /// With `needs_choice`: what the folder already holds, for the sheet that says how many files are there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub existing: Option<ExistingFiles>,
 }
 
 /// Answer of `nativeAddTrackers`.
@@ -877,6 +881,16 @@ const HOLD_LONGER: &str = "longer";
 /// Why a held torrent waits, while it is held. A reason left over from an earlier hold never shows.
 fn hold_reason_of(m: &TorrentMeta) -> Option<String> {
     m.hold_reason.clone().filter(|_| m.health.as_deref() == Some(HEALTH_FILES_FOREIGN))
+}
+
+/// What a held torrent's folder holds, while it is held for another app's files.
+fn existing_of(m: &TorrentMeta) -> Option<ExistingFiles> {
+    m.existing.clone().filter(|_| m.health.as_deref() == Some(HEALTH_FILES_FOREIGN))
+}
+
+/// The files that were there and match nothing, while `files_mismatch` holds the torrent.
+fn mismatch_of(m: &TorrentMeta) -> Vec<u32> {
+    if m.health.as_deref() == Some(HEALTH_FILES_MISMATCH) { m.mismatch.clone() } else { Vec::new() }
 }
 
 /// A folder answer that would meet a file bigger than the torrent's file of the same name. Refused like an

@@ -1584,7 +1584,7 @@ object EngineHost {
         if (t["state"] != "PAUSED") return false
         val by = t["paused_by"] as? String ?: return false
         return by != "user" && by != "seed_limit" &&
-            (t["health"] as? String) !in setOf("files_changed", "files_missing", "files_foreign", "no_peers")
+            (t["health"] as? String) !in setOf("files_changed", "files_missing", "files_foreign", "files_mismatch", "no_peers")
     }
 
     /**
@@ -1617,7 +1617,7 @@ object EngineHost {
             val by = t["paused_by"]
             // A torrent held by a file health tag needs Recheck, not Resume: skip it.
             val health = t["health"]
-            val heldByFiles = health == "files_changed" || health == "files_missing" || health == "files_foreign"
+            val heldByFiles = health == "files_changed" || health == "files_missing" || health == "files_foreign" || health == "files_mismatch"
             val tid = t["id"] as? String
             if (only != null && (tid == null || DownloadNoticeModel.keyOfTorrent(tid) !in only)) continue
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
@@ -2433,7 +2433,7 @@ object EngineHost {
     /** `{files: [{index, state: "ok"|"missing"|"changed"}]}` for the included files. */
     fun fileHealth(id: String): Map<String, Any?> = call { NativeCore.nativeFileHealth(id) }
 
-    /** [action] is `stop`, `again`, `folder` or `recheck`; [dir] is only read by `folder`. */
+    /** [action] is `stop`, `again`, `folder`, `recheck`, `skip_mismatch` or `replace_mismatch`; [dir] is only read by `folder`. */
     fun resolveFiles(id: String, action: String, indices: List<Int>, dir: String): Map<String, Any?> {
         // "Pick folder" hands over a SAF tree URI; Rust needs the POSIX path behind it, as Move does.
         var target = dir

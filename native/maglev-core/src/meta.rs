@@ -70,7 +70,7 @@ pub struct TorrentMeta {
     pub sequential: bool,
     pub last_error: Option<ErrorInfo>,
     pub pending: Option<PendingAdd>,
-    /// Health tag: `files_missing`, `files_foreign`, `files_changed`, `storage_full`,
+    /// Health tag: `files_missing`, `files_foreign`, `files_mismatch`, `files_changed`, `storage_full`,
     /// `storage_unavailable` or `no_peers`. While set the planner keeps the torrent paused.
     pub health: Option<String>,
     /// Files whose verified data was found gone when the engine started (deleted while it was closed).
@@ -84,6 +84,21 @@ pub struct TorrentMeta {
     /// torrent's file, None for an earlier install's files. Only read while `health` is `files_foreign`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold_reason: Option<String>,
+    /// Counts of what the folder held when the torrent was held for another app's files. Only read while
+    /// `health` is `files_foreign`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing: Option<crate::types::ExistingFiles>,
+    /// Indices of the files that were already Maglev's own in the folder when the torrent was added. librqbit's
+    /// check hasn't ended while this isn't empty, and the planner leaves the torrent alone until it has: only
+    /// then is it known which of them match (`files_mismatch`) before anything is written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gate: Vec<u32>,
+    /// What the check found of the files in `gate`: how many are whole, out of the files the torrent downloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<crate::types::ReadyFiles>,
+    /// Files that were there and match no piece. Only read while `health` is `files_mismatch`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mismatch: Vec<u32>,
     /// Wall-clock milliseconds when a magnet started looking for its metadata.
     /// Set when the magnet is added, cleared when the metadata arrives.
     pub resolving_since_ms: Option<i64>,

@@ -52,7 +52,7 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 
 | Design | What it did | Result |
 |---|---|---|
-| `ContinueFiles.cfg` | The approved design. | All rules hold (8,975 states). |
+| `ContinueFiles.cfg` | The approved design. | All rules hold (21,791 states). |
 | `NoRestat.cfg` | Deletes the other app's file without checking it is still the file that was copied. | `NoBytesLost` breaks in 6 steps: the other app rewrites the file during the copy, and the new bytes are deleted. |
 | `NoJournal.cfg` | Keeps no swap record; Maglev starting deletes every leftover temporary file. | `NoBytesLost` breaks in 7 steps: Android closes Maglev after the original is deleted and before the rename, and the start-up sweep deletes the only copy. |
 | `SilentOverwrite.cfg` | librqbit as it is today: files that don't match are written over. | `NoSilentOverwrite` breaks in 3 steps. |
@@ -62,13 +62,14 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 
 | Action | Code (planned) |
 |---|---|
-| `Init` | `engine.rs` `add_resolved`: the `stat` pass and `foreign_file_in`; `hold_for_choice` for another app's files. |
+| `Init` | `engine/add.rs` `add_resolved`: the `stat` pass (`existing_in`) and `foreign_file_in`; `hold_for_choice` for another app's files; for Maglev's own files, the torrent is added paused with a `gate` and the planner leaves it alone. |
 | `YouOpenDialog`, `YouCancel`, `YouContinue`, `YouNewFolder` | `components/detail/ExistingFilesSheet.tsx`. |
 | `PickerGrants`, `PickerBack` | `pickFolder` in `MaglevEngineModule.kt` with `EXTRA_INITIAL_URI`, then the grant check. |
 | `StartCopy`, `FinishCopy` | `takeover.rs` (copy with hashing) fed a read descriptor by `storage/Takeover.kt`; the journal written with `write_atomic` before each step. |
 | `SwapOut`, `SwapIn` | `Takeover.kt` restat and `DocumentsContract.deleteDocument`; `takeover.rs` rename without replace. |
-| `CheckOwn` | librqbit's initial check, torrent added paused and held from the planner. |
-| `CheckDone`, `YouReplace`, `YouSkipThem`, `DeleteReplaced` | `resolve_files` / `resolve_held` answers; `files_mismatch`. |
+| `CheckOwn` | librqbit's initial check, torrent added paused and held from the planner (`engine/tick.rs` leaves a gated torrent out of the plan). |
+| `CheckDone` | `engine/gate.rs` `run_gates` / `judge_gate`: once the check has ended, a file with no verified piece and some byte that isn't zero is a mismatch and sets `files_mismatch`; otherwise the gate opens and the planner starts the torrent. |
+| `YouReplace`, `YouSkipThem`, `DeleteReplaced` | `resolve_files` `replace_mismatch` / `skip_mismatch` (`engine/add.rs`); `resolve_held` for another app's files. |
 | `Write` | librqbit writing pieces. |
 | `OtherAppChanges` | Another app. No Maglev code runs. |
 | `AndroidClosesMaglev`, `MaglevStarts` | Process death; `MaglevEngine::new` reads `<sessionDir>/takeover/*.json` before the session starts. |
@@ -76,5 +77,7 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 ## What the model leaves out
 
 - Pieces across files and files with nothing checkable: folded into each file's `Data` value ("can't check yet" is treated as "mismatch").
+- A file of zeros with no verified piece is `blank`, not a mismatch: a torrent that made the file and never wrote to it leaves exactly that, and writing over it loses nothing. Without this a torrent stopped half way would ask about every file it had made but not filled.
+- The saved `files_mismatch` question is kept across Android closing Maglev instead of checking again, and its answers don't look at the files once more. The model's check-again and look-again steps are needed for another app's files, whose bytes can change under Maglev; Maglev's own files only change if you change them yourself.
 - Free space: a copy that doesn't fit is the "can't use them" dialog, which changes nothing on disk.
 - More than one torrent, and the folder registry that keeps two transfers off the same paths.

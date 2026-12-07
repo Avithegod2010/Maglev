@@ -17,11 +17,12 @@ export * from './MaglevSettings.types.ts';
  * Why a torrent is stopped by its own condition. While set the engine keeps
  * the torrent paused; `paused_by` carries the same tag unless the user paused it first.
  */
-export type HealthTag = 'files_missing' | 'files_foreign' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
+export type HealthTag = 'files_missing' | 'files_foreign' | 'files_mismatch' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
 
 export const HEALTH_TAGS: readonly HealthTag[] = [
   'files_missing',
   'files_foreign',
+  'files_mismatch',
   'files_changed',
   'storage_full',
   'storage_unavailable',
@@ -99,6 +100,8 @@ export interface TorrentTelemetry {
   heldBytes?: number;
   /** Web seeds configured for the torrent. */
   webSeeds?: number;
+  /** Files that were there before the add and read as right after the check, out of the files it downloads. Null when none were there. */
+  readyFiles?: { ready: number; of: number } | null;
   /** Seconds a magnet has been looking for its metadata, null once it has it. */
   resolvingSecs?: number | null;
   /** Seconds spent downloading (not paused, queued, waiting, checking or seeding). 0 for items from before 0.26: show "—". */
@@ -462,12 +465,20 @@ export interface Snapshot {
   upLimitBps: number;
   /** 0 to 1, non-null only while MOVING. */
   moveProgress: number | null;
-  /** Why the torrent is stopped by its own condition. Null when healthy. `files_missing` and `files_foreign` mean it needs your choice. */
+  /** Why the torrent is stopped by its own condition. Null when healthy. `files_missing`, `files_foreign` and `files_mismatch` mean it needs your choice. */
   health: HealthTag | null;
   /** The folder a "Pick a folder" answer left the old files in, while it exists. Null or absent otherwise. */
   oldFolder?: string | null;
   /** With `files_foreign`: `longer` when a file of the same name in its folder is bigger than the torrent's file, so adding it would cut that file. Null or absent for an earlier install's files. */
   holdReason?: 'longer' | null;
+  /** With `files_foreign`: what its folder already holds, counted from names and sizes. Null or absent otherwise. */
+  existing?: ExistingFiles | null;
+  /** Files that were already there and read as right once the check ended, out of the files it downloads. Null or absent when none were there. */
+  readyFiles?: { ready: number; of: number } | null;
+  /** While `files_mismatch` holds the torrent: indices of the files that were there and match nothing. */
+  mismatchFiles?: number[];
+  /** While the check of files that were already there hasn't ended: their indices. Empty otherwise. */
+  checkingFiles?: number[];
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */
@@ -571,7 +582,24 @@ export interface FileHealthEntry {
 }
 
 /** `stop` and `again` take the file indices, `folder` takes a folder path, `recheck` takes neither. */
-export type ResolveFilesAction = 'stop' | 'again' | 'folder' | 'recheck';
+/** `skip_mismatch` and `replace_mismatch` answer `files_mismatch`: leave the files that match nothing, or delete them and download them again. */
+export type ResolveFilesAction = 'stop' | 'again' | 'folder' | 'recheck' | 'skip_mismatch' | 'replace_mismatch';
+
+/** What a torrent's folder holds, from names and sizes alone (nothing is opened). */
+export interface ExistingFiles {
+  /** Included files already there with some bytes. */
+  files: number;
+  /** Files the torrent downloads. */
+  of: number;
+  /** Bytes in the files that are there, each capped at the torrent's length for it. */
+  bytes: number;
+  /** Bytes of the files the torrent downloads. */
+  ofBytes: number;
+  /** Of `files`, those this install can't open for writing (another app's, or an earlier install's). */
+  foreign: number;
+  /** Of `files`, those longer than the torrent says. */
+  longer: number;
+}
 
 export interface DetailTracker {
   url: string;
@@ -1214,7 +1242,7 @@ export interface MaglevEngineApi {
    * `needsChoice: 'files_foreign'` when the torrent's folder holds its files from an earlier install: nothing was opened
    * or created, and the torrent waits in Needs your choice.
    */
-  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign'; holdReason?: 'longer' }>>;
+  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign'; holdReason?: 'longer'; existing?: ExistingFiles }>>;
   listTorrents(): Promise<
     EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
   >;

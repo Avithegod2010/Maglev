@@ -224,6 +224,9 @@ impl MaglevEngine {
             d
         };
         let handles = self.handles();
+        // Torrents whose check hasn't ended yet and that hold files of Maglev's own: judged first, and left out of
+        // the plan until they are.
+        let gated = self.run_gates(&handles).await;
         let now = now_secs();
         let cfg = self.config.lock().clone();
         let blocked = self.blocked.lock().clone();
@@ -249,7 +252,7 @@ impl MaglevEngine {
             let mut meta = self.meta.lock();
             for h in &handles {
                 let id = h.info_hash().as_string();
-                if moving.contains(&id) {
+                if moving.contains(&id) || gated.contains(&id) {
                     // Kept in `by_id` so its metadata is not swept as stale; kept out of `facts`.
                     by_id.insert(id, h.clone());
                     continue;

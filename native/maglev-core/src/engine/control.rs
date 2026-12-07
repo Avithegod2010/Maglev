@@ -94,6 +94,12 @@ impl MaglevEngine {
                     "Files from an earlier install are in this folder. Choose a folder first.",
                 ))
             }
+            Some(HEALTH_FILES_MISMATCH) => {
+                return Err(EngineError::new(
+                    ErrorCode::Unsupported,
+                    "Some files here are different. Choose what to do with them first.",
+                ))
+            }
             Some(HEALTH_STORAGE_UNAVAILABLE) => {
                 return Err(EngineError::new(
                     ErrorCode::Unsupported,
