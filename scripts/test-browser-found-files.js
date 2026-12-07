@@ -68,10 +68,13 @@ async function main() {
     check('master and variant on one player show as one video', f.hideVariantPlaylists(merged).map((i) => i.id).join() === 'mm,cx');
     {
       const tok = sniff;
-      const dup = f.mergeFound([], [tok('a', 'https://cdnx.test/v1.AAA?t=1'), tok('b', 'https://cdnx.test/v1.BBB'), tok('c', 'https://cdnx.test/v1.AAA?t=2')]);
-      check('same-page playlists with one page-derived name show as one video', f.hideVariantPlaylists(dup).map((i) => i.id).join() === 'a');
-      const two = f.mergeFound([], [tok('a', 'https://cdnx.test/v1.AAA'), tok('b', 'https://cdnx.test/v1.BBB', { pageUrl: 'https://animex.test/watch/other', pageTitle: 'Other Show' })]);
-      check('another page or another video keeps its own row', f.hideVariantPlaylists(two).length === 2);
+      const renew = f.mergeFound([], [tok('a', 'https://cdnx.test/uwu/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/uwu/v1.BBBBBBBB'), tok('c', 'https://cdnx.test/s/x.txt?t=1'), tok('d', 'https://cdnx.test/s/x.txt?t=2')]);
+      check('a renewed playlist address folds into one row with the newest address', f.hideVariantPlaylists(renew).map((i) => i.id).join() === 'b,d');
+      check('removing the renewed row does not bring the old address back', f.removeFound(renew, 'b').every((i) => i.id !== 'a'));
+      const apart = f.mergeFound([], [tok('a', 'https://cdnx.test/video-a/TOKENAAAAAAA'), tok('b', 'https://cdnx.test/video-b/TOKENBBBBBBB')]);
+      check('different paths on one CDN stay two videos', f.hideVariantPlaylists(apart).length === 2);
+      const two = f.mergeFound([], [tok('a', 'https://cdnx.test/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/v1.BBBBBBBB', { pageUrl: 'https://animex.test/watch/other', pageTitle: 'Other Show' })]);
+      check('another page keeps its own row', f.hideVariantPlaylists(two).length === 2);
       const named = [mk('p', { url: 'https://cdn.test/a.m3u8', stream: 'hls', ext: 'm3u8', name: 'a.m3u8' }), mk('q', { url: 'https://cdn.test2/a.m3u8', stream: 'hls', ext: 'm3u8', name: 'a.m3u8' })];
       check('playlists with their own name on other hosts stay', f.hideVariantPlaylists(named).length === 2);
     }
