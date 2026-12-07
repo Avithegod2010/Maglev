@@ -1239,6 +1239,9 @@ fn read_headers(h: &HeaderMap) -> Headers {
     }
 }
 
+/// Hosts the download client never sends through the user's proxy (see `build_client`).
+const LOOPBACK_DIRECT: &str = "127.0.0.1";
+
 pub(super) fn build_client(proxy: Option<&str>, scope: LanScope) -> Result<Client, String> {
     // Redirects are followed by `redirect::send_following` (a cookie per hop's own host, at most
     // 10 hops, https to http refused). This policy never follows: it refuses a hop onto the local network (unless the
@@ -1259,7 +1262,12 @@ pub(super) fn build_client(proxy: Option<&str>, scope: LanScope) -> Result<Clien
         .dns_resolver(Arc::new(GuardedResolver { scope }))
         .user_agent(USER_AGENT_DEFAULT);
     if let Some(p) = proxy {
-        b = b.proxy(reqwest::Proxy::all(p).map_err(|e| e.to_string())?);
+        // A file a web page built is offered to this engine at 127.0.0.1 on the phone. Through a proxy on another
+        // machine that address is the proxy's own loopback, so the file could never be fetched. 127.0.0.1 always
+        // means this phone, so going direct reaches what was meant and hides nothing a proxy could carry; every
+        // other host still goes through the proxy.
+        let all = reqwest::Proxy::all(p).map_err(|e| e.to_string())?;
+        b = b.proxy(all.no_proxy(reqwest::NoProxy::from_string(LOOPBACK_DIRECT)));
     }
     b.build().map_err(|e| e.to_string())
 }
