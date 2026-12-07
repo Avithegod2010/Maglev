@@ -628,8 +628,6 @@ export const linkBatchCopy = {
     adding: (n: number) => `Queued ${n} ${n === 1 ? 'link' : 'links'}.`,
     added: (ok: number, total: number) => `Added ${ok} of ${total} links.`,
     someFailed: (n: number) => `${n} couldn't be added.`,
-    undone: 'Removed the links you just added.',
-    undoFailed: "Couldn't remove the links just added.",
   },
   undo: 'Undo',
   /** The options row above Add: folder, video quality (only when a video page is ticked) and when it starts. */

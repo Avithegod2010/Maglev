@@ -15,7 +15,6 @@ import { useBrowserPrefs } from '../utils/prefs/browser';
 import { PLAYLIST_QUALITIES, defaultPlaylistQuality, type PlaylistQuality } from '../utils/videoPlaylist';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
-import { batchUndoWindowMs } from '../utils/undoWindow';
 import { refreshBatchUndoTimeout } from '../utils/batchUndoNative';
 import { PixelIcon, type PixelIconName } from '../components/PixelIcon';
 import { Checkbox } from '../components/detail/Checkbox';
@@ -271,21 +270,9 @@ export default function AddLinksScreen() {
       return;
     }
     haptic('commit');
-    const id = res.id;
     router.dismissTo('/');
-    showNotice(
-      {
-        message: C.notices.adding(entries.length),
-        actionLabel: C.undo,
-        onAction: () => {
-          void maglevEngine
-            .linkQueueUndo(id)
-            .then((u) => showNotice({ message: u.ok ? C.notices.undone : C.notices.undoFailed }, 6000))
-            .catch(() => showNotice({ message: C.notices.undoFailed }, 6000));
-        },
-      },
-      batchUndoWindowMs(),
-    );
+    // No Undo here: the batch's line in Transfers has the one Undo, and it stays for the whole window.
+    showNotice({ message: C.notices.adding(entries.length) }, 4000);
   }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, folder, paused, router, showNotice]);
 
   const renderItem = useCallback(
