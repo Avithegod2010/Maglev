@@ -20,6 +20,7 @@ import { endPrivateSiteChoices, privateSession } from '../utils/browser/privateS
 import { startUpdates } from '../utils/update';
 import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests';
 import { installGlobalHandler, setCurrentRoute } from '../utils/crashLog';
+import { watchRollup } from '../utils/stats';
 
 // Record uncaught JS errors on this phone, then let React Native handle them as before.
 installGlobalHandler();
@@ -106,6 +107,9 @@ function AppNavigation() {
     // Site choices from that session go back as they were too.
     endPrivateSiteChoices();
   }, []);
+
+  // Stats rollup: once when the app comes back and the local month has changed since the last one.
+  useEffect(() => watchRollup(), []);
 
   // Push the saved schedule and feed rules to Kotlin once the engine is up.
   const engineReady = engineStatus.kind === 'ready';

@@ -86,8 +86,8 @@ async function main() {
   await Schema.migrate(dbR);
   const stR = Store.createStatsStore(dbR, () => ({ keepStats: true, mobileLimitMb: null }));
   await stR.recordFinished(rec, 0);
-  await stR.reset();
-  check('reset empties all tables', (await stR.listRecords()).length === 0 && (await stR.listDaily()).length === 0 && (await stR.listMonthly()).length === 0);
+  await stR.forget(null);
+  check('forget empties all tables', (await stR.listRecords()).length === 0 && (await stR.listDaily()).length === 0 && (await stR.listMonthly()).length === 0);
 
   // ---- recorder: snapshots to items
   const tsnap = (o = {}) => ({ id: 'h1', name: 'Movie', state: 'DOWNLOADING', pausedBy: null, finished: false, progressBytes: 0, totalBytes: 1000, includedBytes: 1000, uploadedBytes: 0, addedAt: S(T0) - 50, error: null, ...o });
@@ -304,13 +304,76 @@ async function main() {
   rf.setNow(T0 + 1000);
   await rf.r.onSnapshot([tsnap({ sessionBytes: 400, bytesWifi: 400, activeSecs: 5, finishedAt: S(T0) + 1, mainFile: 'show.mkv' })], [lsnap({ id: 'd7', name: 'song.mp3', sessionBytes: 100, bytesWifi: 100, activeSecs: 2, finishedAt: S(T0) + 1 })]);
   const fr = await rf.st.listRecords();
-  check('finish rows carry media and unknown via', fr.length === 2 && fr.find((r) => r.id === 'h1').media === 'video' && fr.find((r) => r.id === 'd7').media === 'audio' && fr.every((r) => r.via === null && r.host === null));
+  check('finish rows carry media and the guessed via', fr.length === 2 && fr.find((r) => r.id === 'h1').media === 'video' && fr.find((r) => r.id === 'd7').media === 'audio' && fr.find((r) => r.id === 'h1').via === 'torrent' && fr.find((r) => r.id === 'd7').via === 'link' && fr.find((r) => r.id === 'd7').host === 'example.com' && fr.find((r) => r.id === 'h1').host === null, JSON.stringify(fr.map((r) => [r.id, r.via, r.host, r.media])));
   const rd = await rf.dbx.all('SELECT downloaded, torrent_downloaded t, blocked, finished FROM stats_daily');
   check('the torrent part of the day is only the torrent bytes', rd.length === 1 && rd[0].downloaded === 500 && rd[0].t === 400 && rd[0].blocked === 0 && rd[0].finished === 2, JSON.stringify(rd));
   check('the baseline lives in the database after a finish', Object.keys((await rf.getBaseline()) ?? {}).sort().join() === 'd7,h1');
   const Blk = await import('../utils/stats/blocker.ts');
   const Der = await import('../utils/stats/derive.ts');
-  check('hook stubs return unknown and 0', Blk.takeBlocked() === 0 && eq(Der.deriveStats({}, {}), { via: null, host: null, format: null, durationSecs: null, batch: null, boostMobileBytes: 0, noSite: 0 }));
+  check('nothing blocked reads 0, an item nobody tagged is a plain link', Blk.takeBlocked() === 0 && eq(Der.deriveStats({ id: 'zz', kind: 'link', urlDisplay: '' }, {}), { via: 'link', host: null, format: null, durationSecs: null, batch: null, boostMobileBytes: 0, noSite: 0 }));
+
+  // ---- capture: siteHost, statsTag, deriveStats
+  const Site = await import('../utils/stats/site.ts');
+  const Tag = await import('../utils/stats/tag.ts');
+  const sh = Site.siteHost;
+  check('siteHost: host only, lowercase, no userinfo, port, www or m', sh('https://User:pw@WWW.Example.com:8443/a/b?q=1') === 'example.com' && sh('http://m.youtube.com/watch?v=1') === 'youtube.com' && sh('https://www.www.x.org/') === 'www.x.org');
+  check('siteHost: a trailing dot is dropped', sh('https://cdn.example.com./f') === 'cdn.example.com');
+  check('siteHost: capped at 253 characters', sh('https://' + 'a'.repeat(300) + '.com/').length === 253);
+  check('siteHost: private and loopback addresses are never kept', ['http://10.1.2.3/', 'http://172.16.0.1/', 'http://172.31.9.9/', 'http://192.168.1.5:8080/f', 'http://127.0.0.1/', 'http://169.254.1.1/', 'http://[::1]/', 'http://[fc00::1]/', 'http://[fd12:3456::1]/', 'http://[fe80::1]/'].every((u) => sh(u) === null));
+  check('siteHost: public addresses are kept', sh('http://8.8.8.8/x') === '8.8.8.8' && sh('http://172.32.0.1/') === '172.32.0.1' && sh('http://[2001:db8::1]:80/') === '2001:db8::1');
+  check('siteHost: local names and names with no dot are never kept', ['http://nas.local/', 'http://box.lan/', 'http://x.home/', 'http://svc.internal/', 'http://a.localhost/', 'http://nas/', 'http://localhost:3000/'].every((u) => sh(u) === null));
+  check('siteHost: no address, no host', sh('magnet:?xt=urn:btih:abc') === null && sh('') === null && sh(null) === null && sh('not a url') === null);
+
+  check('statsTag: off attaches nothing', Tag.statsTag({ via: 'video', format: '1080p' }, false) === undefined);
+  check('statsTag: long text and bad lengths are dropped', eq(Tag.statsTag({ via: 'video', format: 'x'.repeat(25), durationSec: 172801, batch: 'abcdef012345' }, true), { via: 'video', batch: 'abcdef012345' }) && eq(Tag.statsTag({ durationSec: 0 }, true), undefined) && Tag.statsTag({ durationSec: 90.4 }, true).durationSec === 90);
+  check('statsTag: a site name up to 253 characters stays', Tag.statsTag({ via: 'debrid', site: 's'.repeat(253) }, true).site.length === 253 && Tag.statsTag({ site: 's'.repeat(254) }, true) === undefined);
+  check('statsOption spreads nothing when off', eq(Tag.statsOption({ via: 'link' }, false), {}) && eq(Tag.statsOption({ via: 'link' }, true), { stats: { via: 'link' } }));
+  check('browserTag marks private browsing as no site', eq(Tag.browserTag(true), { via: 'browser', noSite: true }) && eq(Tag.browserTag(false), { via: 'browser' }));
+  check('formats: height, audio and conversions', Tag.videoFormat(1080) === '1080p' && Tag.videoFormat(null) === undefined && Tag.audioFormatOf('mp3', true, 'mp3') === 'mp3' && Tag.audioFormatOf(null, true, 'webm') === 'original' && Tag.audioFormatOf(null, false, 'm4a') === 'm4a' && Tag.audioFormatOf(null, false, 'opus') === 'opus');
+
+  const base = { errored: false, activeSecs: 0, finishedAt: 1, sessionBytes: 0, uploaded: 0, bytesWifi: 0, bytesMobile: 0, addedAt: 0, downloading: false, size: 1, name: 'f', fileName: 'f' };
+  const dsnap = (o) => ({ id: 'dd', urlDisplay: 'https://cdn.test/x/f.bin', ...o });
+  const derive = (kind, snap, tsn) => { Der.rememberSnapshots(tsn ? [snap] : [], tsn ? undefined : [snap]); return Der.deriveStats({ ...base, id: snap.id, kind, urlDisplay: snap.urlDisplay ?? '' }, {}); };
+  check('derive: a tagged video is video and the host is the page, never the CDN', (() => { const x = derive('link', dsnap({ pageUrl: 'https://www.youtube.com/watch?v=1', fromRead: true, stats: { via: 'video', format: '1080p', durationSec: 212, batch: 'ab12' } })); return x.via === 'video' && x.host === 'youtube.com' && x.format === '1080p' && x.durationSecs === 212 && x.batch === 'ab12' && x.noSite === 0; })());
+  check('derive: noSite stores no host whatever else is known', (() => { const a = derive('link', dsnap({ pageUrl: 'https://youtube.com/watch?v=1', fromRead: true, stats: { via: 'video', noSite: true } })); const b = derive('link', dsnap({ pageUrl: 'https://news.test/a', stats: { via: 'browser', noSite: true } })); return a.host === null && a.noSite === 1 && b.via === 'browser' && b.host === null && b.noSite === 1; })());
+  check('derive: a browser file takes the page host', (() => { const x = derive('link', dsnap({ pageUrl: 'https://files.example.org/get', stats: { via: 'browser' } })); return x.via === 'browser' && x.host === 'files.example.org'; })());
+  check('derive: a link and a share take the host of the add address', (() => { const a = derive('link', dsnap({ stats: { via: 'link' } })); const b = derive('link', dsnap({ stats: { via: 'share' } })); return a.via === 'link' && a.host === 'cdn.test' && b.via === 'share' && b.host === 'cdn.test'; })());
+  check('derive: a LAN address is never a site', derive('link', dsnap({ urlDisplay: 'http://192.168.1.9/f.zip', stats: { via: 'link' } })).host === null);
+  check('derive: debrid takes the service name from the tag, else none', (() => { const a = derive('link', dsnap({ debridJobId: 'j1', stats: { via: 'debrid', site: 'TorBox' } })); const b = derive('link', dsnap({ debridJobId: 'j1' })); return a.via === 'debrid' && a.host === 'TorBox' && b.via === 'debrid' && b.host === null; })());
+  check('derive: precedence debrid, video, browser, share, torrent or link', derive('link', dsnap({ debridJobId: 'j', fromRead: true, pageUrl: 'https://a.test/', stats: { via: 'share' } })).via === 'debrid' && derive('link', dsnap({ fromRead: true, pageUrl: 'https://a.test/', stats: { via: 'share' } })).via === 'video' && derive('link', dsnap({ pageUrl: 'https://a.test/', stats: { via: 'share' } })).via === 'browser' && derive('link', dsnap({ stats: { via: 'share' } })).via === 'share');
+  check('derive: no tag falls back by what the snapshot says', derive('link', dsnap({ debridJobId: 'j' })).via === 'debrid' && derive('link', dsnap({ fromRead: true })).via === 'video' && derive('link', dsnap({ pageUrl: 'https://a.test/' })).via === 'browser' && derive('link', dsnap({})).via === 'link' && derive('torrent', { id: 'tt' }, true).via === 'torrent');
+  check('derive: a shared magnet is share with no host', (() => { const x = derive('torrent', { id: 'tt', stats: { via: 'share' } }, true); return x.via === 'share' && x.host === null; })());
+  check('derive: junk in the tag is ignored', (() => { const x = derive('link', dsnap({ stats: { via: 'nope', durationSec: 999999 } })); return x.via === 'link' && x.durationSecs === null; })());
+
+  // ---- blocker counter: view ids, private and off gates, blocked_since
+  Blk.takeBlocked();
+  Blk.noteBlockedTotal('t1', 'v1', 5, false);
+  Blk.noteBlockedTotal('t1', 'v1', 9, false);
+  check('blocker adds only the change of a running total', Blk.takeBlocked() === 9);
+  Blk.noteBlockedTotal('t1', 'v1', 12, false);
+  Blk.noteBlockedTotal('t1', 'v2', 3, false);
+  check('a new view id means the count restarted, so its whole total is new', Blk.takeBlocked() === 3 + 3);
+  Blk.noteBlockedTotal('t1', 'v2', 10, true);
+  Blk.noteBlockedTotal('t1', 'v2', 14, false);
+  check('blocks made while private are never counted later', Blk.takeBlocked() === 4);
+  Prefs.setStatsPrefs({ keepStats: false });
+  Blk.noteBlockedTotal('t1', 'v2', 40, false);
+  Prefs.setStatsPrefs({ keepStats: true });
+  Blk.noteBlockedTotal('t1', 'v2', 41, false);
+  check('blocks made while Stats are off are never counted later', Blk.takeBlocked() === 1);
+  Blk.noteBlockedTotal('t2', 'v9', 7, false);
+  Blk.noteBlockedTotal('t2', 'v9', 7, false);
+  check('a repeated total adds nothing and a total that fell is ignored', Blk.takeBlocked() === 7 && (Blk.noteBlockedTotal('t2', 'v9', 2, false), Blk.takeBlocked() === 0));
+  const metaMem = new Map();
+  Blk.attachBlockerStore({ getMeta: async (k) => metaMem.get(k) ?? null, setMeta: async (k, v) => { metaMem.set(k, v); } });
+  Blk.noteBlockedTotal('t3', 'v1', 2, false);
+  Blk.takeBlocked();
+  await new Promise((r) => setTimeout(r, 20));
+  const since = metaMem.get('blocked_since');
+  Blk.noteBlockedTotal('t3', 'v1', 5, false);
+  Blk.takeBlocked();
+  await new Promise((r) => setTimeout(r, 20));
+  check('blocked_since is the first day a count was kept and stays', /^\d{4}-\d\d-\d\d$/.test(since) && metaMem.get('blocked_since') === since);
 
   // ---- origin tags
   check('originKey magnet', Src.originKey('magnet:?xt=urn:btih:' + 'AB'.repeat(20) + '&dn=x') === 'h:' + 'ab'.repeat(20));
@@ -389,9 +452,9 @@ async function main() {
 
   // ---- backup section
   const sec = Bk.buildStatsSection({ records: fx, daily, monthly });
-  check('section shape', sec.v === 1 && sec.records.length === 4 && sec.daily.length === 5 && sec.monthly.length === 1);
+  check('section shape', sec.v === 2 && sec.records.length === 4 && sec.daily.length === 5 && sec.monthly.length === 1);
   const parsed = Bk.parseStatsSection(JSON.parse(JSON.stringify(sec)));
-  check('section round trips', eq(parsed, sec));
+  check('section round trips', eq(Bk.parseStatsSection(JSON.parse(JSON.stringify(parsed))), parsed) && parsed.records.length === 4 && parsed.v === 2);
   check('junk section is dropped', Bk.parseStatsSection({ v: 1, records: [{ nope: 1 }, 5], daily: 'x' }).records.length === 0 && Bk.parseStatsSection(null) === null && Bk.parseStatsSection({ v: 99 }) === null);
   const dbB = fakeDb();
   await Schema.migrate(dbB);
@@ -401,7 +464,7 @@ async function main() {
   check('restore adds missing, keeps existing', added.records === 3 && (await stB.listRecords()).length === 4 && (await stB.listDaily()).length === 5);
   check('restore twice adds nothing', (await stB.importSection(sec)).records === 0);
   const back = await stB.exportSection();
-  check('export section from store', back.records.length === 4 && back.v === 1);
+  check('export section from store', back.records.length === 4 && back.v === 2);
 
   // ---- backup wiring (optional section, off by default)
   const BE = await import('../utils/backup/export.ts');
@@ -410,9 +473,9 @@ async function main() {
   const baseDeps = { appVersion: '0.26', now: () => 1, settings: (await import('../modules/maglev-engine/src/MaglevSettings.types.ts')).DEFAULT_SETTINGS, readPref: () => undefined, torrents: [], downloads: [], torrentData: async () => null };
   const without = await BE.buildBackup(baseDeps);
   check('backup has no stats unless asked', !('stats' in without) && !BE.serializeBackup(without).includes('"stats"'));
-  const withStats = await BE.buildBackup({ ...baseDeps, stats: sec });
+  const withStats = await BE.buildBackup({ ...baseDeps, stats: parsed });
   const reparsed = BM.parseBackup(BE.serializeBackup(withStats));
-  check('backup with stats round trips', reparsed.ok && eq(reparsed.backup.stats, sec));
+  check('backup with stats round trips', reparsed.ok && eq(reparsed.backup.stats, parsed));
   const reNo = BM.parseBackup(BE.serializeBackup(without));
   check('old backup parses without stats', reNo.ok && !('stats' in reNo.backup));
   let applied = 0;
@@ -421,6 +484,181 @@ async function main() {
   check('stats not restored unless ticked', applied === 0);
   await BI.restoreBackup(reparsed.backup, new Set(['stats']), rdeps);
   check('stats restored when ticked', applied === 1);
+
+  // ---- rollup, Forget, milestones, backup v2, slice (stats revamp)
+  const mkS = async () => { const d = fakeDb(); await Schema.migrate(d); return { d, s: Store.createStatsStore(d, () => ({ keepStats: true, mobileLimitMb: null })) }; };
+  const Sl = await import('../utils/stats/slice.ts');
+  const Ms = await import('../utils/stats/milestones.ts');
+  const Pt = await import('../utils/stats/parts.ts');
+  const row = (id, at, o = {}) => ({ id, kind: 'link', name: id + '.mp4', size: 1000, category: null, source: null, activeSecs: 10, sessionBytes: 1000, uploaded: 0, bytesWifi: 1000, bytesMobile: 0, addedAt: at - 30, finishedAt: at, retries: 0, via: 'video', host: 'youtube.com', media: 'video', format: '1080p', durationSecs: 600, batch: null, boostMobileBytes: 0, noSite: 0, ...o });
+  const at = (y, m, d, h = 12) => S(Date.UTC(y, m - 1, d, h));
+  const NOW = Date.UTC(2026, 10, 28, 12);
+  {
+    const { d, s: st } = await mkS();
+    // month-aligned: Nov 2025 is the 12th month back and stays; Oct 2025 folds whole.
+    await st.recordFinished(row('keep', at(2025, 11, 1, 1)), 0);
+    await st.recordFinished(row('o1', at(2025, 10, 31, 23), { via: 'torrent', kind: 'torrent', host: null, format: null, media: 'video', batch: 'b1' }), 0);
+    await st.recordFinished(row('o2', at(2025, 10, 2), { name: 'a.mp3', media: 'audio', format: 'mp3', batch: 'b1', boostMobileBytes: 400, size: 5000 }), 0);
+    check('fold: whole old month only', (await st.foldOld(NOW, 0)) === 2 && (await st.listRecords()).map((r) => r.id).join() === 'keep');
+    const parts = await d.all("SELECT dim, key, count, bytes, secs FROM stats_monthly_part WHERE month = '2025-10'");
+    const pv = (dim, key) => parts.find((p) => p.dim === dim && p.key === key);
+    check('fold: via, viat, media, albums, boost parts', pv('via', 'torrent').count === 1 && pv('viat', 'video').count === 1 && pv('media', 'audio').count === 1 && pv('albums', '').count === 1 && pv('boost', '').bytes === 400 && pv('media', 'video').secs === 600);
+    check('fold: wkhr and speed parts', parts.some((p) => p.dim === 'wkhr') && pv('speed', '0').count === 2);
+    const bests = await d.all("SELECT what, value FROM stats_monthly_best WHERE month = '2025-10'");
+    check('fold: best kept', bests.find((b) => b.what === 'biggest').value === 5000 && bests.some((b) => b.what === 'fastest'));
+    check('fold: last_fold set', (await st.getMeta('last_fold')) === '2026-11' && !(await st.foldDue(NOW, 0)) && (await st.foldDue(Date.UTC(2026, 11, 1), 0)));
+    check('fold: nothing left to fold', (await st.foldOld(NOW, 0)) === 0);
+  }
+  {
+    // 20,000 cap: rows over it fold the oldest whole month even inside the window
+    const { d, s: st } = await mkS();
+    d.raw.exec('BEGIN');
+    const ins = d.raw.prepare("INSERT INTO stats (id, kind, finished_at, added_at, session_bytes, active_secs) VALUES (?, 'link', ?, 0, 1, 0)");
+    for (let i = 0; i < 100; i++) ins.run('m' + i, at(2026, 9, 5) + i);
+    for (let i = 0; i < 20000; i++) ins.run('n' + i, at(2026, 11, 5) + i);
+    d.raw.exec('COMMIT');
+    await st.commitPlan({ gen: st.gen(), tz: 0, now: NOW, finished: [], days: [], baseline: {} });
+    const left = (await d.all('SELECT COUNT(*) AS n FROM stats'))[0].n;
+    check('cap: oldest month folded after a write', left === 20000 && (await st.listMonthly())[0].month === '2026-09');
+  }
+  {
+    // Forget: stale plans are dropped, everything goes, baseline is the items seen now
+    const { s: st } = await mkS();
+    await st.recordFinished(row('x', at(2026, 11, 20)), 0);
+    await st.checkMilestones(NOW, 0);
+    const g = st.gen();
+    st.bumpGen();
+    check('forget: stale plan is dropped', (await st.commitPlan({ gen: g, finished: [row('y', at(2026, 11, 21))], days: [], baseline: {} })) === false && (await st.listRecords()).length === 1);
+    await st.setMeta('blocked_since', '2026-11-01');
+    await st.forget(Rec.toItems([], [lsnap({ id: 'live', state: 'downloading' })]));
+    check('forget: tables and meta empty', (await st.listRecords()).length === 0 && (await st.listDaily()).length === 0 && (await st.getMeta('blocked_since')) === null && (await st.getMeta('last_fold')) === null);
+    check('forget: baseline lists what is running', Object.keys((await st.getBaseline()) ?? {}).join() === 'live');
+    await st.forget(null);
+    check('forget(null) clears the baseline', (await st.getBaseline()) === null);
+  }
+  {
+    // recorder.forget runs on its queue and a later flush cannot bring history back
+    const { s: st } = await mkS();
+    let now = T0;
+    const recr = Rec.createRecorder({ store: st, prefs: () => ({ keepStats: true, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => now, tz: () => 0 });
+    await recr.onSnapshot([], [lsnap({ id: 'f1' })]);
+    now += 5000;
+    await recr.onSnapshot([], [lsnap({ id: 'f1', finishedAt: S(now), sessionBytes: 2000, state: 'done' })]);
+    check('recorder wrote the finish', (await st.listRecords()).length === 1);
+    await recr.forget([], [lsnap({ id: 'f1', finishedAt: S(now), sessionBytes: 2000, state: 'done' })]);
+    await recr.flush();
+    check('recorder.forget leaves nothing and the finished item is not recounted', (await st.listRecords()).length === 0 && (await st.listDaily()).length === 0);
+    now += 5000;
+    await recr.onSnapshot([], [lsnap({ id: 'f1', finishedAt: S(T0 + 5000), sessionBytes: 2000, state: 'done' })]);
+    check('after forget the same finished item stays out', (await st.listRecords()).length === 0);
+  }
+  {
+    // milestones: stamped once, dates stay, derived from rows and parts
+    const { s: st } = await mkS();
+    await st.addDaily('2026-10-01', { downloaded: 60 * 1024 ** 3, finished: 600 });
+    await st.addDaily('2026-10-02', { downloaded: 50 * 1024 ** 3, finished: 450 });
+    await st.commitPlan({ gen: 0, tz: 0, now: NOW, finished: [row('k', at(2026, 11, 3), { format: '2160p', via: 'debrid', host: 'Real-Debrid' })], days: [], baseline: {} });
+    const ms = Object.fromEntries((await st.listMilestones()).map((m) => [m.key, m]));
+    check('milestones: gb100, dl1000, first4k, firstDebrid stamped', ['gb100', 'dl1000', 'first4k', 'firstDebrid'].every((k) => ms[k]) && !ms.tb1 && !ms.dl5000 && !ms.night50);
+    check('milestones: date is the day it was reached', Rec.dayKey(ms.gb100.at * 1000, 0) === '2026-10-02' && ms.first4k.at === at(2026, 11, 3));
+    await st.addDaily('2026-11-04', { downloaded: 2000 * 1024 ** 3, finished: 5000 });
+    await st.checkMilestones(NOW, 0);
+    const again = Object.fromEntries((await st.listMilestones()).map((m) => [m.key, m]));
+    check('milestones: new ones stamped, old dates never move', again.tb1 && again.dl5000 && again.gb100.at === ms.gb100.at);
+    await st.markMilestonesSeen(['gb100', 'nope']);
+    check('milestones: seen flag', (await st.listMilestones()).find((m) => m.key === 'gb100').seen === 1);
+    const night = Ms.checkMilestones({ daily: [], rows: [], finishes: Array.from({ length: 50 }, (_, i) => at(2026, 11, 1 + (i % 28), 2) + i), parts: [] }, new Set(), 1, 0);
+    check('milestones: 50 night finishes', night.length === 1 && night[0].key === 'night50');
+    const nightParts = Ms.checkMilestones({ daily: [], rows: [], finishes: [], parts: [{ dim: 'wkhr', key: String(1 * 24 + 3), count: 50 }, { dim: 'wkhr', key: String(1 * 24 + 15), count: 99 }] }, new Set(), 777, 0);
+    check('milestones: night count reads folded parts', nightParts[0]?.key === 'night50' && nightParts[0].at === 777);
+  }
+  {
+    // backup v2: round trip through a folded month, merge rules, v1, cap
+    const A = await mkS();
+    await A.s.recordFinished(row('a-old', at(2025, 9, 9), { size: 777 }), 0);
+    await A.s.recordFinished(row('a-new', at(2026, 11, 9), { via: 'debrid', host: 'Real-Debrid' }), 0);
+    await A.s.addDaily('2026-11-09', { blocked: 12, torrentDownloaded: 5 });
+    await A.s.setMeta('blocked_since', '2026-11-01');
+    await A.s.foldOld(NOW, 0);
+    await A.s.checkMilestones(NOW, 0);
+    const sec2 = Bk.parseStatsSection(JSON.parse(JSON.stringify(Bk.buildStatsSection(await A.s.exportSection()))));
+    check('v2 section carries parts, best, milestones, meta', sec2.v === 2 && sec2.parts.length > 0 && sec2.best.length > 0 && sec2.milestones.length > 0 && sec2.meta.blocked_since === '2026-11-01' && sec2.records[0].via === 'debrid' && sec2.daily.some((x) => x.blocked === 12));
+    const B = await mkS();
+    const r1 = await B.s.importSection(sec2, { now: NOW, tz: 0 });
+    const eB = await B.s.exportSection();
+    check('v2 restore brings everything', r1.records === 1 && r1.monthly === 1 && r1.parts > 0 && eB.best.length === sec2.best.length && eB.meta.blocked_since === '2026-11-01');
+    const before = JSON.stringify(eB);
+    await B.s.importSection(sec2, { now: NOW, tz: 0 });
+    check('v2 restore twice changes nothing', JSON.stringify(await B.s.exportSection()) === before);
+    // a restored row older than the window folds at once, and its month is then closed to a later restore
+    const old = Bk.parseStatsSection({ v: 2, records: [row('late', at(2025, 5, 5))], daily: [], monthly: [], parts: [], best: [], milestones: [] });
+    await B.s.importSection(old, { now: NOW, tz: 0 });
+    check('restored old rows fold at once', (await B.s.listRecords()).every((r) => r.id !== 'late') && (await B.s.listMonthly()).some((m) => m.month === '2025-05'));
+    await B.s.importSection(old, { now: NOW, tz: 0 });
+    check('a folded month is closed to rows', (await B.s.listRecords()).every((r) => r.id !== 'late') && (await B.s.listMonthly()).find((m) => m.month === '2025-05').finished === 1);
+    // days: larger value per column; milestones: earlier date; blocked_since: earlier
+    const C = await mkS();
+    await C.s.addDaily('2026-11-09', { downloaded: 9999, blocked: 3, finished: 1 });
+    await C.s.setMeta('blocked_since', '2026-12-01');
+    await C.s.importSection({ ...sec2, milestones: [{ key: 'gb100', at: 5, seen: 1 }] }, { now: NOW, tz: 0 });
+    const cd = (await C.s.listDaily()).find((x) => x.day === '2026-11-09');
+    check('days merge by larger value per column', cd.downloaded === 9999 && cd.blocked === 12 && cd.torrentDownloaded === 5);
+    check('earlier blocked_since wins', (await C.s.getMeta('blocked_since')) === '2026-11-01');
+    check('earlier milestone date wins, seen stays', (await C.s.listMilestones()).find((m) => m.key === 'gb100')?.at === 5 && (await C.s.listMilestones()).find((m) => m.key === 'gb100').seen === 1);
+    // v1 and cap and validation
+    const v1 = Bk.parseStatsSection({ v: 1, records: [row('v1', at(2026, 11, 1), { via: 'bogus', host: 'x'.repeat(300), format: 'y'.repeat(20), durationSecs: 999999, batch: 'z'.repeat(30) })], daily: [], monthly: [] });
+    const r0 = v1.records[0];
+    check('v1 reads as v2 with empty lists', v1.v === 2 && v1.parts.length === 0 && v1.meta.blocked_since === null);
+    check('record fields are validated', r0.via === null && r0.host === null && r0.format === null && r0.durationSecs === null && r0.batch === null);
+    check('newer version refused', Bk.parseStatsSection({ v: 3 }) === null);
+    check('past the sanity cap is refused whole', Bk.parseStatsSection({ v: 2, daily: new Array(200001).fill({ day: '2026-01-01' }) }) === null && Bk.parseStatsSection({ v: 2, daily: new Array(200000).fill(5) }) !== null);
+    check('junk dims, months, milestones dropped', Bk.parseStatsSection({ v: 2, parts: [{ month: '2026-1', dim: 'via', key: '' }, { month: '2026-01', dim: 'nope', key: '' }, { month: '2026-01', dim: 'via', key: 'video', count: 1 }], best: [{ month: '2026-01', what: 'x', value: 1 }], milestones: [{ key: 'zzz', at: 1 }, { key: 'tb1', at: 1 }] }).parts.length === 1);
+  }
+  {
+    // slice: a folded month and detail rows read as one list; All range; vs lines; cards
+    const { s: st } = await mkS();
+    const DN = (y, m, d) => Math.round(Date.UTC(y, m - 1, d) / 86400000);
+    await st.recordFinished(row('s1', at(2025, 6, 10), { via: 'video', host: 'youtube.com', sessionBytes: 6 * 1048576, activeSecs: 3, size: 9 }), 0);
+    await st.recordFinished(row('s2', at(2025, 6, 11), { via: 'torrent', kind: 'torrent', host: null, format: null, media: 'file', sessionBytes: 3 * 1048576, activeSecs: 3, size: 8 }), 0);
+    await st.recordFinished(row('s3', at(2026, 11, 24), { via: 'debrid', host: 'Real-Debrid', sessionBytes: 30 * 1048576, activeSecs: 3, format: '2160p' }), 0);
+    await st.recordFinished(row('s4', at(2026, 11, 25, 22), { via: null, host: null, media: 'audio', format: 'mp3', batch: 'p', durationSecs: 200, name: 'q.mp3' }), 0);
+    await st.addDaily('2026-11-24', { downloaded: 30 * 1048576, blocked: 100 });
+    await st.addDaily('2026-11-18', { downloaded: 10 * 1048576 });
+    await st.foldOld(NOW, 0);
+    const T = DN(2026, 11, 28);
+    const all = await st.slice(Sl.allRange(T), 0);
+    const c = Sl.cardsOf(all, { today: T, tz: 0 });
+    check('slice all: rows plus folded months', all.rows.length === 2 && all.monthly.length === 1 && all.parts.via.video.count === 1 && all.parts.via.torrent.count === 1);
+    check('slice all: cargo has an unknown row', c.cargoCount.rows.some((r) => r.via === '') && c.cargoCount.rows.reduce((a, r) => a + r.pct, 0) === 100);
+    const month = await st.slice({ kind: 'month', start: DN(2026, 11, 1), end: DN(2026, 11, 30) }, 0);
+    const cm = Sl.cardsOf(month, { today: T, tz: 0 });
+    check('slice month: unknown rows left out with a note', !cm.cargoSize.rows.some((r) => r.via === '') && cm.cargoSize.olderLeftOut && cm.cargoSize.rows[0].via === 'debrid');
+    check('slice month: tiles', cm.downloaded === 40 * 1048576 && cm.topPlace.via === 'debrid' && cm.blocker.blocked === 100 && cm.blocker.dataBytes === 100 * 24 * 1024 && Math.abs(cm.blocker.secs - 30) < 1e-9);
+    const june = await st.slice({ kind: 'month', start: DN(2025, 6, 1), end: DN(2025, 6, 30) }, 0);
+    check('slice of a folded month reads its parts and best', june.rows.length === 0 && june.monthly.length === 1 && june.best.biggest.value === 9 && june.parts.torrent[''].count === 1);
+    const week = await st.slice({ kind: 'week', start: DN(2025, 6, 9), end: DN(2025, 6, 15) }, 0);
+    check('a week inside a folded month has no parts', week.monthly.length === 0 && Object.keys(week.parts).length === 0);
+    check('sites: debrid name tagged, torrents left out', Sl.topSites(all, 'count').every((x) => x.host !== '') && Sl.topSites(all, 'count').find((x) => x.host === 'Real-Debrid').debrid === true);
+    check('saved: songs, albums, video time', c.saved.songs === 1 && c.saved.albums === 1 && c.saved.videoSecs === 1200);
+    check('quality: 4K picked, mostly named', c.quality.picked4k === 1 && c.quality.mostlyVideo !== null && c.quality.audio[0].count === 1);
+    check('speed: histogram and fastest', c.hist.counts.reduce((a, b) => a + b, 0) === 4 && c.fastest.value === 10 * 1048576);
+    check('speed bucket edges', Pt.speedBucket(0.5 * 1048576) === 0 && Pt.speedBucket(1048576) === 1 && Pt.speedBucket(49.9 * 1048576) === 5 && Pt.speedBucket(50 * 1048576) === 6);
+    check('heatmap is Monday first', c.heat.cells.length === 7 && c.heat.total === 4 && c.heat.ready === false);
+    check('video buckets round down', Sl.videoBucket('2160p') === 2160 && Sl.videoBucket('540p') === 480 && Sl.videoBucket('900p') === 720 && Sl.videoBucket('1440p') === 1440 && Sl.videoBucket('mp3') === null);
+    check('speed by via needs 3 timed rows', Sl.avgSpeedByVia(all).length === 0);
+    const rc = Sl.recordsOf(all, T);
+    check('records: tickets in order, locked ones have progress', rc.tickets.map((t) => t.key).join() === Ms.MILESTONE_KEYS.join() && rc.tickets.find((t) => t.key === 'tb1').progress.target === 1024 ** 4);
+    check('all buckets: one per month', Sl.allBuckets(all, T).length >= 1);
+    const Dl = await import('../utils/stats/delight.ts');
+    const dmonth = Dl.vsPrevious(all.dailyAll, { kind: 'month', start: DN(2026, 11, 1), end: DN(2026, 11, 30) }, T);
+    check('vs month: open range says so far', dmonth === null || /so far/.test(dmonth.text));
+    const dd = [{ day: '2026-10-03', downloaded: 100 }, { day: '2026-11-03', downloaded: 50 }];
+    const vm = Dl.vsPrevious(dd, { kind: 'month', start: DN(2026, 11, 1), end: DN(2026, 11, 30) }, DN(2026, 11, 10));
+    check('vs month text', vm.dir === 'down' && vm.text === '50 B less than October so far');
+    const vy = Dl.vsPrevious([{ day: '2025-05-03', downloaded: 10 }, { day: '2026-02-01', downloaded: 30 }], { kind: 'year', start: DN(2026, 1, 1), end: DN(2026, 12, 31) }, DN(2026, 11, 10));
+    check('vs year text', vy.dir === 'up' && /than 2025 so far$/.test(vy.text));
+    check('vs hidden without a previous range', Dl.vsPrevious([{ day: '2026-11-03', downloaded: 5 }], { kind: 'month', start: DN(2026, 11, 1), end: DN(2026, 11, 30) }, T) === null);
+  }
 
   if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
   console.log('\nall stats checks passed');

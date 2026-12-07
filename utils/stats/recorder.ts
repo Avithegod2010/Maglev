@@ -205,7 +205,7 @@ export function shouldFlush(lastFlushAt: number, now: number, hasEvents: boolean
 }
 
 export interface RecorderDeps {
-  store: Pick<StatsStore, 'commitPlan' | 'getBaseline' | 'setBaseline' | 'gen'>;
+  store: Pick<StatsStore, 'commitPlan' | 'getBaseline' | 'setBaseline' | 'gen'> & Partial<Pick<StatsStore, 'bumpGen' | 'forget'>>;
   prefs: () => StatsPrefs;
   origin: PlanContext['origin'];
   now: () => number;
@@ -268,7 +268,7 @@ export function createRecorder(deps: RecorderDeps) {
       if (Object.values(counts).every((v) => v === 0)) continue;
       writes.push({ day, counts });
     }
-    const written = await deps.store.commitPlan({ gen, tz, finished: plan.finished, days: writes, baseline: plan.baseline });
+    const written = await deps.store.commitPlan({ gen, tz, now, finished: plan.finished, days: writes, baseline: plan.baseline });
     latest = null;
     if (!written) return; // Forget history ran after this plan was made: its writes must not bring old history back.
     for (const { day } of writes) {
@@ -320,6 +320,26 @@ export function createRecorder(deps: RecorderDeps) {
     onSnapshot(torrents: readonly Snapshot[], downloads: readonly DownloadSnapshot[]): Promise<void> {
       busy = busy.then(() => run(torrents, downloads)).catch(() => {});
       return busy;
+    },
+    /**
+     * Forget history. Runs on the recorder's own queue, so it can't land between a plan and its commit: it raises the generation
+     * (a plan made before it is dropped), clears what is waiting in memory, and has the store delete everything. The baseline is
+     * rewritten to "everything listed now is already seen", so a running download is not counted again from zero.
+     */
+    forget(torrents: readonly Snapshot[] | null, downloads: readonly DownloadSnapshot[] | null): Promise<void> {
+      const p = busy.then(async () => {
+        deps.store.bumpGen?.();
+        latest = null;
+        pending.clear();
+        takeBlocked();
+        lastFlushAt = 0;
+        const seen = downloads !== null ? toItems(torrents ?? [], downloads) : null;
+        await deps.store.forget?.(seen);
+        // Read the baseline back from the store on the next snapshot.
+        baseline = undefined;
+      });
+      busy = p.catch(() => {});
+      return p;
     },
     /** Writes whatever is waiting (for example when the app goes to the background). */
     flush(): Promise<void> {
