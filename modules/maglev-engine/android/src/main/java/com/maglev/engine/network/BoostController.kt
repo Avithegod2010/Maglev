@@ -609,10 +609,20 @@ class BoostController(
         }
     }
 
-    /** Not enough that the network is up: the carrier's network must reach the internet and not be roaming. */
-    private fun usableMobile(caps: NetworkCapabilities): Boolean =
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+    /**
+     * Not enough that the network is up: the carrier's network must reach the internet and not be roaming.
+     * NET_CAPABILITY_NOT_ROAMING only exists from Android 9; before that hasCapability answers false for it on every
+     * network, so Boost would never find a usable one. There the network's own roaming flag decides.
+     */
+    @Suppress("DEPRECATION")
+    private fun usableMobile(network: Network, caps: NetworkCapabilities): Boolean {
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+        }
+        val info = try { cm?.getNetworkInfo(network) } catch (_: Exception) { null }
+        return info != null && !info.isRoaming
+    }
 
     /**
      * Asks the system directly for the mobile network the held request keeps up, and for its capabilities. Runs on
@@ -630,7 +640,7 @@ class BoostController(
                     c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             } ?: return
             val caps = manager.getNetworkCapabilities(net) ?: return
-            val usable = usableMobile(caps)
+            val usable = usableMobile(net, caps)
             if (cellNet != net || cellUsable != usable) {
                 Log.i(TAG, "mobile network found by asking Android: usable=$usable caps=$caps")
             }
@@ -729,7 +739,7 @@ class BoostController(
                 if (cellNet == null) cellNet = network
                 if (cellNet != network) return
                 // Not enough that the network is up: the carrier's network must reach the internet and not be roaming.
-                val usable = usableMobile(caps)
+                val usable = usableMobile(network, caps)
                 if (usable != cellUsable) Log.i(TAG, "mobile network usable=$usable caps=$caps")
                 cellUsable = usable
                 val now = SystemClock.elapsedRealtime()
