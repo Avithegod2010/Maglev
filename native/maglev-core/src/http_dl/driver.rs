@@ -1239,10 +1239,16 @@ fn read_headers(h: &HeaderMap) -> Headers {
     }
 }
 
-/// Hosts the download client never sends through the user's proxy (see `build_client`).
+/// Hosts the download client never sends through the user's proxy (see `build_client_with`).
 const LOOPBACK_DIRECT: &str = "127.0.0.1";
 
+#[cfg(test)]
 pub(super) fn build_client(proxy: Option<&str>, scope: LanScope) -> Result<Client, String> {
+    build_client_with(proxy, scope, true)
+}
+
+/// `loopback_direct` is false only for Boost's relay, which is itself the way out for every host it is given.
+pub(super) fn build_client_with(proxy: Option<&str>, scope: LanScope, loopback_direct: bool) -> Result<Client, String> {
     // Redirects are followed by `redirect::send_following` (a cookie per hop's own host, at most
     // 10 hops, https to http refused). This policy never follows: it refuses a hop onto the local network (unless the
     // link the user typed was already there; the scope was chosen from the typed host and also knows an allowed
@@ -1267,7 +1273,7 @@ pub(super) fn build_client(proxy: Option<&str>, scope: LanScope) -> Result<Clien
         // means this phone, so going direct reaches what was meant and hides nothing a proxy could carry; every
         // other host still goes through the proxy.
         let all = reqwest::Proxy::all(p).map_err(|e| e.to_string())?;
-        b = b.proxy(all.no_proxy(reqwest::NoProxy::from_string(LOOPBACK_DIRECT)));
+        b = b.proxy(if loopback_direct { all.no_proxy(reqwest::NoProxy::from_string(LOOPBACK_DIRECT)) } else { all });
     }
     b.build().map_err(|e| e.to_string())
 }
