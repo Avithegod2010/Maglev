@@ -524,6 +524,8 @@ async function main() {
     ["mp3", "video-sites-audio-format"],
     ["format", "video-sites-audio-format"],
     ["stats", "stats-open"],
+    ["forget stats", "stats-forget"],
+    ["year in review", "stats-year-ticket"],
     ["clear cookies", "browser-clear-data"],
     ["cookies", "browser-block-cookies"],
     ["change link", "tips-open"],

@@ -31,6 +31,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
@@ -312,6 +313,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         override fun post(r: () -> Unit) {
             mainHandler.post { r() }
+        }
+        override fun trace(line: String) {
+            if (prBuild) Log.i(FILE_TAG, line)
         }
     })
 
@@ -1369,6 +1373,17 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         mainHandler.post { if (!destroyed) onBlockedPage(mapOf("url" to url, "reason" to reason, "list" to list)) }
     }
 
+    /**
+     * Pull request builds only: one logcat line per finished load saying whether the file hook and its bridge are in the
+     * page, so "nothing happened" on a download button can be told apart from a page the hook never reached.
+     */
+    private fun traceFileHook(view: WebView) {
+        if (!prBuild) return
+        view.evaluateJavascript("(window.__maglevBS?'hook in page':'hook missing')+', bridge '+typeof window.${PageFileJobs.BRIDGE_NAME}") { r ->
+            Log.i(FILE_TAG, "page loaded: ${r ?: "no answer"}")
+        }
+    }
+
     private fun injectScripts(view: WebView) {
         // Main frame only: evaluateJavascript does not reach sub-frames.
         val n = nonce.ifEmpty { newNonce() }
@@ -2121,6 +2136,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 if (!active && pausePending) pauseNow()
             }
             injectScripts(view)
+            traceFileHook(view)
             if (scanAfterLoad) {
                 scanAfterLoad = false
                 scan()
@@ -2177,6 +2193,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     private fun chromeClient() = object : WebChromeClient() {
+        // Pull request builds only: a page's own script errors go to logcat under the file tag, so a download button whose
+        // script throws before it makes a link shows up as that error instead of as silence.
+        override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+            if (prBuild && m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                Log.i(FILE_TAG, "page error: ${m.message()} (line ${m.lineNumber()})")
+            }
+            return false
+        }
+
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             if (destroyed) return
             progress = newProgress
@@ -2400,6 +2425,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         private const val PR_PACKAGE = "com.maglev.pr"
         /** Set once a view of a pull request build is made: only then are blocked requests logged ([logBlocked]). */
         @Volatile private var prBuild = false
+        /** The logcat tag for files a page builds (blob: and data:), shared with [PageFileJobs] so one filter shows both. */
+        private const val FILE_TAG = "PageFileJobs"
         // Defined on the prototype, like the real property, so `"globalPrivacyControl" in navigator` and the getter both work.
         private const val GPC_SCRIPT = "try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:function(){return true},configurable:true,enumerable:true})}catch(e){}"
 

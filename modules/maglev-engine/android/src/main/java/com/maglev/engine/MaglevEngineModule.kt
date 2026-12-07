@@ -232,6 +232,8 @@ class MaglevEngineModule : Module() {
                 // Alarms do not survive a reboot, and the work constraint can change: re-arm on app start.
                 ScheduleManager.rearm(it)
                 FeedScheduler.apply(it)
+                // Ticket images shared from Stats are only needed for one share.
+                com.maglev.engine.storage.ViewPng.clean(it)
             }
             EngineHost.emitter = { name, body -> sendEvent(name, body) }
             FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
@@ -433,6 +435,30 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("shareExportedTorrent") { path: String, promise: Promise ->
             io(promise) { EngineHost.shareExportedTorrent(path) }
+        }
+        // Stats year ticket: draws the view with this React tag to a PNG and opens the share sheet. The view is drawn on the
+        // main thread; writing the file and sharing run off it.
+        AsyncFunction("shareViewPng") { viewTag: Int, widthPx: Int, fileName: String, promise: Promise ->
+            val ctx = context
+            if (ctx == null) {
+                promise.resolve(Json.camelize(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")))
+                return@AsyncFunction
+            }
+            appContext.mainQueue.launch {
+                val result = try {
+                    val view = appContext.findView<android.view.View>(viewTag)
+                    val file = if (view == null) null else com.maglev.engine.storage.ViewPng.write(ctx, view, widthPx, fileName)
+                    if (file == null) {
+                        Json.failure("NOT_FOUND", "The ticket couldn't be drawn.")
+                    } else {
+                        val err = com.maglev.engine.storage.FileActions.shareLocalFile(ctx, file, "image/png")
+                        if (err == null) linkedMapOf<String, Any?>("ok" to true) else Json.failure("UNSUPPORTED", err)
+                    }
+                } catch (t: Throwable) {
+                    Json.failure("INTERNAL", t.message ?: "The ticket couldn't be drawn.")
+                }
+                promise.resolve(Json.camelize(result))
+            }
         }
         AsyncFunction("setGlobalLimits") { down: Double, up: Double, promise: Promise ->
             engine(promise) { EngineHost.setGlobalLimits(down.toLong(), up.toLong()) }

@@ -1324,6 +1324,8 @@ export interface MaglevEngineApi {
   exportTorrent(id: string): Promise<EngineResult<TorrentExport>>;
   /** Opens the share sheet for a file `exportTorrent` returned. */
   shareExportedTorrent(path: string): Promise<EngineResult>;
+  /** Draws the React view with this tag to a PNG `widthPx` wide and opens the share sheet. `fileName` is `maglev-<year>-ticket.png`. */
+  shareViewPng(viewTag: number, widthPx: number, fileName: string): Promise<EngineResult>;
   getFreeSpace(): Promise<EngineResult<FreeSpace>>;
   openLiveUpdateSettings(): Promise<void>;
   /** Opens the Android notification settings for the "Completed" or "Problems" channel (or the app page below API 26). */

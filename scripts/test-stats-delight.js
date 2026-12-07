@@ -269,12 +269,12 @@ async function main() {
 
   // ---- fire and the streak flag
   console.log('streak card');
-  check('the streak card flag is OFF by default', D.SHOW_STREAK_CARD === false);
+  check('the streak card is always on: the flag is gone', D.SHOW_STREAK_CARD === undefined);
   check('broken or no streak is an ember', D.fireStage(0) === 0);
   check('a streak starts at the flame', D.fireStage(1) === 1 && D.fireStage(2) === 1 && D.fireStage(6) === 1);
   check('a week of days is a full fire', D.fireStage(7) === 2 && D.fireStage(40) === 2);
-  const kit = read('components/stats/StatsKit.tsx');
-  check('the kit renders the streak card only behind the flag', /SHOW_STREAK_CARD/.test(kit));
+  const rec = read('components/stats/RecordsSection.tsx');
+  check('Records draws the streak card with its fire', /<Fire stage=/.test(rec) && !/SHOW_STREAK_CARD/.test(rec));
 
   // ---- settings order: About, Updates, Stats (Stats last)
   console.log('settings order');
