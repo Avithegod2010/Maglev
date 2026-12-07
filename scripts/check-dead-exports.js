@@ -23,11 +23,6 @@ const ALLOW = {
   // ==== PENDING REMOVAL ====================================================================================
   // Dead on dev when this check was added. A separate change deletes these exports; remove each entry with its export.
   'utils/lists/store.ts#getAppliedFile': 'pending removal',
-  // ==== USED BY THE NEXT STATS PR ==========================================================================
-  // The Stats screen (Forget sheet, All range, heat cards) is built on top of these in its own PR; drop each entry then.
-  'utils/stats/index.ts#forgetHistory': 'Stats screen Forget sheet, next PR',
-  'utils/stats/slice.ts#asSliceRange': 'Stats screen range tabs, next PR',
-  'utils/stats/slice.ts#heatShade': 'Stats screen heat card, next PR',
   'utils/videoSites.ts#BEST_HEIGHT': 'pending removal',
   'utils/backup/format.ts#SETTINGS_STORE_KEY': 'pending removal',
   'utils/linkBatch.ts#RowState': 'pending removal',
