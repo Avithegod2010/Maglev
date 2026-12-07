@@ -281,6 +281,36 @@ object PlaylistQueue {
         return mapOf("ok" to true)
     }
 
+    /**
+     * Undo on the share bar for a post shared with Download right away: the queue that saves the post's photos goes as if
+     * it had never started, and what it added is removed. The queue file goes under [VideoWork.lock], which every add holds
+     * while it adds and writes its result, so nothing is added after this and every add so far is on an entry. A file the
+     * engine only reused (already in the folder) is left on disk. No notice: the bar already says it was cancelled.
+     */
+    fun takeBack(c: Context, id: String) {
+        val added = synchronized(VideoWork.lock) {
+            val q = VideoWork.load(c, id) ?: return
+            if (q.optString("kind") != "queue") return
+            val ids = entries(q).filter { it.optString("result") == "added" }.mapNotNull { it.optString("downloadId").ifEmpty { null } }
+            VideoWork.delete(c, id)
+            ids
+        }
+        if (currentQueue == id) currentHolder?.let { VideoSites.cancel(it) }
+        SignInGrants.revokeQueue(c, id)
+        VideoNotices.cancel(c, id)
+        if (added.isNotEmpty()) {
+            val rows = downloads()
+            for (d in added) {
+                try {
+                    EngineHost.removeDownload(d, BatchRules.downloadFilesOurs(rows.firstOrNull { it["id"] == d }))
+                } catch (t: Throwable) {
+                    Log.w(TAG, "couldn't remove a taken-back add: ${t.javaClass.simpleName}")
+                }
+            }
+        }
+        EngineHost.pollNow()
+    }
+
     /** Starts the runner thread when it isn't running. */
     fun kick(c: Context) {
         if (!running.compareAndSet(false, true)) return
