@@ -437,14 +437,13 @@ class MaglevEngineModule : Module() {
         // main thread; writing the file and sharing run off it.
         AsyncFunction("shareViewPng") { viewTag: Int, widthPx: Int, fileName: String, promise: Promise ->
             val ctx = context
-            val rc = appContext.reactContext as? com.facebook.react.bridge.ReactContext
-            if (ctx == null || rc == null) {
+            if (ctx == null) {
                 promise.resolve(Json.camelize(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")))
                 return@AsyncFunction
             }
             appContext.mainQueue.launch {
                 val result = try {
-                    val view = com.facebook.react.uimanager.UIManagerHelper.getUIManagerForReactTag(rc, viewTag)?.resolveView(viewTag)
+                    val view = appContext.findView<android.view.View>(viewTag)
                     val file = if (view == null) null else com.maglev.engine.storage.ViewPng.write(ctx, view, widthPx, fileName)
                     if (file == null) {
                         Json.failure("NOT_FOUND", "The ticket couldn't be drawn.")
