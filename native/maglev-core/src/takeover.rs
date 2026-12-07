@@ -4,7 +4,8 @@
 //! opened, so librqbit can't read it. Once the user has allowed the folder, Kotlin opens each such file read-only
 //! through the document provider and hands the descriptor here. The bytes are copied into a temporary file Maglev
 //! owns (`.<name>.maglev-take`) while the torrent's pieces are hashed, reading across file ends in torrent order so a
-//! piece shared by two files is checked whole. A file with at least one matching piece is swapped in: the original is
+//! piece shared by two files is checked whole. A file most of whose checked pieces match (pieces of only zeros don't
+//! count) is swapped in: the original is
 //! looked at again (size, date, first and last MiB), deleted through the provider, and the copy renamed to the real
 //! name without replacing anything. A file with nothing checkable stays as it is and is asked about.
 //!
@@ -192,10 +193,18 @@ pub fn piece_ok(layout: &Layout, sources: &[Source], p: usize, buf: &mut Vec<u8>
 /// What copying one file found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CopyResult {
-    /// Pieces touching the file that hashed right.
+    /// Pieces touching the file that hashed right. Pieces of only zeros are counted in neither field.
     pub good: u32,
     /// Pieces touching the file that could be checked at all.
     pub checked: u32,
+}
+
+impl CopyResult {
+    /// The file is the torrent's: most of its checked pieces match. One matching piece among many wrong ones is a
+    /// different file that happens to share a piece (a common intro, a run of the same bytes), not this one.
+    pub fn is_match(&self) -> bool {
+        self.good > 0 && self.good * 2 > self.checked
+    }
 }
 
 /// Copies file `index` (its source must be `Source::Fd`) into `temp`, hashing the pieces it holds. `progress` gets the
@@ -234,12 +243,15 @@ pub fn copy_and_hash(
         out.write_all_at(&buf, a - f.offset)?;
         // A piece that lies wholly in what was just read is hashed from it. One that reaches into another file, or
         // past what is on disk, is read whole from every file it touches.
-        let verdict = if a == ps && b == pe {
-            Some(layout.hashes.get(p) == Some(&sha1(&buf)))
+        let (verdict, blank) = if a == ps && b == pe {
+            (Some(layout.hashes.get(p) == Some(&sha1(&buf))), buf.iter().all(|x| *x == 0))
         } else {
-            piece_ok(layout, sources, p, &mut piece)
+            let v = piece_ok(layout, sources, p, &mut piece);
+            (v, piece.iter().all(|x| *x == 0))
         };
-        if let Some(ok) = verdict {
+        // A piece of only zeros says nothing: a file another app made and never filled holds exactly that, and it
+        // matches any torrent whose piece is zeros too.
+        if let (Some(ok), false) = (verdict, blank) {
             result.checked += 1;
             result.good += u32::from(ok);
         }
@@ -531,6 +543,40 @@ mod tests {
         std::fs::remove_file(d.join("a.take")).unwrap();
         let yes = AtomicBool::new(true);
         assert_eq!(copy_and_hash(&l, &sources, 0, &d.join("a.take"), &yes, &|_| {}).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_most_pieces_matching_counts_and_zeros_never_do() {
+        let d = tmp("evidence");
+        let data: Vec<u8> = (1..=12).collect();
+        let one = |hashes: Vec<[u8; 20]>| Layout {
+            piece_len: 4,
+            hashes,
+            files: vec![LayoutFile { offset: 0, len: 12, padding: false, rel: "a".into() }],
+        };
+        let no = AtomicBool::new(false);
+        let run = |l: &Layout, bytes: &[u8]| {
+            std::fs::write(d.join("a"), bytes).unwrap();
+            let _ = std::fs::remove_file(d.join("a.take"));
+            let sources = vec![Source::Fd(File::open(d.join("a")).unwrap())];
+            copy_and_hash(l, &sources, 0, &d.join("a.take"), &no, &|_| {}).unwrap().unwrap()
+        };
+        let l = one(data.chunks(4).map(sha1).collect());
+        // One matching piece and two wrong ones: another file that shares a piece, never taken over.
+        let mut b = data.clone();
+        b[4..].fill(9);
+        let r = run(&l, &b);
+        assert_eq!(r, CopyResult { good: 1, checked: 3 });
+        assert!(!r.is_match());
+        // Two of three: the torrent's file, with a piece another app got wrong.
+        b[4..8].copy_from_slice(&data[4..8]);
+        assert!(run(&l, &b).is_match());
+        // A torrent of zeros and a file of zeros: nothing to go on.
+        let zeros = one(vec![sha1(&[0u8; 4]); 3]);
+        let r = run(&zeros, &[0u8; 12]);
+        assert_eq!(r, CopyResult { good: 0, checked: 0 });
+        assert!(!r.is_match());
         let _ = std::fs::remove_dir_all(&d);
     }
 

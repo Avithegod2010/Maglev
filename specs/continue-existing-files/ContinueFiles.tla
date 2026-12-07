@@ -7,9 +7,10 @@
    allow the folder in Android's picker, Maglev reads each one through the
    document provider, hashes it while it copies it to a temporary file of its own,
    and swaps the copy in: delete the other app's file through the provider, then
-   rename the copy to the real name. Only files with at least one matching piece
-   are swapped; a file with none stays as it is. A file that doesn't match is
-   never overwritten or deleted until you answer.
+   rename the copy to the real name. Only files most of whose checked pieces
+   match are swapped (a piece of only zeros doesn't count); any other file stays
+   as it is. A file that doesn't match is never overwritten or deleted until you
+   answer.
 
    Android can close Maglev at any step. What is on disk and the small swap
    record (journal) survive; the dialog, the picker and the check's results don't.
@@ -17,8 +18,8 @@
 
    One torrent, a few files. Each path holds nothing, a file of Maglev's, or a
    file of another app's, and its bytes are "match" (every piece checks),
-   "partial" (some pieces check), "mismatch" (none do, and somebody's data is
-   there) or "blank" (none do, and every byte is zero: what a torrent leaves when
+   "partial" (most checked pieces do, not all), "mismatch" (too few or none do,
+   and somebody's data is there) or "blank" (none do, and every byte is zero: what a torrent leaves when
    it made the file and never wrote to it, so writing over it loses nothing). *)
 
 EXTENDS Naturals, FiniteSets

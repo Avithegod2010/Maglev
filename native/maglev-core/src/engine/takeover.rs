@@ -235,13 +235,14 @@ impl MaglevEngine {
                 save(&journal)?;
                 let progress = |at: u64| run.at.store(at, Ordering::Relaxed);
                 match copy_and_hash(&plan.layout, &sources, i, &temp, &run.cancel, &progress) {
-                    Ok(Some(r)) if r.good > 0 => {
+                    Ok(Some(r)) if r.is_match() => {
                         if let Some(e) = journal.files.get_mut(&key) {
                             e.step = Step::Copied;
                         }
                         save(&journal)?;
                     }
-                    // Nothing in it matched, or nothing in it could be checked on its own: it stays as it is, asked about.
+                    // Too little in it matched, or nothing in it could be checked on its own: it stays as it is, asked
+                    // about.
                     Ok(Some(_)) => {
                         let _ = std::fs::remove_file(&temp);
                         journal.files.remove(&key);

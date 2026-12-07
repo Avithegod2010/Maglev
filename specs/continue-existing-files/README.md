@@ -85,7 +85,7 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 - A file the other app changed between its copy and its delete is copied again up to twice, then left as it is and asked about; the model reads it again without a limit.
 - The provider failing to open a file (the grant taken back, the provider busy) is not modelled: it stops the run as "No access" and drops every copy whose original is still there, the same end as `YouStopCheck`. It is never read as the file having changed, so a matching file is never left out as different.
 
-- Pieces across files and files with nothing checkable: folded into each file's `Data` value ("can't check yet" is treated as "mismatch").
+- Pieces across files and files with nothing checkable: folded into each file's `Data` value ("can't check yet" is treated as "mismatch"). A file is taken over only when most of its checked pieces match (`CopyResult::is_match`); pieces of only zeros are not counted, since an unfilled file matches any torrent's zero pieces. Fewer matching pieces is "mismatch" here.
 - A file of zeros with no verified piece is `blank`, not a mismatch: a torrent that made the file and never wrote to it leaves exactly that, and writing over it loses nothing. Without this a torrent stopped half way would ask about every file it had made but not filled.
 - The saved `files_mismatch` question is kept across Android closing Maglev instead of checking again, and its answers don't look at the files once more. The model's check-again and look-again steps are needed for another app's files, whose bytes can change under Maglev; Maglev's own files only change if you change them yourself.
 - Free space: a copy that doesn't fit is the "can't use them" dialog, which changes nothing on disk.
