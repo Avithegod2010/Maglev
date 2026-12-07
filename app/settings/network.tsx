@@ -2,10 +2,9 @@ import React, { useState } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { useSettings } from '../../context/SettingsContext';
 import { IconButton, ListRow, Toggle } from '../../components/ui';
-import { Caption, Card, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { Caption, Card, InputSheet, SettingsPage } from '../../components/settings/SettingsParts';
 import { NetworkRestartBanner, useNetworkStatus } from '../../components/settings/NetworkRestartBanner';
-import { BoostCard } from '../../components/settings/BoostCard';
-import { networkAdvancedCopy as advanced, networkCopy } from '../../constants/copy';
+import { networkAdvancedCopy as advanced } from '../../constants/copy';
 
 type Field = 'ssid';
 
@@ -68,10 +67,6 @@ export default function NetworkSettings() {
         ) : null}
       </Card>
       {n.ssidWhitelistEnabled ? <Caption tone="warning">Needs location permission to work</Caption> : null}
-
-      <Section title={networkCopy.boost.header}>
-        <BoostCard />
-      </Section>
 
       <Card>
         <ListRow

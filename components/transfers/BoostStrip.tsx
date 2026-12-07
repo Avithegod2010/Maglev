@@ -45,7 +45,7 @@ export function BoostStrip({ oneConnection = false }: { oneConnection?: boolean 
 
   const onButton = () => {
     if (model.button === 'stop') void maglevEngine.boostStop().then(read, read);
-    else if (model.button === 'changeLimit') router.push({ pathname: '/settings/network', params: { focus: 'network-boost-limit' } } as never);
+    else if (model.button === 'changeLimit') router.push({ pathname: '/settings/speed', params: { focus: 'speed-boost-limit' } } as never);
     else if (model.button === 'openSettings') void Linking.openSettings();
   };
   const label = model.button === 'stop' ? c.stop : model.button === 'changeLimit' ? c.changeLimit : c.openSettings;
