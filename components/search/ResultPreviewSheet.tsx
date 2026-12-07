@@ -7,6 +7,8 @@ import { formatBytes } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { dismissClip } from '../../utils/prefs/clipboard';
 import { Button, Sheet } from '../ui';
+import { useCopied } from '../motion';
+import { copiedCopy } from '../../constants/copy';
 import { sharingHint, sharingWords } from './sharing';
 
 export interface ResultPreview {
@@ -29,18 +31,17 @@ export interface ResultPreviewSheetProps {
   linkKind: 'magnet' | 'file' | null;
   /** Gives the link, fetching it first when the list page had none. Rejects on failure or when `signal` aborts. */
   getLink: (signal: AbortSignal) => Promise<string>;
-  /** Called after a successful copy. The screen closes the sheet and shows its notice. */
-  onCopied: (kind: 'magnet' | 'file') => void;
 }
 
 type Action = 'share' | 'copy';
 
 /** A closer look at one result before adding it. */
-export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, linkKind, getLink, onCopied }: ResultPreviewSheetProps) {
+export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, linkKind, getLink }: ResultPreviewSheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [busy, setBusy] = useState<Action | null>(null);
   const [failed, setFailed] = useState(false);
+  const [copiedNow, flashCopied] = useCopied();
   // Dots and the "Getting…" line only after a short wait, so a link that is already known doesn't flash them.
   const [slow, setSlow] = useState(false);
   const ctl = useRef<AbortController | null>(null);
@@ -81,7 +82,8 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
           dismissClip(link);
           haptic('done');
           setBusy(null);
-          onCopied(linkKind);
+          // The Copy button's own icon says it; the sheet stays open so the check is seen.
+          flashCopied(copiedCopy.link);
         }
       } catch {
         // A closed sheet cleared `ctl`; only a live attempt (including a 15 s timeout) shows the retry line.
@@ -96,7 +98,7 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
         setSlow(false);
       }
     },
-    [linkKind, getLink, onCopied],
+    [linkKind, getLink, flashCopied],
   );
 
   const noun = linkKind === 'file' ? 'link' : 'magnet link';
@@ -128,7 +130,7 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
                   <Button label="Share" icon="share" variant="secondary" fullWidth stacked loading={busy === 'share' && slow} disabled={!!busy && busy !== 'share'} accessibilityLabel={`Share ${noun}`} onPress={() => void run('share')} />
                 </View>
                 <View style={styles.cell}>
-                  <Button label="Copy" icon="copy" variant="secondary" fullWidth stacked loading={busy === 'copy' && slow} disabled={!!busy && busy !== 'copy'} accessibilityLabel={`Copy ${noun}`} onPress={() => void run('copy')} />
+                  <Button label="Copy" icon={copiedNow ? 'check' : 'copy'} variant="secondary" fullWidth stacked loading={busy === 'copy' && slow} disabled={!!busy && busy !== 'copy'} accessibilityLabel={`Copy ${noun}`} onPress={() => void run('copy')} />
                 </View>
               </>
             ) : null}

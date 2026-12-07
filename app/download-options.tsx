@@ -9,6 +9,7 @@ import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { audioCopy, banners, empty, mobileDataLine, notices, photoCopy, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
+import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
 import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, MorphButton, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle, useMorphSettle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
 import { ChipGroup } from '../components/settings/SettingsParts';
@@ -187,6 +188,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const activeMode: DownloadMode = activeModeOf(mode, choices, modeTouched);
   // Photo and All save items of the post (through the queue when there are several), not one row of the list below.
   const itemMode = activeMode === 'photo' || activeMode === 'all';
+  // The item rows slide in as the list arrives, like the files of a torrent.
+  const itemsArriving = useArrival(itemMode);
   // A single photo has no tick to untick: entering Photo from All, where it was unticked, still saves it.
   const photoPicks = photos.length === 1 && activeMode === 'photo' ? photos : photos.filter((p) => !itemOff.includes(p.position));
   const videoPicks = activeMode === 'all' ? videoItems.filter((v) => !itemOff.includes(v.position)) : [];
@@ -794,7 +797,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
                   const preview = r.photo ? r.photo.preview : r.video?.thumbnail ?? null;
                   const detail = r.photo ? photoCopy.size(r.photo.width, r.photo.height) : r.video?.durationSec ? `${C.video} · ${clock(r.video.durationSec)}` : C.video;
                   return (
-                    <View key={r.position} style={[styles.photoRow, i > 0 && styles.photoRowLine]}>
+                    <ArrivalSlide key={r.position} index={itemsArriving ? i : undefined}>
+                    <View style={[styles.photoRow, i > 0 && styles.photoRowLine]}>
                       {preview ? (
                         <Image source={{ uri: preview }} style={styles.photoThumb} resizeMode="cover" accessibilityIgnoresInvertColors />
                       ) : (
@@ -811,6 +815,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
                         onChange={(next) => setItemOff((off) => (next ? off.filter((x) => x !== r.position) : [...off, r.position]))}
                       />
                     </View>
+                    </ArrivalSlide>
                   );
                 })}
               </View>

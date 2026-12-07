@@ -4,6 +4,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Button, TextField } from '../ui';
 import { RELINK } from './relink';
+import { recognisedLink } from '../../utils/linkRecognised';
+import { recognisedCopy } from '../../constants/copy';
 
 /**
  * The paste field and its buttons, the one form for a new link. The Change link sheet shows it, and so does a
@@ -34,6 +36,8 @@ export function LinkFields({
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  // The same "Recognised: …" line as Add a link, so a new link is read back the same way wherever it is typed.
+  const recognised = recognisedLink(value);
   return (
     <View style={styles.stack}>
       <TextField
@@ -49,6 +53,7 @@ export function LinkFields({
           if (!busy && value.trim()) onUse();
         }}
         error={error ?? undefined}
+        help={recognised ? recognisedCopy.line(recognised) : undefined}
         accessibilityLabel={RELINK.fieldLabel}
         trailing={<Button label={RELINK.pasteLabel} icon="clipboard" variant="ghost" disabled={busy} onPress={onPaste} testID="link-paste" />}
       />

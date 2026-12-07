@@ -64,6 +64,8 @@ export interface TorrentTelemetry {
   finished?: boolean;
   name: string;
   state: TorrentState;
+  /** Of `peersConnected`, the extra peers reached over mobile data for Boost (download only). Absent means 0. */
+  peersMobile?: number;
   downloadSpeedBytes: number;
   uploadSpeedBytes: number;
   progressPercent: number;

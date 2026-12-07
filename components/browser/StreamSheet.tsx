@@ -10,7 +10,7 @@ import { useCopied } from '../motion';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { hostOf } from '../../utils/browserUrl';
-import { Banner, Button, LoadingDots, RadioCard, TextField } from '../ui';
+import { Banner, Button, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
 import { streamHeaders } from './FoundDownload';
@@ -156,6 +156,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const folder = sub != null && root ? saveFolder(root, sub) : null;
   const folderMissing = sub != null && folder == null;
 
+  // Declared before the early return: the sheet mounts with no item and gets one later, so a hook below it would change the hook count.
+  const settleMorph = useMorphSettle();
   if (!it) return null;
   const adding = phase === 'adding';
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
@@ -181,6 +183,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     });
     if (res.ok) {
       haptic('commit');
+      // The button has become the bar: let it finish before the sheet closes.
+      await settleMorph();
       (onStarted ?? onClose)();
       afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers }, 3000));
       return;
@@ -279,7 +283,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
           {phase === 'error' ? (
             canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={onClose} />
           ) : (
-            <Button label="Start" loading={adding} disabled={phase !== 'ready' || !variant || doesntFit || folderMissing} onPress={() => void start()} />
+            <View style={styles.startCell}>
+              <MorphButton label="Start" morphed={adding} disabled={phase !== 'ready' || !variant || doesntFit || folderMissing} onPress={() => void start()} />
+            </View>
           )}
         </View>
       </View>
@@ -294,5 +300,6 @@ const makeStyles = (c: ThemeColors) =>
     cards: { gap: spacing.sm },
     label: { ...type.bodyStrong, fontSize: type.size.md, color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm, marginTop: spacing.md },
+    actions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md },
+    startCell: { flex: 1, minWidth: 120 },
   });

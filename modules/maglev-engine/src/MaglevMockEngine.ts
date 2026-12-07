@@ -849,6 +849,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
       downBps: t.downloadSpeedBytes,
       upBps: t.uploadSpeedBytes,
       peersLive: t.peersConnected,
+      // Boost pulls a share of the peers over mobile data while it is on and a torrent is downloading.
+      peersMobile: t.state === 'DOWNLOADING' && t.downloadSpeedBytes > 0 && this.boostState() === 'boosting' ? Math.min(2, t.peersConnected) : 0,
       peersSeen: t.peersTotal,
       webSeeds: 0,
       etaSecs: t.state === 'DOWNLOADING' && t.downloadSpeedBytes > 0 ? t.etaSeconds : -1,
@@ -1296,7 +1298,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
     if (net.proxy.enabled) return 'proxy';
     if (b.chargingOnly && !this.settings.power.isCharging) return 'charging';
     if (b.limitMb > 0 && this.boostUsed >= b.limitMb * 1_000_000) return 'limit';
-    if (!this.downloads.anyRunning()) {
+    const torrentRunning = [...this.torrents.values()].some((t) => t.state === 'DOWNLOADING');
+    if (!this.downloads.anyRunning() && !torrentRunning) {
       this.boostStopped = false; // Stop lasts only until the downloads running now are done
       return 'idle';
     }

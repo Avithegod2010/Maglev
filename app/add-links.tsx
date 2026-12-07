@@ -9,7 +9,8 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY, empty, linkBatchCopy as C, mobileDataCountLine, notices } from '../constants/copy';
-import { Banner, Button, Chip, EmptyBlock, PressableScale, Screen, Sheet } from '../components/ui';
+import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
+import { Banner, Button, Chip, EmptyBlock, MorphButton, PressableScale, Screen, Sheet, useMorphSettle } from '../components/ui';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { PLAYLIST_QUALITIES, defaultPlaylistQuality, type PlaylistQuality } from '../utils/videoPlaylist';
@@ -178,6 +179,15 @@ export default function AddLinksScreen() {
 
   const [filter, setFilter] = useState<Filter>('all');
   const [adding, setAdding] = useState(false);
+  const settleMorph = useMorphSettle();
+  // Set once the person leaves, so a finished button settle does not navigate afterwards.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => {
+      leftRef.current = true;
+    };
+  }, []);
   const [addError, setAddError] = useState<string | null>(null);
   const [addStopped, setAddStopped] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -208,6 +218,8 @@ export default function AddLinksScreen() {
     setTicked(new Set());
   };
 
+  // The rows slide in as the list arrives, like the files of a torrent.
+  const arriving = useArrival(rows.length > 0);
   const cantAdd = rows.filter((r) => !r.canTick).length;
   const inTransfers = rows.filter((r) => r.have).length;
   const shown = rows.filter((r) => (filter === 'all' ? true : filter === 'ticked' ? tickedNow.has(r.link.key) : !tickedNow.has(r.link.key)));
@@ -259,8 +271,8 @@ export default function AddLinksScreen() {
     } catch {
       res = null;
     }
-    setAdding(false);
     if (!res || !res.ok) {
+      setAdding(false);
       haptic('fail');
       if (res && isEngineStopped(res)) {
         setAddStopped(true);
@@ -271,16 +283,20 @@ export default function AddLinksScreen() {
       return;
     }
     haptic('commit');
+    // The button has become the bar: let it finish before the screen goes.
+    await settleMorph();
+    if (leftRef.current) return;
     router.dismissTo('/');
     // No Undo here: the batch's line in Transfers has the one Undo, and it stays for the whole window.
     showNotice({ message: C.notices.adding(entries.length) }, 4000);
-  }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, folder, paused, router, showNotice]);
+  }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, folder, paused, router, showNotice, settleMorph]);
 
   const renderItem = useCallback(
-    ({ item }: { item: Row }) => {
+    ({ item, index }: { item: Row; index: number }) => {
       const on = tickedNow.has(item.link.key);
       const label = `${nameOf(item.link)}, ${item.line}`;
       return (
+        <ArrivalSlide index={arriving ? index : undefined}>
         <View style={[styles.row, !item.canTick && styles.rowDim]} accessible={!item.canTick} accessibilityLabel={!item.canTick ? label : undefined}>
           <View style={styles.tick}>
             {item.canTick ? <Checkbox checked={on} onChange={(v) => toggle(item.link.key, v)} accessibilityLabel={label} /> : null}
@@ -296,9 +312,10 @@ export default function AddLinksScreen() {
             <Text style={styles.line}>{item.line}</Text>
           </View>
         </View>
+        </ArrivalSlide>
       );
     },
-    [tickedNow, toggle, styles, colors.textMuted],
+    [tickedNow, toggle, styles, colors.textMuted, arriving],
   );
 
   // The debug actions (pull request builds only) drive this screen through its own setters and its own Add.
@@ -358,7 +375,7 @@ export default function AddLinksScreen() {
           <Text style={styles.optionsText} numberOfLines={1} ellipsizeMode="middle">{optionsLine}</Text>
           <PixelIcon name="chevron-right" size={20} color={colors.textMuted} />
         </PressableScale>
-        <Button label={n ? C.add(n) : C.addNone} size="lg" fullWidth loading={adding} disabled={!n || adding} onPress={() => void add()} />
+        <MorphButton label={n ? C.add(n) : C.addNone} morphed={adding} disabled={!n} onPress={() => void add()} />
       </View>
       <Sheet visible={optionsOpen} onClose={() => setOptionsOpen(false)} title={C.options.title} returnFocusRef={optionsRowRef}>
         <View style={styles.sheetBody}>

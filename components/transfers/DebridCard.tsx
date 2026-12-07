@@ -7,6 +7,7 @@ import { debridActionLabel, type DebridRowActionKind } from '../../utils/debridC
 import { downloadCardGlyph } from '../../utils/cardIcon';
 import { PixelIcon } from '../PixelIcon';
 import { StatusLine } from './StatusLine';
+import { FinishFlip, useFinishMoment } from './FinishFlip';
 import { useStatusOpts } from './useStatusOpts';
 import { IconButton, PressableScale, ProgressBar } from '../ui';
 import { CARD_HEIGHT, NAME_LINE, cardMinHeights } from '../TransferCard';
@@ -52,6 +53,7 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
   const status = serving && baseStatus.slot === 'speed' ? { ...baseStatus, bolt: true } : baseStatus;
   const bar = debridBar(row);
   const pct = Math.round(debridProgress(row) * 100);
+  const [finishing, endFinish] = useFinishMoment(`b:${job.id}`, job.phase === 'downloading', job.phase === 'done', selectionMode);
   const run = (kind: DebridRowActionKind) => (kind === 'remove' ? onRemove?.(job.id) : onAction(row, kind));
 
   // The card's own button only counts for swipe when it is Pause or Resume; Remove is the left swipe.
@@ -95,9 +97,10 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
           <StatusLine status={status} />
         </View>
       </PressableScale>
-      {action && !selectionMode ? (
+      {(action || finishing) && !selectionMode ? (
         <View style={styles.actionAnchor}>
-          <IconButton icon={action.icon} accessibilityLabel={`${action.label} ${job.name}`} onPress={() => run(action.kind)} />
+          {action ? <IconButton icon={action.icon} accessibilityLabel={`${action.label} ${job.name}`} onPress={() => run(action.kind)} /> : null}
+          {finishing ? <FinishFlip key={job.id} color={colors.accentText} cover={colors.surface} onDone={endFinish} /> : null}
         </View>
       ) : null}
     </View>
