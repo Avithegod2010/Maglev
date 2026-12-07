@@ -155,7 +155,11 @@ class PageFileJobs(private val host: PageFileHost) {
         if (!host.alive()) return
         val viaDownload = synchronized(lock) { granted.remove(j.url) != null }
         val tooMany = synchronized(lock) { jobs.size >= MAX_JOBS || jobs.containsKey(j.id) || recentSeen(j.url) }
-        if (tooMany || !(viaDownload || host.userAsked(true))) return go(j, false)
+        if (tooMany || !(viaDownload || host.userAsked(true))) {
+            // No note: a page that runs on its own must stay quiet. The log says why, for a tester.
+            Log.i(TAG, "refused: " + if (tooMany) "busy or repeated" else "no tap")
+            return go(j, false)
+        }
         if (j.size <= 0) return go(j, false).also { host.note("fileFailed") }
         if (j.size > MAX_BYTES) return go(j, false).also { host.note("fileTooBig") }
         val part = try {
@@ -195,7 +199,10 @@ class PageFileJobs(private val host: PageFileHost) {
     fun fromBlobDownload(url: String, disposition: String?, mime: String?) {
         if (url.length > MAX_URL) return
         val seen = synchronized(lock) { recentSeen(url) || granted.containsKey(url) }
-        if (seen || !host.userAsked(true)) return
+        if (seen || !host.userAsked(true)) {
+            Log.i(TAG, "blob download not taken: " + if (seen) "already handled" else "no tap")
+            return
+        }
         val name = hintFor() ?: PageFileName.pick(null, disposition, mime)
         synchronized(lock) { granted[url] = now() }
         val call = "(window.__maglevBS&&window.__maglevBS.grab(" + JSONObject.quote(url) + "," + JSONObject.quote(name) + "," +
@@ -322,9 +329,19 @@ class PageFileJobs(private val host: PageFileHost) {
 (function(K){
   var S = window.__maglevBS;
   if (S) return;
-  var B = window.MaglevFileBridge;
-  if (!B) return;
-  S = window.__maglevBS = { jobs: {}, seen: {} };
+  // Only the page itself: another frame's blobs are not this tab's to save.
+  try { if (window.top !== window) return; } catch (e) { return; }
+  S = window.__maglevBS = { jobs: {}, seen: {}, blobs: {} };
+  // The bridge is looked up at each call: this script can run before WebView has put the bridge on the page, and it must
+  // be in place by then so that a blob the page makes is seen from the first moment.
+  var B = {
+    begin: function(a){ return window.MaglevFileBridge.begin(a); },
+    lost: function(a){ return window.MaglevFileBridge.lost(a); },
+    nameHint: function(a){ return window.MaglevFileBridge.nameHint(a); },
+    chunk: function(a, b, c){ return window.MaglevFileBridge.chunk(a, b, c); },
+    end: function(a, b, c){ return window.MaglevFileBridge.end(a, b, c); },
+    fail: function(a, b){ return window.MaglevFileBridge.fail(a, b); }
+  };
   var CH = 262144;
   function rid(){ return Math.random().toString(36).slice(2, 12) + Date.now().toString(36); }
   function say(f, o){ try { o.k = K; return B[f](JSON.stringify(o)); } catch (e) {} }
@@ -336,12 +353,40 @@ class PageFileJobs(private val host: PageFileHost) {
       r.readAsDataURL(blob);
     });
   }
+  // The blob itself is kept for a moment when the page makes an address for it. A page often revokes the address in the
+  // same breath as the click, and reading a revoked address fails; the blob can still be read. Only a few, and only
+  // small enough totals, are kept, so a page that makes many large blobs is not held in memory.
+  var held = [];
+  var oc2 = URL.createObjectURL, orv = URL.revokeObjectURL;
+  URL.createObjectURL = function(o){
+    var u = oc2.apply(this, arguments);
+    try {
+      if (typeof Blob !== 'undefined' && o instanceof Blob) {
+        S.blobs[u] = o;
+        held.push(u);
+        var sum = 0;
+        for (var i = held.length - 1; i >= 0; i--) {
+          var hb = S.blobs[held[i]];
+          sum += hb ? hb.size : 0;
+          if (i < held.length - 4 || sum > 268435456) { delete S.blobs[held[i]]; held.splice(i, 1); }
+        }
+      }
+    } catch (e) {}
+    return u;
+  };
+  URL.revokeObjectURL = function(u){
+    try { var k = String(u); setTimeout(function(){ delete S.blobs[k]; }, 10000); } catch (e) {}
+    return orv.apply(this, arguments);
+  };
   S.grab = function(url, name, mime, viaDownload, ev){
     if (!/^blob:/i.test(url)) return false;
     var t = Date.now();
     if (S.seen[url] && t - S.seen[url] < 4000) return true;
     var p;
-    try { p = fetch(url).then(function(r){ if (!r.ok) throw new Error('no'); return r.blob(); }); } catch (e) { return false; }
+    var kept = S.blobs[url];
+    try {
+      p = kept ? Promise.resolve(kept) : fetch(url).then(function(r){ if (!r.ok) throw new Error('no'); return r.blob(); });
+    } catch (e) { return false; }
     S.seen[url] = t;
     var id = rid();
     var j = S.jobs[id] = { blob: null, url: url };
@@ -393,6 +438,12 @@ class PageFileJobs(private val host: PageFileHost) {
   }, true);
   var oc = HTMLAnchorElement.prototype.click;
   HTMLAnchorElement.prototype.click = function(){ onAnchor(this, null); return oc.apply(this, arguments); };
+  // A link made and clicked from script with a synthetic click event (the usual save-as helper) never calls click().
+  var od = EventTarget.prototype.dispatchEvent;
+  EventTarget.prototype.dispatchEvent = function(e){
+    try { if (e && e.type === 'click' && this instanceof HTMLAnchorElement) onAnchor(this, e); } catch (x) {}
+    return od.apply(this, arguments);
+  };
 })('%KEY%');
 """
     }

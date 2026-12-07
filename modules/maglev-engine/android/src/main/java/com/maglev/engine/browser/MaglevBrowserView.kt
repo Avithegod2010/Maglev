@@ -144,6 +144,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Declared before init, like the cookie flag, because the first WebView reads it.
     private var globalPrivacyControl = true
     private var gpcScript: ScriptHandler? = null
+    // The file hook's document-start registration (see installFileHook).
+    private var fileHookScript: ScriptHandler? = null
     // "Try https first". Off: http:// addresses load as they are, with no https try.
     private var httpsFirst = true
     // Private browsing: the page cache is bypassed (LOAD_NO_CACHE). Cookies are wiped from JS when the browser is left.
@@ -444,6 +446,20 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             gpcScript = WebViewCompat.addDocumentStartJavaScript(w, GPC_SCRIPT, setOf("*"))
         } catch (t: Throwable) {
             Log.w("MaglevBrowserView", "GPC script not registered: ${t.message}")
+        }
+    }
+
+    /**
+     * Puts the file hook in every document before its own scripts run, so a blob the page makes from the first moment is
+     * seen. A WebView without document-start scripts still gets it after the load (injectScripts); the script returns at
+     * once when it is already there, and only acts in the top frame.
+     */
+    private fun installFileHook(w: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        try {
+            fileHookScript = WebViewCompat.addDocumentStartJavaScript(w, fileJobs.script(), setOf("*"))
+        } catch (t: Throwable) {
+            Log.w("MaglevBrowserView", "file hook not registered: ${t.message}")
         }
     }
 
@@ -1172,6 +1188,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         cosmetic.install(w)
         installStreamSniff(w)
         applyGpcScript(w)
+        installFileHook(w)
         w.webViewClient = browserClient()
         // After applyPrivate: a private tab's service workers live in its own profile and need the check there too.
         watchServiceWorkers(w)
