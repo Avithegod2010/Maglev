@@ -1269,6 +1269,11 @@ impl MaglevEngine {
     }
 
     /// The answer for a download that waits on a file already in its folder (Keep file, Download again, Continue, Start over).
+    /// Continue for another app's shorter file under a download's name: taken over through the allowed folder.
+    pub fn take_over_download(&self, id: &str, io: &mut dyn ProviderIo) -> Result<(), EngineError> {
+        self.downloads.take_over_part(id, io)
+    }
+
     pub fn resolve_existing_download(&self, id: &str, action: &str) -> Result<(), EngineError> {
         self.downloads.resolve_existing(id, action)
     }

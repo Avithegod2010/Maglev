@@ -2071,6 +2071,8 @@ export const existingFile = {
     sound: 'Sound',
     whole: 'Downloaded',
     details: 'Maglev saved this part earlier. Start over deletes it and downloads again.',
+    // Another downloader's shorter file of the same name: Continue takes it over once the folder is allowed.
+    detailsOther: 'Another app saved it. Android will ask you to open this folder for Maglev. Start over saves a copy under a new name.',
   },
   details: 'Details',
   percent: (n: number) => `${n}%`,

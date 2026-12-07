@@ -187,7 +187,7 @@ const USER_ACTION_METHODS: readonly string[] = [
   'addTorrent', 'addDownload', 'resolveMetadata', 'probeUrl', 'probeStream',
   // Torrents
   'pause', 'resume', 'resumeAnyway', 'recheck', 'pauseAll', 'resumeAll', 'delete',
-  'setIncludedFiles', 'setFilePriorities', 'removeFiles', 'resolveFiles', 'takeOverFiles', 'cancelTakeOver', 'setHealth', 'scanFileHealth',
+  'setIncludedFiles', 'setFilePriorities', 'removeFiles', 'resolveFiles', 'takeOverFiles', 'takeOverDownload', 'cancelTakeOver', 'setHealth', 'scanFileHealth',
   'reannounce', 'addTrackers', 'removeTracker', 'moveStorage',
   // Limits
   'setGlobalLimits', 'setTorrentLimits', 'setDownloadLimits',
@@ -601,6 +601,10 @@ export class MaglevEngineBridge implements MaglevEngineApi {
 
   public takeOverFiles(id: string, treeUri: string | null): Promise<EngineResult<TakeOverStart>> {
     return this.route<EngineResult<TakeOverStart>>('takeOverFiles', id, treeUri);
+  }
+
+  public takeOverDownload(id: string, folder: string, treeUri: string | null): Promise<EngineResult<TakeOverStart>> {
+    return this.route<EngineResult<TakeOverStart>>('takeOverDownload', id, folder, treeUri);
   }
 
   public cancelTakeOver(id: string): Promise<EngineResult> {

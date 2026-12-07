@@ -2473,6 +2473,28 @@ object EngineHost {
         pollNow()
     }
 
+    /**
+     * Continue for another app's shorter file under a download's name ([folder] is the download's folder). Same folder
+     * rule as [takeOverFiles]; the copy is one file, so it runs here and the answer says how it went.
+     */
+    fun takeOverDownload(id: String, folder: String, treeUri: String?): Map<String, Any?> {
+        val c = ctx ?: return Json.failure("NOT_READY", "Maglev isn't ready yet.")
+        val picked = treeUri?.let { android.net.Uri.parse(it) }
+        val tree = when {
+            picked != null && com.maglev.engine.storage.Takeover.covers(picked, folder) -> picked
+            else -> com.maglev.engine.storage.Takeover.grantFor(c, folder)
+        } ?: return linkedMapOf(
+            "ok" to true,
+            "needsFolder" to true,
+            "wrongFolder" to (picked != null),
+            "folder" to folder,
+            "pickAt" to com.maglev.engine.storage.Takeover.pickAt(java.io.File(StorageManager.activeTarget(c).path), folder),
+        )
+        val res = call { NativeCore.nativeTakeOverDownload(id, com.maglev.engine.storage.Takeover.Io(c, tree)) }
+        pollNow()
+        return if (res["ok"] == true) mapOf("ok" to true, "needsFolder" to false) else res
+    }
+
     /** Cancel on the checking card or page: the copy in flight is dropped and the torrent waits again. */
     fun cancelTakeOver(id: String) = call { NativeCore.nativeCancelTakeOver(id) }.also { pollNow() }
 

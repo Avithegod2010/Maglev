@@ -483,6 +483,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("takeOverFiles") { id: String, treeUri: String?, promise: Promise ->
             io(promise) { EngineHost.takeOverFiles(id, treeUri) }
         }
+        AsyncFunction("takeOverDownload") { id: String, folder: String, treeUri: String?, promise: Promise ->
+            io(promise) { EngineHost.takeOverDownload(id, folder, treeUri) }
+        }
         AsyncFunction("cancelTakeOver") { id: String, promise: Promise ->
             io(promise) { EngineHost.cancelTakeOver(id) }
         }

@@ -7,16 +7,8 @@ use crate::takeover::{
     copy_and_hash, journal_path, rename_no_replace, temp_path, unchanged, Entry, Journal, Layout, Source, Stamp, Step,
     TakeoverFailed, SPACE_MARGIN,
 };
-use std::fs::File;
+pub use crate::takeover::ProviderIo;
 use std::sync::atomic::AtomicU64;
-
-/// What Kotlin does through the document provider for a take-over. Paths are absolute.
-pub trait ProviderIo {
-    /// Opens the file read-only through the folder grant. None when it can't.
-    fn open(&mut self, path: &str) -> Option<File>;
-    /// Deletes the file through the folder grant. True when it is gone.
-    fn delete(&mut self, path: &str) -> bool;
-}
 
 /// A take-over in progress: its Cancel and how far it has read (a torrent offset, for the checking page).
 #[derive(Default)]

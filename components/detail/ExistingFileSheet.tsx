@@ -4,7 +4,7 @@ import { maglevEngine, type DownloadSnapshot, type ExistingAnswer } from 'maglev
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { existingFile as C } from '../../constants/copy';
+import { existingFile as C, existingFilesCopy } from '../../constants/copy';
 import { formatBytes } from '../../constants/format';
 import { Button, Sheet } from '../ui';
 
@@ -57,6 +57,25 @@ export function ExistingFileSheet({ download: d }: { download: DownloadSnapshot 
     // Keep on another app's file removes the row: say what happened, since nothing is left to look at.
     else if (a === 'keep' && !e.own) showNotice({ message: C.keptNotice });
   };
+  // Another app's part: Maglev needs the folder first. The picker opens where the engine says until a folder that
+  // holds the download's is allowed, or the person backs out.
+  const continueOther = async () => {
+    setBusy(true);
+    try {
+      let res = await maglevEngine.takeOverDownload(d.id, d.folder, null);
+      while (res.ok && res.needsFolder) {
+        if (res.wrongFolder) showNotice({ message: existingFilesCopy.filesHere.pickFolder(d.folder.split('/').pop() ?? d.folder) });
+        const picked = await maglevEngine.pickFolder(res.pickAt ?? null);
+        if ('cancelled' in picked || !picked.uri) return;
+        res = await maglevEngine.takeOverDownload(d.id, d.folder, picked.uri);
+      }
+      if (!res.ok) showNotice({ message: C.failed });
+    } catch {
+      showNotice({ message: C.failed });
+    } finally {
+      setBusy(false);
+    }
+  };
   const part = e.kind === 'part';
   return (
     <Sheet visible={!dismissed} onClose={() => setDismissed(true)} title={part ? C.part.title : e.checked ? C.finished.titleChecked : C.finished.titleUnchecked} testID="existing-file-sheet">
@@ -76,10 +95,10 @@ export function ExistingFileSheet({ download: d }: { download: DownloadSnapshot 
             {finishedLine(d)}
           </Text>
         )}
-        <DetailsRow text={part ? C.part.details : finishedDetails(d)} />
+        <DetailsRow text={part ? (e.own ? C.part.details : C.part.detailsOther) : finishedDetails(d)} />
         {part ? (
           <>
-            <Button label={C.part.continue} fullWidth loading={busy} onPress={() => void answer('continue')} testID="existing-continue" />
+            <Button label={C.part.continue} fullWidth loading={busy} onPress={() => void (e.own ? answer('continue') : continueOther())} testID="existing-continue" />
             <Button label={C.part.startOver} variant="secondary" fullWidth disabled={busy} onPress={() => void answer('start_over')} testID="existing-start-over" />
           </>
         ) : (

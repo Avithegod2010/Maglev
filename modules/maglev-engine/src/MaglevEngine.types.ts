@@ -1307,6 +1307,8 @@ export interface MaglevEngineApi {
    * the torrent shows as checking (`takingOver`).
    */
   takeOverFiles(id: string, treeUri: string | null): Promise<EngineResult<TakeOverStart>>;
+  /** Continue for another app's shorter file under a download's name: the same folder answers as `takeOverFiles`; the copy runs before it answers. */
+  takeOverDownload(id: string, folder: string, treeUri: string | null): Promise<EngineResult<TakeOverStart>>;
   /** Cancel for a take-over in progress: the copy in flight is dropped and the torrent waits again. */
   cancelTakeOver(id: string): Promise<EngineResult>;
   /** Only while DOWNLOADING or SEEDING. Rate limited to once per 60 s per torrent. */

@@ -2,8 +2,8 @@
 //!
 //! The pure rules are in `http_dl::existing`. A found file never changes without an answer: a finished file waits as
 //! "Already here" until Keep file or Download again; Maglev's own part files wait for Continue or Start over (a plain
-//! link's own part with the same link just continues). Another app's shorter file is not taken over yet: that needs
-//! the folder grant and copy step of the torrent work, and would be offered at the marked place in `inspect_link`.
+//! link's own part with the same link just continues). Another app's shorter file is offered as a part too; Continue
+//! takes it over through the folder the user allowed (`take_over_part`), the same way a torrent's files are.
 
 use super::*;
 use crate::http_dl::existing::{
@@ -82,8 +82,6 @@ impl Downloads {
                 return Inspect::Fresh;
             }
         }
-        // Another downloader's shorter file of this name would be offered here (Continue, taking it over); see the
-        // module note.
         let fin = final_path(&folder, wanted);
         let Ok(meta) = std::fs::metadata(&fin) else { return Inspect::Fresh };
         if !meta.is_file() {
@@ -91,6 +89,20 @@ impl Downloads {
         }
         let size = meta.len();
         let own = File::open(&fin).is_ok();
+        // Another downloader's shorter file of this name (one that writes in place): offered as a part to continue,
+        // taken over through the folder the user allows (`take_over_part`). Only with a server that answers ranges and
+        // names its file, so the copy can be compared with the link and the rest asked for with If-Range.
+        if !own && video.is_none() && size > 0 && reply.info.size.is_some_and(|t| size < t) && reply.ranges_ok && reply.info.validator.is_some() {
+            return Inspect::Hold(Existing {
+                kind: Kind::Part,
+                own: false,
+                checked: false,
+                size: reply.info.size,
+                height: None,
+                duration_secs: None,
+                tracks: vec![TrackFact { role: "main".into(), done: size as usize, total: reply.info.size.unwrap_or(0) as usize }],
+            });
+        }
         let mut found = Existing { kind: Kind::Finished, own, checked: false, size: Some(size), height: None, duration_secs: None, tracks: Vec::new() };
         if let Some(v) = video.as_ref() {
             if own {
@@ -217,7 +229,19 @@ impl Downloads {
                 }
                 Ok(())
             }
-            (Kind::Finished, "again") => {
+            // Another app's part: Continue goes through `take_over_part`, which needs the folder grant.
+            (Kind::Part, "continue") if !ex.own => {
+                Err(EngineError::new(ErrorCode::Permission, "Allow this folder for Maglev first."))
+            }
+            (Kind::Part, "continue") => {
+                self.update(id, |r, _| r.existing = None);
+                self.save();
+                self.release_hold(id);
+                Ok(())
+            }
+            // Another app's part stays where it is: starting over means a new name beside it.
+            (Kind::Part, "start_over") if !ex.own => self.resolve_existing(id, "again_beside"),
+            (Kind::Finished, "again") | (Kind::Part, "again_beside") => {
                 let taken: Vec<String> = {
                     let inner = self.inner.lock();
                     inner.records.values().filter(|r| r.id != id).map(|r| format!("{}\u{0}{}", r.folder, r.name)).collect()
@@ -233,14 +257,9 @@ impl Downloads {
                     r.name = fresh;
                     r.existing = None;
                     r.adopted = false;
+                    r.held = 0;
                     r.notice = None;
                 });
-                self.save();
-                self.release_hold(id);
-                Ok(())
-            }
-            (Kind::Part, "continue") => {
-                self.update(id, |r, _| r.existing = None);
                 self.save();
                 self.release_hold(id);
                 Ok(())
@@ -258,6 +277,106 @@ impl Downloads {
             }
             _ => bad(),
         }
+    }
+
+    /// Continue for another app's shorter file of this name: it is copied through the folder the user allowed into this
+    /// download's own part file, its last 64 KiB are compared with the link, a resume record is written, and only then is
+    /// the original deleted through the provider (after checking it didn't change). A copy that doesn't match the link
+    /// is dropped and the download gets a new name beside the file, with a notice saying why. Blocking; call from IO.
+    pub fn take_over_part(self: &Arc<Self>, id: &str, io: &mut dyn crate::takeover::ProviderIo) -> Result<(), EngineError> {
+        use crate::takeover::{rename_no_replace, temp_path, unchanged, Stamp};
+        use std::os::unix::fs::FileExt;
+        let Some((existing, name, folder, total, validator, url, side_url, auth, hdrs)) = self.update(id, |r, l| {
+            (
+                r.existing.clone(),
+                r.name.clone(),
+                PathBuf::from(&r.folder),
+                r.size,
+                r.validator.clone(),
+                r.url.clone(),
+                sidecar_url(r),
+                l.auth.clone(),
+                LinkHeaders::from_live(l),
+            )
+        }) else {
+            return Err(EngineError::not_found());
+        };
+        if !existing.as_ref().is_some_and(|e| e.kind == Kind::Part && !e.own) {
+            return Err(EngineError::new(ErrorCode::InvalidState, "This download isn't waiting on a file"));
+        }
+        let total = total.ok_or_else(|| EngineError::new(ErrorCode::InvalidState, "This download isn't waiting on a file"))?;
+        let no_access = || EngineError::new(ErrorCode::Permission, "No access to this folder");
+        let fin = final_path(&folder, &name);
+        let part = part_path(&folder, &name);
+        let side = sidecar_path(&folder, &name);
+        let temp = temp_path(&part);
+        let fin_s = fin.to_string_lossy().into_owned();
+        let src = io.open(&fin_s).ok_or_else(no_access)?;
+        let stamp = Stamp::of(&src).map_err(|_| no_access())?;
+        if stamp.size == 0 || stamp.size >= total {
+            return Err(EngineError::new(ErrorCode::InvalidState, "This file isn't part of the link any more."));
+        }
+        if free_space(&folder).is_some_and(|f| f < stamp.size.saturating_add(crate::takeover::SPACE_MARGIN)) {
+            return Err(EngineError::new(ErrorCode::DiskFull, "Not enough space to continue this file."));
+        }
+        let copy = (|| -> io::Result<()> {
+            let out = File::create(&temp)?;
+            let mut buf = vec![0u8; 1024 * 1024];
+            let mut at = 0u64;
+            while at < stamp.size {
+                let n = (stamp.size - at).min(buf.len() as u64) as usize;
+                src.read_exact_at(&mut buf[..n], at)?;
+                out.write_all_at(&buf[..n], at)?;
+                at += n as u64;
+            }
+            out.sync_all()
+        })();
+        if copy.is_err() {
+            let _ = std::fs::remove_file(&temp);
+            return Err(no_access());
+        }
+        // The end of what is there, compared with the same bytes from the link.
+        let (off, n) = (stamp.size - stamp.size.min(existing::SAMPLE_LEN), stamp.size.min(existing::SAMPLE_LEN));
+        let client = self.client_for_id(id)?;
+        let remote = self.handle.block_on(fetch_slice(&client, &url, auth.as_ref(), &hdrs, off, n));
+        let same = match (remote, read_local(&temp, off, n)) {
+            (Some(a), Ok(b)) => a == b,
+            _ => false,
+        };
+        if !same {
+            let _ = std::fs::remove_file(&temp);
+            self.resolve_existing(id, "again_beside")?;
+            let fresh = self.update(id, |r, _| r.name.clone()).unwrap_or_default();
+            self.update(id, |r, _| r.notice = Some(different_notice(&name, &fresh)));
+            self.save();
+            return Ok(());
+        }
+        // An earlier Continue cut short may have left Maglev's own part of this file: it is replaced by this copy.
+        let _ = std::fs::remove_file(&part);
+        if rename_no_replace(&temp, &part).is_err() {
+            let _ = std::fs::remove_file(&temp);
+            return Err(EngineError::internal("Couldn't continue this file. Try again."));
+        }
+        let mut record = Sidecar::new(&side_url, &name, Some(total), validator);
+        record.set_single_pos(stamp.size);
+        if record.save(&side).is_err() {
+            return Err(EngineError::internal("Couldn't continue this file. Try again."));
+        }
+        // The other app's file goes only once Maglev's copy holds the same bytes and it hasn't changed meanwhile.
+        let fresh_ok = io.open(&fin_s).is_some_and(|f| unchanged(&stamp, &f, &part));
+        if !fresh_ok || (!io.delete(&fin_s) && fin.symlink_metadata().is_ok()) {
+            let _ = std::fs::remove_file(&part);
+            let _ = std::fs::remove_file(&side);
+            return Err(if fresh_ok { no_access() } else { EngineError::new(ErrorCode::InvalidState, "The file changed. Try again.") });
+        }
+        self.update(id, |r, _| {
+            r.existing = None;
+            r.adopted = true;
+            r.held = stamp.size;
+        });
+        self.save();
+        self.release_hold(id);
+        Ok(())
     }
 
     /// Lets a download that waited on an answer go on.

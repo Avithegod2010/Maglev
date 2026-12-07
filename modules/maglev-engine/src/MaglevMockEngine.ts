@@ -1248,6 +1248,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
     // The mock has no other app's files: there is nothing to take over.
     return this.torrents.has(id) ? fail('INVALID_STATE', 'Nothing here is waiting for a choice.') : fail('NOT_FOUND', 'Torrent not found.');
   }
+  public async takeOverDownload(_id: string, _folder: string, _treeUri: string | null): Promise<EngineResult<TakeOverStart>> {
+    return fail('INVALID_STATE', "This download isn't waiting on a file");
+  }
   public async cancelTakeOver(_id: string): Promise<EngineResult> {
     return fail('INVALID_STATE', 'Nothing here is being checked.');
   }

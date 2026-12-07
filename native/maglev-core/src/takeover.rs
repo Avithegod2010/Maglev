@@ -29,6 +29,14 @@ const ENDS_LEN: u64 = 1024 * 1024;
 /// Free space kept on top of the file being copied, so the copy never fills the phone to the last byte.
 pub const SPACE_MARGIN: u64 = 64 * 1024 * 1024;
 
+/// What Kotlin does through the document provider for a take-over. Paths are absolute.
+pub trait ProviderIo {
+    /// Opens the file read-only through the folder grant. None when it can't.
+    fn open(&mut self, path: &str) -> Option<File>;
+    /// Deletes the file through the folder grant. True when it is gone.
+    fn delete(&mut self, path: &str) -> bool;
+}
+
 /// The temporary copy of `real`: a hidden file next to it.
 pub fn temp_path(real: &Path) -> PathBuf {
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

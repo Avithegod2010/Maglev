@@ -1380,3 +1380,21 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeTakeOversWaiting(
     let out = guarded(|| with_engine(|e| ok_envelope(&e.take_overs_waiting())));
     reply(&mut env, &out)
 }
+
+/// Continue for another app's shorter file under a download's name. Blocking for the copy; call from IO.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeTakeOverDownload<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    id: JString<'local>,
+    io: JObject<'local>,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => {
+            let mut provider = JavaProviderIo { env: &mut env, io: &io };
+            guarded(|| with_engine(|e| result_envelope(e.take_over_download(&id, &mut provider))))
+        }
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
