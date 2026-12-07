@@ -95,6 +95,10 @@ async function finder() {
   const f = extractLinks('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567\nhttps://example.com/a.zip\nhttps://example.com/b.zip');
   const have = matchTransfers(f, ['0123456789ABCDEF0123456789abcdef01234567'], [{ urlDisplay: 'https://example.com/a.zip' }]);
   check('Already in Transfers matches a torrent id, never a shortened display link', have.size === 1 && have.has(f[0].key) && !have.has(f[1].key));
+  const fin = extractLinks('https://example.com/10Mb.dat\nhttps://example.com/other.dat');
+  const finHave = matchTransfers(fin, [], [{ state: 'finished', urlDisplay: 'https://example.com/10Mb.dat' }]);
+  check('a finished download marks its link Already in Transfers', finHave.size === 1 && finHave.has(fin[0].key));
+  check('an unfinished download of the same link is not marked by the finished rule', matchTransfers(fin, [], [{ state: 'downloading', urlDisplay: 'https://example.com/10Mb.dat' }]).size === 0);
   const v = extractLinks('https://youtu.be/dQw4w9WgXcQ\nhttps://www.youtube.com/watch?v=other');
   const vHave = matchTransfers(v, [], [{ pageUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', urlDisplay: 'x' }]);
   check('a video page matches a saved page link', vHave.size === 1 && vHave.has(v[0].key));

@@ -14,6 +14,7 @@ import { torrentCardAction, torrentProgressPercent, torrentStatus, type TorrentC
 import { useBlockContext } from "../utils/blocks/useActiveBlocks";
 import { cardCanPlay } from "./detail/play";
 import { playCopy } from "../constants/copy";
+import { maglevEngine } from "maglev-engine";
 import { useRouter } from "expo-router";
 import { SwipeRow } from "./transfers/SwipeRow";
 import { swipePlan } from "./transfers/swipe";
@@ -279,6 +280,8 @@ function TransferCardImpl({
                     return router.push({ pathname: "/torrent/[id]", params: { id: t.id } });
                   case "setting":
                     return action.route ? router.push(action.route as never) : undefined;
+                  case "cancelCheck":
+                    return void maglevEngine.cancelTakeOver(t.id);
                   default:
                     return onResume(t.id);
                 }
@@ -348,6 +351,7 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.addedAt === y.addedAt &&
     x.activeSecs === y.activeSecs &&
     x.readyFiles?.ready === y.readyFiles?.ready &&
+    x.takingOver === y.takingOver &&
     x.finishedAt === y.finishedAt
   );
 }

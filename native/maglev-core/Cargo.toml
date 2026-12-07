@@ -48,6 +48,9 @@ arc-swap = "1"
 # from its own C source into this library by the `cc` build step in the same NDK run as everything else. Static: the
 # source is public and the licence page in About names it. Pinned exactly: this crate vendors LAME 4.0.
 mp3lame-sys = "=0.2.0"
+# SHA-1 for checking another app's files while they are copied (`takeover.rs`). The same wrapper librqbit hashes pieces
+# with, already in the graph; its backend feature is chosen by librqbit's `rust-tls`, so none is named here.
+sha1w = { package = "librqbit-sha1-wrapper", version = "=9.1.0", default-features = false }
 
 [dev-dependencies]
 # Only to build librqbit's connect errors in the reachability tests (`peer_diag.rs`); both are already in the tree.

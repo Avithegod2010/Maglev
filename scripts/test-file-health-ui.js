@@ -145,7 +145,7 @@ async function main() {
   check('no dialog while a picker or a call owns the screen', m.folderChoiceDialog(fPick) === null && m.folderChoiceDialog(working) === null);
   check('the machine has no Use same folder event for foreign files', !/USE_SAME|sameFailed/.test(require('fs').readFileSync(require('path').join(__dirname, '../components/detail/fileHealthMachine.ts'), 'utf8')));
   const page = require('fs').readFileSync(require('path').join(__dirname, '../app/torrent/[id].tsx'), 'utf8');
-  check('the page shows the sheet for files that differ or are another app\'s, and the dialog for the rest', /existingSheet/.test(page) && /differSheet\(mismatchNames\)/.test(page) && /filesHereSheet\(snap\.existing\)/.test(page) && /const choice = choiceOpen && !existingSheet/.test(page));
+  check('the page shows the sheet for files that differ or are another app\'s, and the dialog for the rest', /existingSheet/.test(page) && /differSheet\(mismatchNames, 4, snap\.keptAside \?\? \[\]\)/.test(page) && /filesHereSheet\(snap\.existing\)/.test(page) && /const choice = choiceOpen && !existingSheet/.test(page));
   check('a torrent mid-add opens the sheet its check raises', /checkInvite/.test(page) && /checkingFiles/.test(page));
   check('Pick a folder opens the picker at the torrent folder', /\.pickFolder\(detail\?\.snapshot\.outputFolder \?\? null\)/.test(page));
 
@@ -175,12 +175,24 @@ async function main() {
   check('sheet 1 has no jargon', !/provider|hash|piece|SAF/i.test(JSON.stringify(here)));
   check('sheet 1: one file is singular', ex.filesHereSheet({ files: 1, bytes: 1, ofBytes: 2 }, true).title === '1 file already here');
   const noTake = ex.filesHereSheet({ files: 5, bytes: 4.2 * GBn, ofBytes: 21.4 * GBn });
-  check('until files can be taken over, no Continue button leads nowhere', ex.TAKE_OVER_READY === false && labelsOf(noTake) === 'New folder|Not now' && /can't open them/.test(noTake.details), JSON.stringify(noTake));
+  check('Continue is offered: another app\'s files can be taken over', ex.TAKE_OVER_READY === true && labelsOf(noTake) === 'Continue|New folder|Not now', JSON.stringify(noTake));
+  const noAccess = ex.filesHereSheet({ files: 5, bytes: 4.2 * GBn, ofBytes: 21.4 * GBn }, false);
+  check('without a way to take them over, no Continue button leads nowhere', labelsOf(noAccess) === 'New folder|Not now' && /can't open them/.test(noAccess.details), JSON.stringify(noAccess));
+  // Continue on the torrent page: the picker until a folder that holds the torrent's is allowed, Cancel while it copies,
+  // and the "can't use" sheet when the copy stopped.
+  check('Continue runs the take-over, opening the picker where the engine says', /id === 'continue'\) void continueTakeOver\(\)/.test(page) && /takeOverFiles\(id, null\)/.test(page) && /pickFolder\(res\.pickAt/.test(page) && /takeOverFiles\(id, picked\.uri\)/.test(page));
+  check('a stopped take-over shows the "can\'t use" sheet with its reason', /takeFailed\s*\n?\s*\? cantUseSheet\(/.test(page));
+  const fileSheet = require('fs').readFileSync(require('path').join(__dirname, '../components/detail/ExistingFileSheet.tsx'), 'utf8');
+  check('another app\'s shorter file: Continue takes it over through the allowed folder', /e\.own \? answer\('continue'\) : continueOther\(\)/.test(fileSheet) && /takeOverDownload\(d\.id, d\.folder, picked\.uri\)/.test(fileSheet));
+  check('the checking list offers Cancel only while files are taken over', /onCancel=\{snap\.takingOver \? cancelTakeOver : undefined\}/.test(page));
   const differ = ex.differSheet(['S01E03.mkv', 'S01E03.srt']);
   check('sheet 4: names with a cross, Skip them primary, Replace danger, New folder', differ.title === '2 files are different' && differ.rows.length === 2 && differ.rows.every((r) => r.state === 'different') && labelsOf(differ) === 'Skip them|Replace|New folder' && differ.buttons[1].variant === 'danger', JSON.stringify(differ));
   const many = ex.differSheet(['a', 'b', 'c', 'd', 'e', 'f']);
   check('sheet 4 lists four names and counts the rest', many.rows.length === 5 && many.rows[4].label === 'and 2 more' && many.title === '6 files are different', JSON.stringify(many.rows));
   check('sheet 4: one file is singular', ex.differSheet(['a']).title === '1 file is different');
+  check('sheet 4 has no line unless a copy was put aside', ex.differSheet(['a']).line === undefined);
+  const aside = ex.differSheet(['A.mkv'], 4, ['A (1).mkv']);
+  check('sheet 4 says where Maglev\'s copy went when a file came back at its name', aside.line.icon === 'info' && aside.line.text === "Maglev's copy is saved as A (1).mkv", JSON.stringify(aside.line));
   const cant = ex.cantUseSheet({ kind: 'space', moreBytes: 3.1 * GBn });
   check('sheet 5: one reason, New folder first', cant.title === "Can't use these files" && cant.line.text === 'Not enough space · 3.1 GB more' && labelsOf(cant) === 'New folder|Not now', JSON.stringify(cant));
   check('sheet 5 other reasons', ex.cantUseSheet({ kind: 'access' }).line.text === 'No access to this folder' && ex.cantUseSheet({ kind: 'removed' }).line.text === 'Storage was removed');

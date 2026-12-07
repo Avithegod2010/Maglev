@@ -22,11 +22,24 @@ export type DownloadStatsInput = Pick<
 
 // This is the link page's Detailed block. It takes only the fields it draws, so the Download page
 // sheet can render it from fixed sample data.
+/** The muted line for a download Boost skips (a site that signs links for one address). Shown in Compact too. */
+export function OneConnectionNote({ boostOff }: { boostOff?: boolean }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const boostOn = useSettings().settings.network.boost.enabled;
+  if (!boostOn || !boostOff) return null;
+  return (
+    <View style={styles.note}>
+      <PixelIcon name="about" size={16} color={colors.textMuted} />
+      <Text style={styles.noteText}>{networkCopy.boost.oneConnection}</Text>
+    </View>
+  );
+}
+
 export function DownloadStats({ download: d }: { download: DownloadStatsInput }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const running = d.state === 'downloading';
-  const boostOn = useSettings().settings.network.boost.enabled;
   const mobile = d.segmentsMobile ?? 0;
   const connections = running ? String(d.segmentsActive) : '—';
   return (
@@ -41,12 +54,7 @@ export function DownloadStats({ download: d }: { download: DownloadStatsInput })
           { label: 'Connections', value: connections, note: running && mobile > 0 ? networkCopy.boost.connectionsOnMobile(mobile) : undefined },
         ]}
       />
-      {boostOn && d.boostOff ? (
-        <View style={styles.note}>
-          <PixelIcon name="about" size={16} color={colors.textMuted} />
-          <Text style={styles.noteText}>{networkCopy.boost.oneConnection}</Text>
-        </View>
-      ) : null}
+      <OneConnectionNote boostOff={d.boostOff} />
       <TimingRow
         timing={{
           activeSecs: d.activeSecs,

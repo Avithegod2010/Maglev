@@ -662,6 +662,7 @@ fn a_second_folder_answer_says_the_torrent_already_has_one() {
         category: None,
         sort_folders: None,
         folder_exact: true,
+        foreign_left: Vec::new(),
         total_bytes: 0,
     };
     engine
@@ -694,6 +695,7 @@ fn held_torrent_files_leave_out_skipped_files() {
         category: None,
         sort_folders: None,
         folder_exact: true,
+        foreign_left: Vec::new(),
         total_bytes: 0,
     };
     let (name, count, rel) = torrent_files(bytes, &p).unwrap();
@@ -732,6 +734,7 @@ fn orphaned_held_copies_are_swept_at_start() {
                 category: None,
                 sort_folders: None,
                 folder_exact: true,
+                foreign_left: Vec::new(),
                 total_bytes: 0,
             }),
             ..Default::default()
@@ -988,6 +991,235 @@ fn replace_deletes_the_file_that_matched_nothing_so_it_downloads_fresh() {
     assert!(std::fs::read(dir.join("b.bin")).map(|b| b != theirs).unwrap_or(true), "the old bytes are gone");
     let h = engine.find(MaglevEngine::parse_id(&id).unwrap().1).unwrap();
     assert!(h.only_files().is_none_or(|o| o.contains(&1)), "it downloads again");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// ---- another app's files, taken over through the folder the user allowed ------------------------------------------
+
+/// Stands in for Kotlin's provider side: opens read-only and deletes by path, as the provider's own process can.
+struct PathIo;
+impl ProviderIo for PathIo {
+    fn open(&mut self, path: &str) -> Option<std::fs::File> {
+        std::fs::File::open(path).ok()
+    }
+    fn delete(&mut self, path: &str) -> bool {
+        std::fs::remove_file(path).is_ok()
+    }
+}
+
+/// Adds the three-file torrent over files this process can read but not write (another app's, as Android sees it).
+fn add_over_foreign(name: &str, theirs: &[(&str, Vec<u8>)]) -> (Arc<MaglevEngine>, std::path::PathBuf, String, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let (engine, base) = debrid_test_engine(name);
+    let pieces: [Vec<u8>; 3] = std::array::from_fn(|n| vec![n as u8 + 1; 16_384]);
+    let dl = base.join("dl");
+    let dir = dl.join("Show");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (f, bytes) in theirs {
+        std::fs::write(dir.join(f), bytes).unwrap();
+        std::fs::set_permissions(dir.join(f), std::fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    let tpath = base.join("s.torrent");
+    std::fs::write(&tpath, three_file_torrent(&pieces)).unwrap();
+    let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
+    let added = engine.add_torrent(&tpath.to_string_lossy(), &opts).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while engine.meta.lock().get(&added.id).and_then(|m| m.health.clone()).as_deref() != Some(HEALTH_FILES_FOREIGN) {
+        assert!(Instant::now() < deadline, "never held");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    (engine, base, added.id, dir)
+}
+
+// Continue: a matching file of another app's becomes Maglev's with the same bytes; one that matches nothing stays
+// exactly as it was and is asked about once the torrent is added; no copy or journal is left behind.
+#[test]
+fn continue_takes_over_matching_files_and_leaves_the_rest_for_the_question() {
+    let theirs = vec![9u8; 16_384];
+    let (engine, base, id, dir) = add_over_foreign("take-over", &[("a.bin", vec![1u8; 16_384]), ("b.bin", theirs.clone())]);
+    // Before anything is read the sheet's counts are there and the page can list the files.
+    let detail = engine.detail(&id).unwrap();
+    assert_eq!(detail.files.len(), 3);
+    assert_eq!(detail.snapshot.existing.as_ref().map(|e| (e.files, e.foreign)), Some((2, 2)));
+    let end = engine.take_over(&id, &mut PathIo).unwrap();
+    assert_eq!(end, TakeoverEnd::Done { taken: 1, different: 1 });
+    assert!(can_open_for_write(&dir.join("a.bin")), "now Maglev's own");
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![1u8; 16_384]);
+    assert_eq!(std::fs::read(dir.join("b.bin")).unwrap(), theirs, "byte for byte as it was");
+    assert!(!crate::takeover::temp_path(&dir.join("a.bin"), &crate::takeover::run_tag(&id)).exists());
+    assert!(!crate::takeover::journal_path(&engine.session_dir, &id).exists());
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    wait_added(&engine, hash).expect("added after the take-over");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let m = engine.meta.lock().get(&id).cloned().unwrap();
+        if m.gate.is_empty() && m.health.as_deref() == Some(HEALTH_FILES_MISMATCH) {
+            assert_eq!(m.mismatch, vec![1], "the file that matched nothing is the question");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the check never ended");
+        let _ = engine.run(OP_TIMEOUT, engine.tick());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let h = engine.find(hash).unwrap();
+    assert!(!h.only_files().unwrap().contains(&1), "kept out of the torrent: never opened");
+    assert!(!is_running(rq_state(&h.stats())), "nothing is written before the answer");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Another app makes a file again at a name right after Maglev deleted its original there, and a later file can't be
+// deleted, so the run stops. Maglev's copy (the only one of the deleted file) is put beside the new file, and Continue
+// again never writes over it.
+#[test]
+fn a_file_made_again_at_its_name_never_costs_the_only_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    struct ComesBack;
+    impl ProviderIo for ComesBack {
+        fn open(&mut self, path: &str) -> Option<std::fs::File> {
+            std::fs::File::open(path).ok()
+        }
+        fn delete(&mut self, path: &str) -> bool {
+            if path.ends_with("a.bin") {
+                std::fs::remove_file(path).unwrap();
+                std::fs::write(path, vec![5u8; 16_384]).unwrap();
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444)).unwrap();
+                return true;
+            }
+            false
+        }
+    }
+    let theirs_a = vec![1u8; 16_384];
+    let (engine, base, id, dir) =
+        add_over_foreign("take-over-back", &[("a.bin", theirs_a.clone()), ("b.bin", vec![2u8; 16_384])]);
+    let end = engine.take_over(&id, &mut ComesBack).unwrap();
+    assert_eq!(end, TakeoverEnd::Failed(crate::takeover::TakeoverFailed::new("access", 0)));
+    // Continue again, with the provider working as it should.
+    let _ = engine.take_over(&id, &mut PathIo);
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![5u8; 16_384], "the new file is left as it is");
+    assert_eq!(std::fs::read(dir.join("a (1).bin")).unwrap(), theirs_a, "Maglev's copy kept beside it");
+    assert_eq!(engine.meta.lock().get(&id).unwrap().kept_aside, vec!["a (1).bin".to_string()]);
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The provider fails to open a matching file again just before its delete: the file isn't called different, the run
+// stops as "No access", and no copy is left behind.
+#[test]
+fn a_provider_that_fails_on_the_second_look_never_marks_the_file_different() {
+    struct SecondOpenFails(u32);
+    impl ProviderIo for SecondOpenFails {
+        fn open(&mut self, path: &str) -> Option<std::fs::File> {
+            self.0 += 1;
+            (self.0 < 2).then(|| std::fs::File::open(path).ok()).flatten()
+        }
+        fn delete(&mut self, path: &str) -> bool {
+            std::fs::remove_file(path).is_ok()
+        }
+    }
+    let (engine, base, id, dir) = add_over_foreign("take-over-look", &[("a.bin", vec![1u8; 16_384])]);
+    let end = engine.take_over(&id, &mut SecondOpenFails(0)).unwrap();
+    assert_eq!(end, TakeoverEnd::Failed(crate::takeover::TakeoverFailed::new("access", 0)));
+    let m = engine.meta.lock().get(&id).cloned().unwrap();
+    assert_eq!(m.health.as_deref(), Some(HEALTH_FILES_FOREIGN), "still waits for a choice");
+    assert!(m.pending.unwrap().foreign_left.is_empty(), "never called different");
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![1u8; 16_384]);
+    assert!(!crate::takeover::temp_path(&dir.join("a.bin"), &crate::takeover::run_tag(&id)).exists());
+    assert!(!crate::takeover::journal_path(&engine.session_dir, &id).exists());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Another run (a second torrent, or a file link) is taking over the same file: this one waits, touching nothing.
+#[test]
+fn one_file_is_taken_over_by_one_run_at_a_time() {
+    let (engine, base, id, dir) = add_over_foreign("take-over-shared", &[("a.bin", vec![1u8; 16_384])]);
+    let other = crate::takeover::claim(vec![dir.join("a.bin").to_string_lossy().into_owned()]).unwrap();
+    assert_eq!(engine.take_over(&id, &mut PathIo).unwrap_err().code, ErrorCode::InvalidState);
+    assert!(!can_open_for_write(&dir.join("a.bin")), "still the other app's");
+    assert!(!crate::takeover::temp_path(&dir.join("a.bin"), &crate::takeover::run_tag(&id)).exists());
+    assert!(engine.meta.lock().get(&id).unwrap().takeover.is_empty(), "not shown as checking");
+    drop(other);
+    assert_eq!(engine.take_over(&id, &mut PathIo).unwrap(), TakeoverEnd::Done { taken: 1, different: 0 });
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The last look at the original and its delete follow each other with nothing saved between: the journal already says
+// "deleting" when the original is looked at, so Android closing Maglev in between sends start-up to look again.
+#[test]
+fn the_journal_says_deleting_before_the_last_look() {
+    struct Watch {
+        journal: std::path::PathBuf,
+        opens: u32,
+        seen: Option<crate::takeover::Step>,
+    }
+    impl ProviderIo for Watch {
+        fn open(&mut self, path: &str) -> Option<std::fs::File> {
+            self.opens += 1;
+            if self.opens == 2 {
+                self.seen = crate::takeover::Journal::load(&self.journal).files.get(&0).map(|e| e.step);
+            }
+            std::fs::File::open(path).ok()
+        }
+        fn delete(&mut self, path: &str) -> bool {
+            std::fs::remove_file(path).is_ok()
+        }
+    }
+    let (engine, base, id, _dir) = add_over_foreign("take-over-order", &[("a.bin", vec![1u8; 16_384])]);
+    let mut io = Watch { journal: crate::takeover::journal_path(&engine.session_dir, &id), opens: 0, seen: None };
+    assert_eq!(engine.take_over(&id, &mut io).unwrap(), TakeoverEnd::Done { taken: 1, different: 0 });
+    assert_eq!(io.seen, Some(crate::takeover::Step::Deleting));
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Removing a torrent whose take-over Android cut short leaves nothing behind: a copy whose original is gone is put in
+// place first, one whose original is there is deleted, and the record goes.
+#[test]
+fn removing_a_torrent_clears_its_take_over() {
+    use crate::takeover::{journal_path, run_tag, temp_path, Entry, Journal, Stamp, Step};
+    let (engine, base, id, dir) = add_over_foreign("take-over-remove", &[("a.bin", vec![1u8; 16_384])]);
+    let tag = run_tag(&id);
+    std::fs::write(temp_path(&dir.join("a.bin"), &tag), vec![1u8; 16_384]).unwrap();
+    std::fs::write(temp_path(&dir.join("b.bin"), &tag), vec![2u8; 16_384]).unwrap();
+    let entry = |n: &str, step| Entry { path: dir.join(n).to_string_lossy().into_owned(), step, stamp: Stamp::default() };
+    let mut j = Journal::default();
+    j.files.insert(0, entry("a.bin", Step::Copied));
+    j.files.insert(1, entry("b.bin", Step::Gone));
+    j.save(&journal_path(&engine.session_dir, &id)).unwrap();
+    // A record left after a run ended counts as waiting, so the next start runs it again.
+    assert_eq!(engine.take_overs_waiting(), vec![id.clone()]);
+    engine.delete(&id, false).unwrap();
+    assert!(!journal_path(&engine.session_dir, &id).exists());
+    assert!(!temp_path(&dir.join("a.bin"), &tag).exists());
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![1u8; 16_384]);
+    assert_eq!(std::fs::read(dir.join("b.bin")).unwrap(), vec![2u8; 16_384], "the only copy put in place");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// No access through the provider: nothing changes and the sheet can say why.
+#[test]
+fn continue_without_access_changes_nothing() {
+    struct NoAccess;
+    impl ProviderIo for NoAccess {
+        fn open(&mut self, _: &str) -> Option<std::fs::File> {
+            None
+        }
+        fn delete(&mut self, _: &str) -> bool {
+            false
+        }
+    }
+    let (engine, base, id, dir) = add_over_foreign("take-over-denied", &[("a.bin", vec![1u8; 16_384])]);
+    let end = engine.take_over(&id, &mut NoAccess).unwrap();
+    assert_eq!(end, TakeoverEnd::Failed(crate::takeover::TakeoverFailed::new("access", 0)));
+    let snap = engine.detail(&id).unwrap().snapshot;
+    assert_eq!(snap.health.as_deref(), Some(HEALTH_FILES_FOREIGN), "still waits for a choice");
+    assert_eq!(snap.take_over_failed.map(|f| f.reason), Some("access".to_string()));
+    assert!(!snap.taking_over);
+    assert!(!can_open_for_write(&dir.join("a.bin")), "still the other app's");
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }

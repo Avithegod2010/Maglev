@@ -50,6 +50,11 @@ object PrDebugHooks {
     /** True only in a pull request build that has debug hooks: level 1 or 2. */
     fun enabled(c: Context): Boolean = level(c) >= 1
 
+    /** One line per step of Stop Maglev, under its own tag, in pull request builds only. */
+    fun stopLog(c: Context?, msg: String) {
+        if (c != null && enabled(c)) Log.i("MaglevStop", msg)
+    }
+
     /** The screen state JS last sent (level 2 only), as JSON text. */
     @Volatile
     private var ui: String? = null

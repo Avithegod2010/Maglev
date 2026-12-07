@@ -271,8 +271,31 @@ class MaglevEngineModule : Module() {
             context?.let { AppIconManager.applyPending(it) }
         }
 
-        // region Engine
+        // Each group of functions lives in its own method below: the DSL inlines every entry into the method that
+        // declares it, and the JVM caps one method at 64 KB. scripts/check-bridge.js fails a group past 30 entries.
+        engineFunctions()
+        urlDownloadFunctions()
+        torrentFunctions()
+        torrentToolFunctions()
+        scheduleFunctions()
+        storageFunctions()
+        permissionFunctions()
+        videoSitesFunctions()
+        signInFunctions()
+        selfUpdatingFunctions { context }
+        filterFunctions { context }
+        siteCheckFunctions()
+        subtitleFunctions()
+        browserFunctions()
+        updateFunctions()
+        boostFunctions()
+        governanceFunctions()
+    }
 
+    // region Definition parts
+
+    /** The engine session and adding torrents. */
+    private fun ModuleDefinitionBuilder.engineFunctions() {
         AsyncFunction("init") { config: Map<String, Any?>, promise: Promise ->
             engine(promise) { EngineHost.init(config) }
         }
@@ -307,6 +330,10 @@ class MaglevEngineModule : Module() {
         AsyncFunction("addTorrent") { source: String, options: Map<String, Any?>?, promise: Promise ->
             io(promise) { EngineHost.addTorrent(source, options ?: emptyMap()) }
         }
+    }
+
+    /** URL downloads, debrid, and the network state. */
+    private fun ModuleDefinitionBuilder.urlDownloadFunctions() {
         // URL downloads
         AsyncFunction("probeUrl") { url: String, options: Map<String, Any?>?, timeoutMs: Double, promise: Promise ->
             io(promise) { EngineHost.probeUrl(url, options ?: emptyMap(), timeoutMs.toLong()) }
@@ -355,6 +382,10 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.shareDownload(id) }
         }
         debridFunctions { context }
+    }
+
+    /** Torrent list, detail and per-torrent actions. */
+    private fun ModuleDefinitionBuilder.torrentFunctions() {
         AsyncFunction("getNetworkState") { promise: Promise ->
             engine(promise) { EngineHost.networkState() }
         }
@@ -436,6 +467,10 @@ class MaglevEngineModule : Module() {
         AsyncFunction("shareExportedTorrent") { path: String, promise: Promise ->
             io(promise) { EngineHost.shareExportedTorrent(path) }
         }
+    }
+
+    /** Limits, config, debug log, streaming, file health and sorting. */
+    private fun ModuleDefinitionBuilder.torrentToolFunctions() {
         // Stats year ticket: draws the view with this React tag to a PNG and opens the share sheet. The view is drawn on the
         // main thread; writing the file and sharing run off it.
         AsyncFunction("shareViewPng") { viewTag: Int, widthPx: Int, fileName: String, promise: Promise ->
@@ -505,6 +540,16 @@ class MaglevEngineModule : Module() {
         AsyncFunction("resolveFiles") { id: String, action: String, indices: List<Int>, dir: String, promise: Promise ->
             io(promise) { EngineHost.resolveFiles(id, action, indices, dir) }
         }
+        // Continue for another app's files: treeUri is the folder the picker just gave, or null to use one allowed before.
+        AsyncFunction("takeOverFiles") { id: String, treeUri: String?, promise: Promise ->
+            io(promise) { EngineHost.takeOverFiles(id, treeUri) }
+        }
+        AsyncFunction("takeOverDownload") { id: String, folder: String, treeUri: String?, promise: Promise ->
+            io(promise) { EngineHost.takeOverDownload(id, folder, treeUri) }
+        }
+        AsyncFunction("cancelTakeOver") { id: String, promise: Promise ->
+            io(promise) { EngineHost.cancelTakeOver(id) }
+        }
         AsyncFunction("openStream") { url: String, mime: String, title: String, promise: Promise ->
             io(promise) { EngineHost.openStream(url, mime, title) }
         }
@@ -514,11 +559,10 @@ class MaglevEngineModule : Module() {
         AsyncFunction("sortPreview") { request: Map<String, Any?>, promise: Promise ->
             native(promise) { NativeCore.nativeSortPreview(Json.toJson(Json.snakeify(request))) }
         }
+    }
 
-        // endregion
-
-        // region Scheduler and feeds
-
+    /** Scheduler and feeds. */
+    private fun ModuleDefinitionBuilder.scheduleFunctions() {
         AsyncFunction("setSchedule") { cfg: Map<String, Any?>, promise: Promise ->
             engine(promise) { EngineHost.setSchedule(cfg) }
         }
@@ -537,11 +581,10 @@ class MaglevEngineModule : Module() {
         AsyncFunction("runFeedCheckNow") { promise: Promise ->
             io(promise) { EngineHost.runFeedCheckNow() }
         }
+    }
 
-        // endregion
-
-        // region Storage
-
+    /** Storage: folder pickers and opening files. */
+    private fun ModuleDefinitionBuilder.storageFunctions() {
         AsyncFunction("pickDownloadFolder") { promise: Promise ->
             startFolderPicker(promise, saveAsDefault = true)
         }
@@ -587,11 +630,10 @@ class MaglevEngineModule : Module() {
         OnActivityResult { _, payload ->
             if (payload.requestCode == REQ_PICK_FOLDER) handlePickResult(payload.resultCode, payload.data)
         }
+    }
 
-        // endregion
-
-        // region Permissions
-
+    /** Permissions, the app icon and system settings screens. */
+    private fun ModuleDefinitionBuilder.permissionFunctions() {
         AsyncFunction("getPermissionStatus") { promise: Promise ->
             val c = context
             promise.resolve(
@@ -640,19 +682,10 @@ class MaglevEngineModule : Module() {
             // Only API 28 and below use the runtime permission. Newer versions answer "n/a" in the status.
             requestRuntimePermission(promise, Manifest.permission.WRITE_EXTERNAL_STORAGE, 0, false, maxSdk = Build.VERSION_CODES.P)
         }
+    }
 
-        // endregion
-
-        // region Video sites (prototype)
-        videoSitesFunctions()
-        signInFunctions()
-        selfUpdatingFunctions { context }
-        filterFunctions { context }
-
-        // endregion
-
-        // region Site checks
-
+    /** Site checks: trusted shares and the WebView cookie jar. */
+    private fun ModuleDefinitionBuilder.siteCheckFunctions() {
         // True once if the quick share card just handed the app exactly this link (see TrustedShare), so the add screen
         // can read a shared link without a tap while an outside maglev:// link still waits.
         AsyncFunction("consumeTrustedShare") { url: String, promise: Promise ->
@@ -713,11 +746,10 @@ class MaglevEngineModule : Module() {
             }
             promise.resolve(removed)
         }
+    }
 
-        // endregion
-
-        // region Subtitles
-
+    /** Subtitles. */
+    private fun ModuleDefinitionBuilder.subtitleFunctions() {
         // OpenSubtitles 64-bit hash of a finished video. Errors: FILE_TOO_SMALL, NOT_FOUND, IO.
         AsyncFunction("subtitleHash") { pathOrUri: String, promise: Promise ->
             subtitles(promise) {
@@ -748,11 +780,10 @@ class MaglevEngineModule : Module() {
                 }
             }
         }
+    }
 
-        // endregion
-
-        // region Browser
-
+    /** Browser: data, history wipe, tab states and the browser view. */
+    private fun ModuleDefinitionBuilder.browserFunctions() {
         // Checks a signed list file against the key embedded in the app. Never throws.
         AsyncFunction("verifyListSignature") { body: String, sigB64: String, promise: Promise ->
             promise.resolve(com.maglev.engine.lists.ListSignature.verify(body, sigB64))
@@ -848,17 +879,10 @@ class MaglevEngineModule : Module() {
             OnViewDidUpdateProps { view: MaglevBrowserView -> view.applyProps() }
             OnViewDestroys { view: MaglevBrowserView -> view.destroyBrowser() }
         }
+    }
 
-        // endregion
-
-        // region In-app updates
-        updateFunctions()
-        boostFunctions()
-
-        // endregion
-
-        // region Governance
-
+    /** Governance. */
+    private fun ModuleDefinitionBuilder.governanceFunctions() {
         AsyncFunction("setGovernance") { rules: Map<String, Any?>, promise: Promise ->
             engine(promise) {
                 @Suppress("UNCHECKED_CAST")
@@ -890,11 +914,7 @@ class MaglevEngineModule : Module() {
                 )
             }
         }
-
-        // endregion
     }
-
-    // region Definition parts
 
     /** Boost: the state for Settings and Transfers, Stop boost, and Reset count. */
     private fun ModuleDefinitionBuilder.boostFunctions() {
@@ -917,9 +937,6 @@ class MaglevEngineModule : Module() {
 
         AsyncFunction("resetBoostCount") { promise: Promise -> engine(promise) { EngineHost.resetBoostCount() } }
     }
-    // definition() hit the JVM 64 KB method limit (MethodTooLargeException in CI run 45378913724): every
-    // AsyncFunction lambda is inlined into it. These member extensions move groups of functions into their own
-    // methods. Called from definition(); behaviour is unchanged.
 
     /**
      * Sign-in for video sites (specs/video-sites-cookies, "Bridge → New"). Every function resolves `{ ok: true, … }` or

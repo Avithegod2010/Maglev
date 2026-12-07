@@ -26,6 +26,8 @@ import com.maglev.engine.browser.HistoryWipe
 class MaglevTorrentService : Service() {
 
     companion object {
+        /** Long enough for a headless engine start; short enough that a stray start is gone before the user notices. */
+        private const val IDLE_WATCHDOG_MS = 30_000L
         const val ACTION_START = "com.maglev.engine.action.START"
         const val ACTION_UPDATE = "com.maglev.engine.action.UPDATE"
         const val ACTION_PAUSE_ALL = "com.maglev.engine.action.PAUSE_ALL"
@@ -117,12 +119,38 @@ class MaglevTorrentService : Service() {
         StorageHealthDriver.start(this)
     }
 
+    /**
+     * Ends the service now: notification removed, no restart. Safe to call from any thread, and when the service is
+     * already going. [onDestroy] runs the rest of the clean-up.
+     */
+    fun stopNow() {
+        handler.post {
+            com.maglev.engine.debug.PrDebugHooks.stopLog(this, "service: stopForeground(REMOVE) and stopSelf")
+            isForeground = false
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    /**
+     * A start that left no engine and no video work behind (a worker raced a stop, an action that found nothing to do)
+     * would keep an ongoing notification for nothing: nobody polls, so nobody would stop it.
+     */
+    private val idleWatchdog = Runnable {
+        val idle = !EngineHost.isRunning() && !com.maglev.engine.videosites.VideoWork.busy(applicationContext)
+        com.maglev.engine.debug.PrDebugHooks.stopLog(this, "watchdog: engine running=${EngineHost.isRunning()}, idle=$idle")
+        if (idle) stopNow()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // startForegroundService() obliges us to call startForeground() for every start, whatever the action.
         if (!enterForeground()) {
             stopSelf()
             return START_NOT_STICKY
         }
+        handler.removeCallbacks(idleWatchdog)
+        handler.postDelayed(idleWatchdog, IDLE_WATCHDOG_MS)
+        com.maglev.engine.debug.PrDebugHooks.stopLog(this, "service: start action=${intent?.action}")
         // A null intent means Android restarted us after the process died. No JS is running.
         if (intent == null) {
             RestartEntry.run(this, RestartEntryKind.StickyRestart)

@@ -47,8 +47,11 @@ export interface BoostStripModel {
  * downloading on Wi-Fi, or the state is one the strip hides (off, idle, stopped, and the three rules that stop Boost
  * being turned on at all).
  */
-export function boostStripModel(enabled: boolean, s: BoostStatus | null): BoostStripModel | null {
-  if (!enabled || !s || !s.downloading) return null;
+export function boostStripModel(enabled: boolean, s: BoostStatus | null, oneConnection = false): BoostStripModel | null {
+  // A download on a site that signs links for one address always stays on Wi-Fi, so Boost has nothing to say about it
+  // (it reads as idle). Without this line the person is left wondering why no mobile data is used.
+  const stays: BoostStripModel | null = enabled && oneConnection ? { icon: 'boostOff', title: c.oneConnection, mono: false, button: null } : null;
+  if (!enabled || !s || !s.downloading) return stays;
   const month = s.period === 'month';
   switch (s.state) {
     case 'boosting':
@@ -86,7 +89,8 @@ export function boostStripModel(enabled: boolean, s: BoostStatus | null): BoostS
       return { icon: 'boostOff', title: c.stripPaused, line: c.stripCharging, mono: false, button: null };
     case 'dataSaver':
       return { icon: 'boostOff', title: c.stripDataSaver, line: c.stripDataSaverLine, mono: false, button: 'openSettings' };
+    case 'idle':
     default:
-      return null;
+      return stays;
   }
 }
