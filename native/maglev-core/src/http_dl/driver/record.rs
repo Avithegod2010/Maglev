@@ -130,8 +130,9 @@ pub struct DlRecord {
     /// whole segment is fetched again and compared. Cleared once checked.
     #[serde(default)]
     pub adopted: bool,
-    /// The finished file was already in the folder and was kept as this download's file, not fetched by it. Removing
-    /// the download "with its files" from a list's Undo must leave such a file alone, since the add never made it.
+    /// The file was already in the folder before this add: a finished file kept as it is, or an earlier part this
+    /// download carried on from. Removing the download "with its files" from a list's Undo must leave such a file
+    /// alone, since the add didn't make it on its own.
     #[serde(default)]
     pub kept_existing: bool,
 }

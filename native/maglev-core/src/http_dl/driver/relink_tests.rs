@@ -710,6 +710,8 @@ async fn maglevs_own_part_of_the_same_link_is_continued_under_its_name() {
     let done = wait_until(&d, |r| r.state == State::Finished).await;
     assert_eq!(done.name, "same.bin");
     assert!(done.existing.is_none());
+    // The part was there before the add, so a list's Undo keeps the file.
+    assert!(done.kept_existing);
     let ranges: Vec<String> = RANGES.lock().unwrap().iter().filter(|(p, _)| p == "/same.bin").map(|x| x.1.clone()).collect();
     assert!(ranges.iter().any(|r| r.starts_with("bytes=1000-")), "{ranges:?}");
     let _ = std::fs::remove_dir_all(&dir);

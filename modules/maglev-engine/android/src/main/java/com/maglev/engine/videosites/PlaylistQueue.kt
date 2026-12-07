@@ -1096,7 +1096,8 @@ object PlaylistQueue {
             var removed = false
             // A torrent added over files already on disk reuses them: its files go only when none was there before the add.
             // A download can do the same: with sorting on, a video already in its type folder (left there by "Remove, keep
-            // files") is kept as the new download's file without fetching anything, and that file was never the batch's.
+            // files") is kept as the new download's file without fetching anything, and an earlier part file of the same
+            // link or video is carried on from. Neither file was only the batch's.
             val torrent = e.optString("kind") == "torrent"
             val snap = snapshot()
             val withFiles = if (torrent) {
@@ -1296,8 +1297,8 @@ internal object BatchRules {
     fun torrentFilesOurs(row: Map<String, Any?>?): Boolean = row?.get("files_were_there") == false
 
     /**
-     * A download's file is the batch's to delete unless the engine kept a finished file that was already in the folder
-     * (`kept_existing`). A download the list no longer shows has nothing left to keep, so its partial file goes.
+     * A download's file is the batch's to delete unless the engine found it already in the folder (`kept_existing`): a
+     * finished file it kept, or a part file it carried on from. A download the list no longer shows has nothing left to keep, so its partial file goes.
      */
     fun downloadFilesOurs(row: Map<String, Any?>?): Boolean = row?.get("kept_existing") != true
 
