@@ -359,6 +359,7 @@ impl MaglevEngine {
         }
         let in_meta = self.meta.lock().remove(&id).is_some();
         let _ = std::fs::remove_file(held_torrent_path(&self.session_dir, &id));
+        self.forget_take_over(&id);
         self.forget_priorities(&id);
         self.forget_limits(&id);
         self.forget_trackers(&id);

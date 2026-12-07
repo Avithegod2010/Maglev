@@ -459,6 +459,39 @@ pub fn recover_journal(j: &mut Journal, tag: &str) -> Vec<String> {
     aside
 }
 
+/// A torrent is removed: its take-over record goes, and nothing of it is left behind. A copy whose original is deleted
+/// is put in place (or beside a file at the name) first, since it is the only one; a copy whose original is still there
+/// is deleted. Entries on storage that can't be seen stay listed, so a later start or the same torrent added again puts
+/// them straight before anything is copied.
+pub fn forget(session_dir: &Path, id: &str) {
+    let path = journal_path(session_dir, id);
+    let tag = run_tag(id);
+    let mut j = Journal::load(&path);
+    recover_journal(&mut j, &tag);
+    j.files.retain(|_, e| {
+        let real = PathBuf::from(&e.path);
+        let seen = real.parent().is_some_and(|p| p.is_dir());
+        if seen && e.step == Step::Copied && real.symlink_metadata().is_ok() {
+            let _ = std::fs::remove_file(temp_path(&real, &tag));
+            return false;
+        }
+        true
+    });
+    let _ = j.save(&path);
+}
+
+/// Ids with a saved take-over record, empty ones aside.
+pub fn journal_ids(session_dir: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(journal_dir(session_dir)) else { return Vec::new() };
+    let mut ids: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| e.path().file_name()?.to_str()?.strip_suffix(".json").map(str::to_string))
+        .filter(|id| !Journal::load(&journal_path(session_dir, id)).files.is_empty())
+        .collect();
+    ids.sort();
+    ids
+}
+
 /// What start-up found in the saved journals.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Recovered {

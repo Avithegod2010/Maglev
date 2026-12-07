@@ -248,7 +248,19 @@ impl Downloads {
                 Ok(())
             }
             // Another app's part stays where it is: starting over means a new name beside it.
-            (Kind::Part, "start_over") if !ex.own => self.resolve_existing(id, "again_beside"),
+            // A Continue that Android cut short between its copy and the delete leaves Maglev's own part and record
+            // beside the other app's file; with the original still there they hold nothing it doesn't, so they go.
+            (Kind::Part, "start_over") if !ex.own => {
+                let (side_url, total) = self.update(id, |r, _| (sidecar_url(r), r.size)).unwrap_or_default();
+                let (part, side) = (part_path(&folder, &name), sidecar_path(&folder, &name));
+                if let Some(total) = total.filter(|_| final_path(&folder, &name).symlink_metadata().is_ok()) {
+                    if own_leftover(&part, &side, &side_url, total) {
+                        let _ = std::fs::remove_file(&part);
+                        let _ = std::fs::remove_file(&side);
+                    }
+                }
+                self.resolve_existing(id, "again_beside")
+            }
             (Kind::Finished, "again") | (Kind::Part, "again_beside") => {
                 let taken: Vec<String> = {
                     let inner = self.inner.lock();

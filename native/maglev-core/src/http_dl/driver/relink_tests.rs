@@ -820,3 +820,21 @@ async fn a_part_that_is_not_maglevs_leftover_is_left_alone() {
     assert_eq!(std::fs::read(dir.join("same.bin")).unwrap(), vec![7u8; 1000]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// A Continue cut short after its copy and before the delete leaves Maglev's part and record beside the other app's
+// file. Start over removes them (the original still holds those bytes) and saves under a new name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_over_clears_a_leftover_copy_beside_the_original() {
+    let (dir, port) = (tmp("take-left"), serve().await);
+    let d = held_for_theirs(&dir, port);
+    std::fs::write(part_path(&dir, "same.bin"), vec![7u8; 1000]).unwrap();
+    let mut sc = Sidecar::new(&format!("http://127.0.0.1:{port}/same.bin"), "same.bin", Some(LEN as u64), Some("\"v1\"".into()));
+    sc.set_single_pos(1000);
+    sc.save(&sidecar_path(&dir, "same.bin")).unwrap();
+    d.resolve_existing("dl_a", "start_over").unwrap();
+    assert!(!part_path(&dir, "same.bin").exists());
+    assert!(!sidecar_path(&dir, "same.bin").exists());
+    assert_eq!(std::fs::read(dir.join("same.bin")).unwrap(), vec![7u8; 1000], "the other app's file stays");
+    assert_ne!(rec(&d).name, "same.bin");
+    let _ = std::fs::remove_dir_all(&dir);
+}

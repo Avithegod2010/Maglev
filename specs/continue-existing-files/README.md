@@ -77,7 +77,7 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 | `Write` | librqbit writing pieces. |
 | `OtherAppChanges`, `OtherAppMakesFile` | Another app. No Maglev code runs. A `gone` entry is never copied again (`take_over_inner` skips it), and a copy is opened with `create_new`, so nothing is written over a copy at the temporary name. |
 | `StorageGoes`, `StorageBack` | A card taken out or put back. `recover_journal` keeps an entry as it is while its folder can't be seen. |
-| `AndroidClosesMaglev`, `MaglevStarts` | Process death; `MaglevEngine::new` runs `takeover::recover` on `<sessionDir>/takeover/*.json` before the session starts, and Kotlin starts the take-over again (`EngineHost.resumeTakeOvers`, from `take_overs_waiting`). |
+| `AndroidClosesMaglev`, `MaglevStarts` | Process death; `MaglevEngine::new` runs `takeover::recover` on `<sessionDir>/takeover/*.json` before the session starts, and Kotlin starts the take-over again (`EngineHost.resumeTakeOvers`, from `take_overs_waiting`: a run in progress, or a held torrent with a saved record left). |
 
 ## What the model leaves out
 
@@ -90,5 +90,6 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 - A file of zeros with no verified piece is `blank`, not a mismatch: a torrent that made the file and never wrote to it leaves exactly that, and writing over it loses nothing. Without this a torrent stopped half way would ask about every file it had made but not filled.
 - The saved `files_mismatch` question is kept across Android closing Maglev instead of checking again, and its answers don't look at the files once more. The model's check-again and look-again steps are needed for another app's files, whose bytes can change under Maglev; Maglev's own files only change if you change them yourself.
 - Free space: a copy that doesn't fit is the "can't use them" dialog, which changes nothing on disk.
+- Removing the torrent: `delete` cancels a run in progress, which cleans up when it ends, or runs `takeover::forget` (a copy whose original is gone is put in place first, the other copies are deleted, the record goes). Adding the same torrent again puts any record left straight before anything is copied.
 - More than one torrent, and the folder registry that keeps two transfers off the same paths. Two take-overs of one file (two torrents, or a torrent and a file link) are kept apart by `takeover::claim` on each file's real path, and each run's temporary copy carries its torrent's id (`run_tag`).
 - File links: one file, the same order (copy, compare, record, look again, delete). Two Continues of one file at once are kept apart by `takeover::claim` on the download and the path, each run has its own temporary name, a part already at the name is removed only when it is provably Maglev's leftover copy, and the copy is never removed once the original is gone.

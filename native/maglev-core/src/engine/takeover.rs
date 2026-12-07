@@ -56,8 +56,33 @@ impl MaglevEngine {
     }
 
     /// Ids whose take-over was under way when Maglev last stopped: Kotlin runs them again once the engine is up.
+    /// A saved record counts as well as a run in progress: a run that ended with entries left (storage out of sight)
+    /// clears `takeover` but keeps its record, and the next run is what puts that record straight.
     pub fn take_overs_waiting(&self) -> Vec<String> {
-        self.meta.lock().data.torrents.iter().filter(|(_, m)| !m.takeover.is_empty()).map(|(id, _)| id.clone()).collect()
+        let journals = crate::takeover::journal_ids(&self.session_dir);
+        let meta = self.meta.lock();
+        let mut ids: Vec<String> = meta
+            .data
+            .torrents
+            .iter()
+            .filter(|(id, m)| {
+                !m.takeover.is_empty()
+                    || (journals.contains(id) && m.health.as_deref() == Some(HEALTH_FILES_FOREIGN))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// The torrent is being removed: a take-over in progress is cancelled and cleans up after itself; otherwise its
+    /// record and temporary copies go now.
+    pub(super) fn forget_take_over(&self, id: &str) {
+        if let Some(run) = self.takeovers.lock().get(id) {
+            run.cancel.store(true, Ordering::SeqCst);
+            return;
+        }
+        crate::takeover::forget(&self.session_dir, id);
     }
 
     /// Cancel for a take-over in progress. The copy in flight is dropped; a swap past its delete finishes first.
@@ -100,6 +125,11 @@ impl MaglevEngine {
         }
         let out = self.take_over_inner(&id, &pending, io, &run);
         self.takeovers.lock().remove(&id);
+        // Removed while it ran: what it left is cleaned up now, and nothing is added.
+        if self.meta.lock().get(&id).is_none() {
+            crate::takeover::forget(&self.session_dir, &id);
+            return Err(EngineError::not_found());
+        }
         let end = out?;
         self.meta.lock().update(&id, |m| {
             m.takeover.clear();

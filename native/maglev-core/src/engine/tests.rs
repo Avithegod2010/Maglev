@@ -1175,6 +1175,31 @@ fn the_journal_says_deleting_before_the_last_look() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// Removing a torrent whose take-over Android cut short leaves nothing behind: a copy whose original is gone is put in
+// place first, one whose original is there is deleted, and the record goes.
+#[test]
+fn removing_a_torrent_clears_its_take_over() {
+    use crate::takeover::{journal_path, run_tag, temp_path, Entry, Journal, Stamp, Step};
+    let (engine, base, id, dir) = add_over_foreign("take-over-remove", &[("a.bin", vec![1u8; 16_384])]);
+    let tag = run_tag(&id);
+    std::fs::write(temp_path(&dir.join("a.bin"), &tag), vec![1u8; 16_384]).unwrap();
+    std::fs::write(temp_path(&dir.join("b.bin"), &tag), vec![2u8; 16_384]).unwrap();
+    let entry = |n: &str, step| Entry { path: dir.join(n).to_string_lossy().into_owned(), step, stamp: Stamp::default() };
+    let mut j = Journal::default();
+    j.files.insert(0, entry("a.bin", Step::Copied));
+    j.files.insert(1, entry("b.bin", Step::Gone));
+    j.save(&journal_path(&engine.session_dir, &id)).unwrap();
+    // A record left after a run ended counts as waiting, so the next start runs it again.
+    assert_eq!(engine.take_overs_waiting(), vec![id.clone()]);
+    engine.delete(&id, false).unwrap();
+    assert!(!journal_path(&engine.session_dir, &id).exists());
+    assert!(!temp_path(&dir.join("a.bin"), &tag).exists());
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![1u8; 16_384]);
+    assert_eq!(std::fs::read(dir.join("b.bin")).unwrap(), vec![2u8; 16_384], "the only copy put in place");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // No access through the provider: nothing changes and the sheet can say why.
 #[test]
 fn continue_without_access_changes_nothing() {
