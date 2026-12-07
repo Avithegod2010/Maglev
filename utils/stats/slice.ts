@@ -296,8 +296,6 @@ export function heatOf(s: Slice): Heat {
   const maxHour = Math.max(...hours);
   return { cells, max: busiest ? busiest.count : 0, total, peakHour: maxHour > 0 ? hours.indexOf(maxHour) : null, ready: total >= 5, busiest, hours };
 }
-/** Shade 0 (none) to 3 of a heat cell, as in the design: min(3, 1 + floor(v / max * 3)). */
-export const heatShade = (v: number, max: number): number => (v <= 0 || max <= 0 ? 0 : Math.min(3, 1 + Math.floor((v / max) * 3)));
 
 export const SPEED_LABELS = ['<1', '1–2', '2–5', '5–10', '10–20', '20–50', '50+'] as const;
 export function histogramOf(s: Slice): { counts: number[]; tallest: number | null; total: number } {

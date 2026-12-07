@@ -8,4 +8,6 @@
     <files-path name="internal_files" path="." />
     <!-- Debug log export (cache/debug), shared through the share sheet -->
     <cache-path name="debug_log" path="debug/" />
+    <!-- Stats year ticket image (cache/stats), shared through the share sheet -->
+    <cache-path name="stats_ticket" path="stats/" />
 </paths>

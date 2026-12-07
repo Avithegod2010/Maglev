@@ -201,7 +201,7 @@ const USER_ACTION_METHODS: readonly string[] = [
 ];
 export const READ_METHODS: readonly string[] = [
   'shutdown', 'stopMaglev', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
-  'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
+  'shareExportedTorrent', 'shareViewPng', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
   'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState', 'setFollowed', 'getFollowed',
   'getBoostStatus', 'boostStop', 'resetBoostCount',
@@ -611,6 +611,10 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public shareExportedTorrent(path: string): Promise<EngineResult> {
     return this.route('shareExportedTorrent', path);
+  }
+
+  public shareViewPng(viewTag: number, widthPx: number, fileName: string): Promise<EngineResult> {
+    return this.route('shareViewPng', viewTag, widthPx, fileName);
   }
   public getFreeSpace(): Promise<EngineResult<FreeSpace>> {
     return this.route('getFreeSpace');

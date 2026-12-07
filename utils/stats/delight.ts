@@ -9,11 +9,6 @@ import type { DailyRow } from './types.ts';
 import { zeroDay } from './types.ts';
 import type { LiveCounts } from './recorder.ts';
 
-/**
- * The "Longest streak" card. It is built and switched off until the design is settled: one constant, default false.
- * Turning it on needs nothing else.
- */
-export const SHOW_STREAK_CARD = false;
 
 /** Fire stages: 0 ember (no streak, or a broken one), 1 flame (a streak has started), 2 full fire (a week or more). */
 export type FireStage = 0 | 1 | 2;
