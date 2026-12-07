@@ -1011,10 +1011,6 @@ export default function SearchScreen() {
         onClose={() => setPreview(null)}
         linkKind={preview ? (preview.directUrl && !preview.magnet ? 'file' : preview.magnet || PROVIDERS.find((p) => p.id === preview.providerId)?.resolveMagnet ? 'magnet' : null) : null}
         getLink={getShareLink}
-        onCopied={(kind) => {
-          setPreview(null);
-          show({ tone: 'success', title: kind === 'file' ? 'Link copied' : 'Magnet link copied' });
-        }}
         onAdd={() => {
           const r = preview;
           setPreview(null);

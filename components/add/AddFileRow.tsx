@@ -1,6 +1,5 @@
-import React, { memo, useEffect, useMemo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import type { MetadataFile } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
@@ -9,9 +8,8 @@ import { addTorrentSpaceCopy } from '../../constants/copy';
 import { fileGlyph } from '../../utils/fileKind';
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale } from '../ui';
+import { ArrivalSlide } from '../ui/ArrivalSlide';
 import { Checkbox } from '../detail/Checkbox';
-import { FILE_SLIDE_MS, FILE_SLIDE_PX, FILE_SLIDE_STEPS, fileStaggerDelay, stepped } from '../../constants/touches';
-import { useMotion } from '../ui/useMotion';
 
 interface Props {
   file: MetadataFile;
@@ -31,20 +29,9 @@ interface Props {
 function AddFileRowBase({ file, checked, first, onToggle, onLongPress, fitsIfUnticked = false, arrivalIndex }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const m = useMotion();
-  const delay = arrivalIndex === undefined || m.disabled ? null : fileStaggerDelay(arrivalIndex);
   // Plays once, when the row mounts as the file list arrives: 3 hard steps, 150 ms, 20 ms after the row above.
-  const t = useSharedValue(delay === null ? 1 : 0);
-  useEffect(() => {
-    if (delay !== null) t.value = withDelay(delay, withTiming(1, { duration: FILE_SLIDE_MS, easing: Easing.linear }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const slide = useAnimatedStyle(() => {
-    const k = stepped(t.value, FILE_SLIDE_STEPS);
-    return { opacity: k, transform: [{ translateX: -FILE_SLIDE_PX * (1 - k) }] };
-  });
   return (
-    <Animated.View style={slide}>
+    <ArrivalSlide index={arrivalIndex}>
     <View style={[styles.row, !checked && styles.rowSkipped]}>
       <Checkbox
         checked={checked}
@@ -76,7 +63,7 @@ function AddFileRowBase({ file, checked, first, onToggle, onLongPress, fitsIfUnt
         ) : null}
       </PressableScale>
     </View>
-    </Animated.View>
+    </ArrivalSlide>
   );
 }
 

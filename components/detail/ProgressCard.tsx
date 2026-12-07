@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../../constants/theme';
 import { ProgressBar, type ProgressTone } from '../ui';
+import type { BarFlow } from '../ui/FlowChevrons';
 
 /** A state badge in a tint: the same box as the torrent page's StateBadge. */
 export function ProgressBadge({ label, tint }: { label: string; tint: string }) {
@@ -26,6 +27,8 @@ export interface ProgressCardProps {
   /** The amount is not known: the bar keeps moving instead of showing a fill. */
   indeterminate?: boolean;
   tone: ProgressTone;
+  /** Set only while bytes arrive through Boost or a debrid service: the bar wears the same flow as the list card. */
+  flow?: BarFlow | null;
   barLabel: string;
   /** When set, the whole card reads as this one label. */
   accessibilityLabel?: string;
@@ -34,7 +37,7 @@ export interface ProgressCardProps {
 }
 
 /** The progress card both transfer pages (and the previews in the Download page sheet) draw: badge and percent, the bar, then what is under it. */
-export function ProgressCard({ badge, percent, percentLabel, progress, indeterminate, tone, barLabel, accessibilityLabel, children }: ProgressCardProps) {
+export function ProgressCard({ badge, percent, percentLabel, progress, indeterminate, tone, flow = null, barLabel, accessibilityLabel, children }: ProgressCardProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -45,7 +48,7 @@ export function ProgressCard({ badge, percent, percentLabel, progress, indetermi
           {percent}
         </Text>
       </View>
-      <ProgressBar progress={progress} indeterminate={indeterminate} tone={tone} accessibilityLabel={barLabel} decorative={!!accessibilityLabel} />
+      <ProgressBar progress={progress} indeterminate={indeterminate} tone={tone} flow={flow} accessibilityLabel={barLabel} decorative={!!accessibilityLabel} />
       {children}
     </View>
   );

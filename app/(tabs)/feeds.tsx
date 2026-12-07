@@ -29,6 +29,7 @@ import {
 } from '../../utils/feeds';
 import { syncFeedAutomationToNative } from '../../utils/prefs/feedAutomation';
 import { banners, empty } from '../../constants/copy';
+import { RefreshTrain } from '../../components/transfers/RefreshTrain';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 
@@ -383,6 +384,7 @@ export default function FeedsScreen() {
           <Button label="Remove feed" variant="danger" onPress={() => setRemoving(selectedFeed)} />
         </View>
       ) : null}
+      <RefreshTrain refreshing={refreshing} />
       <FlatList
         data={items}
         keyExtractor={(i) => `${i.feedId}:${i.id}`}
@@ -396,7 +398,10 @@ export default function FeedsScreen() {
           )
         }
         contentContainerStyle={styles.list}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} progressBackgroundColor={colors.surface} />}
+        refreshControl={
+          // The platform spinner is invisible: the Maglev train above the list is the indicator, as in Transfers.
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />
+        }
         keyboardShouldPersistTaps="handled"
         initialNumToRender={12}
         windowSize={7}

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import Animated, { Easing, type SharedValue, cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -74,3 +74,24 @@ const flipStyles = StyleSheet.create({
   cover: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   frame: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
 });
+
+/**
+ * Drives the finish moment for a card that has no torrent state machine (a link download, a debrid job):
+ * it plays only when this same row goes from working to done while it is on screen. A recycled row (another id),
+ * a first render and a row in selection mode never play it. Returns whether to mount FinishFlip, and its onDone.
+ */
+export function useFinishMoment(id: string, working: boolean, done: boolean, off: boolean): [boolean, () => void] {
+  const seen = useRef<{ id: string; working: boolean } | null>(null);
+  const [finishing, setFinishing] = useState(false);
+  useEffect(() => {
+    const prev = seen.current;
+    seen.current = { id, working };
+    if (prev && prev.id !== id) {
+      setFinishing(false);
+      return;
+    }
+    if (prev && prev.working && done && !off) setFinishing(true);
+  }, [id, working, done, off]);
+  const end = useCallback(() => setFinishing(false), []);
+  return [finishing, end];
+}

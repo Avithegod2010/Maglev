@@ -48,6 +48,7 @@ export function snapshotToTelemetry(s: Snapshot): TorrentTelemetry {
     totalSizeBytes: s.totalBytes,
     etaSeconds: s.etaSecs < 0 ? 0 : s.etaSecs,
     peersConnected: s.peersLive,
+    peersMobile: s.peersMobile ?? 0,
     peersTotal: s.peersSeen,
     seedsConnected: s.seedsLive ?? null,
     ratio: s.ratio,

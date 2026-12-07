@@ -849,6 +849,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
       downBps: t.downloadSpeedBytes,
       upBps: t.uploadSpeedBytes,
       peersLive: t.peersConnected,
+      // Boost pulls a share of the peers over mobile data while it is on and a torrent is downloading.
+      peersMobile: t.state === 'DOWNLOADING' && t.downloadSpeedBytes > 0 && this.settings.network.boost.enabled && !this.settings.network.wifiOnly ? Math.min(2, t.peersConnected) : 0,
       peersSeen: t.peersTotal,
       webSeeds: 0,
       etaSecs: t.state === 'DOWNLOADING' && t.downloadSpeedBytes > 0 ? t.etaSeconds : -1,

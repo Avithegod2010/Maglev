@@ -355,6 +355,8 @@ export default function DownloadScreen() {
   // A file that belongs to a debrid job takes its service name and, when the job stopped, the job's own words.
   const owner = d.debridJobId ? debridJobs.find((j) => j.id === d.debridJobId) ?? null : null;
   const ownerStop = owner && (owner.phase === 'limit' || owner.phase === 'sign_in' || owner.phase === 'failed') ? debridErrorCopy(owner.error?.code ?? '', owner.service).title : null;
+  // Bytes are arriving through a debrid service or Boost: the bar and the speed wear the same flow as the list card.
+  const barFlow = d.state === 'downloading' && d.downBps > 0 ? (owner ? 'debrid' : (d.segmentsMobile ?? 0) > 0 ? 'boost' : null) : null;
   const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf, debrid: owner ? { service: owner.service, stoppedTitle: ownerStop } : null });
   const situation = linkSituation(d, flow);
   const whyModel =
@@ -427,11 +429,12 @@ export default function DownloadScreen() {
         progress={frac}
         indeterminate={isIndeterminate(d)}
         tone={barTone(d)}
+        flow={barFlow}
         barLabel="Download progress"
         accessibilityLabel={`${status.lead}, ${unknownSize ? downloadProgressLabel(d) : percent}`}
       >
         {/* Compact, downloading: "↓ speed · time left" under the bar; no line in any other state. */}
-        {compact && d.state === 'downloading' ? <CompactLine down={d.downBps} etaSecs={d.eta >= 0 ? d.eta : undefined} /> : null}
+        {compact && d.state === 'downloading' ? <CompactLine down={d.downBps} etaSecs={d.eta >= 0 ? d.eta : undefined} bolt={barFlow != null} /> : null}
         {/* Slow or stalled for a while: one text button that opens Change link. Never shown while the speed is normal. */}
         {showSlow ? <Button label={RELINK.slowHint} variant="ghost" onPress={() => void startChangeLink()} testID="slow-try-another" /> : null}
       </ProgressCard>

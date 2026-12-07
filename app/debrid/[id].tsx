@@ -13,6 +13,7 @@ import { Banner, Button, EmptyBlock, IconButton, ListRow, LongName, Screen, Sect
 import { toneColor } from '../../components/transfers/StatusLine';
 import { ProgressBadge, ProgressCard } from '../../components/detail/ProgressCard';
 import { AddFileRow } from '../../components/add/AddFileRow';
+import { useArrival } from '../../components/ui/ArrivalSlide';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { useDebridActions } from '../../components/debrid/useDebridActions';
 import { useLiveBlockContext } from '../../utils/blocks/useActiveBlocks';
@@ -69,6 +70,8 @@ export default function DebridScreen() {
     [job, downloads],
   );
   const choosing = job?.phase === 'choose';
+  // The file list slides in as it arrives, like the one on Add a torrent.
+  const fresh = useArrival(choosing && (job?.files.length ?? 0) > 0);
 
   // Every file starts picked: "Download all" is one tap, and the user takes away what they don't want.
   const choiceKey = choosing ? `${job?.id}:${job?.files.map((f) => f.key).join('|')}` : '';
@@ -197,7 +200,7 @@ export default function DebridScreen() {
         initialNumToRender={20}
         renderItem={({ item: f, index: i }) =>
           choosing ? (
-            <AddFileRow file={{ index: i, path: f.path, length: f.size ?? 0 }} checked={picked.has(f.key)} onToggle={toggleFile} />
+            <AddFileRow file={{ index: i, path: f.path, length: f.size ?? 0 }} checked={picked.has(f.key)} onToggle={toggleFile} arrivalIndex={fresh ? i : undefined} />
           ) : (
             <View style={styles.fileGap}>
               <FileLine file={f} child={f.downloadId ? childById.get(f.downloadId) ?? null : null} onOpen={(childId) => router.push({ pathname: '/download/[id]', params: { id: childId } })} />
@@ -233,6 +236,7 @@ export default function DebridScreen() {
               progress={bar.progress}
               indeterminate={bar.indeterminate}
               tone={bar.tone}
+              flow={job.phase === 'downloading' && totals.downBps > 0 ? 'debrid' : null}
               barLabel="Transfer progress"
               accessibilityLabel={`${status.lead}, ${bar.indeterminate ? 'in progress' : `${pct} percent`}`}
             />

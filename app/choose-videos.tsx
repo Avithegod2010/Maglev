@@ -6,7 +6,8 @@ import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY as C, linkBatchCopy as BC, signInCopy } from '../constants/copy';
-import { Button, EmptyBlock, ListRow, ProgressBar, Screen, Sheet, TextField, Toggle } from '../components/ui';
+import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
+import { Button, EmptyBlock, ListRow, MorphButton, ProgressBar, Screen, Sheet, TextField, Toggle, useMorphSettle } from '../components/ui';
 import { SignInErrorBlock } from '../components/videoSites/SignInBlock';
 import { isSignInCode } from '../utils/signIn';
 import { ChipGroup } from '../components/settings/SettingsParts';
@@ -251,6 +252,9 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
   };
 
   const count = picked.size;
+  // The rows slide in as the playlist arrives, like the files of a torrent.
+  const arriving = useArrival(entries.length > 0);
+  const settleMorph = useMorphSettle();
   const start = async () => {
     if (startingRef.current || count === 0) return;
     startingRef.current = true;
@@ -272,8 +276,8 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       ...(accountSite ? { usedSite: accountSite, useAccount } : {}),
     });
     startingRef.current = false;
-    setStarting(false);
     if (!res.ok) {
+      setStarting(false);
       haptic('fail');
       setStartError(isVideoSiteErrorCode(res.code) ? videoSiteErrorMessage(res.code, res.details) : C.startFailed);
       return;
@@ -281,6 +285,9 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     // Also use it next time: the site joins the list. The queue is already running, so a refusal here costs nothing.
     if (accountSite && alsoNextTime) await maglevEngine.signInAddSite(accountSite);
     haptic('commit');
+    // The button has become the bar: let it finish before the screen changes.
+    await settleMorph();
+    setStarting(false);
     router.replace({ pathname: '/choose-videos', params: { queue: res.id } });
   };
 
@@ -359,6 +366,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
           const on = picked.has(item.url);
           const dur = formatPlaylistDuration(item.durationSec);
           return (
+            <ArrivalSlide index={arriving ? index : undefined}>
             <View style={styles.row}>
               <Checkbox checked={on} disabled={item.unavailable} onChange={(next) => toggle(item, next)} accessibilityLabel={`${index + 1}. ${item.title}`} />
               <Pressable
@@ -375,6 +383,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
                 </View>
               </Pressable>
             </View>
+            </ArrivalSlide>
           );
         }}
       />
@@ -394,12 +403,10 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
         ) : null}
         {count > C.addLimit ? <Text style={styles.meta}>{C.capNote(C.addLimit, count)}</Text> : null}
         {startError ? <Text style={styles.error} accessibilityRole="alert">{startError}</Text> : null}
-        <Button
+        <MorphButton
           label={count === 0 ? C.pickAtLeastOne : C.download(Math.min(count, C.addLimit))}
-          size="lg"
-          fullWidth
-          loading={starting}
-          disabled={count === 0 || starting}
+          morphed={starting}
+          disabled={count === 0}
           onPress={() => void start()}
         />
       </View>

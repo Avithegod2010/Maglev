@@ -858,3 +858,12 @@ export function debridArchiveLine(job: DebridJob): string | null {
   const [top] = [...counts.entries()].sort((a, b) => b[1] - a[1]);
   return top ? debridDetailCopy.archives(top[1], top[0]) : null;
 }
+
+/**
+ * Bytes are arriving and part of the torrent's peers sit on mobile data (Boost). Same rule as a link
+ * download's `segmentsMobile`, so a torrent wears the Boost chevrons and bolt exactly when a link would.
+ * A row still drawn from the saved list has no live numbers, so it never flows.
+ */
+export function torrentBoosting(t: Pick<TorrentTelemetry, 'state' | 'downloadSpeedBytes' | 'peersMobile'> & { lastKnown?: boolean }): boolean {
+  return t.state === 'DOWNLOADING' && !t.lastKnown && t.downloadSpeedBytes > 0 && (t.peersMobile ?? 0) > 0;
+}
