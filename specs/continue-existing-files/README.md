@@ -87,3 +87,4 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 - The saved `files_mismatch` question is kept across Android closing Maglev instead of checking again, and its answers don't look at the files once more. The model's check-again and look-again steps are needed for another app's files, whose bytes can change under Maglev; Maglev's own files only change if you change them yourself.
 - Free space: a copy that doesn't fit is the "can't use them" dialog, which changes nothing on disk.
 - More than one torrent, and the folder registry that keeps two transfers off the same paths.
+- File links: one file, the same order (copy, compare, record, look again, delete). Two Continues of one file at once are kept apart by `takeover::claim` on the download and the path, each run has its own temporary name, a part already at the name is removed only when it is provably Maglev's leftover copy, and the copy is never removed once the original is gone.

@@ -22,6 +22,14 @@ pub(super) enum Inspect {
     Hold(Existing),
 }
 
+/// True when `part` is Maglev's own copy of this download's file from a Continue cut short: Maglev can write it, and
+/// its resume record names this link and size and holds exactly the bytes in it.
+fn own_leftover(part: &Path, side: &Path, side_url: &str, total: u64) -> bool {
+    let Some(rec) = Sidecar::load(side) else { return false };
+    let len = part.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
+    crate::types::can_open_for_write(part) && rec.url == safe_url(side_url) && rec.total == Some(total) && rec.resume_offset() == len
+}
+
 fn different_notice(wanted: &str, name: &str) -> String {
     format!("A different file called {wanted} was already here. This one is saved as {name}.")
 }
@@ -284,7 +292,7 @@ impl Downloads {
     /// the original deleted through the provider (after checking it didn't change). A copy that doesn't match the link
     /// is dropped and the download gets a new name beside the file, with a notice saying why. Blocking; call from IO.
     pub fn take_over_part(self: &Arc<Self>, id: &str, io: &mut dyn crate::takeover::ProviderIo) -> Result<(), EngineError> {
-        use crate::takeover::{rename_no_replace, temp_path, unchanged, Stamp};
+        use crate::takeover::{claim, rename_no_replace, run_tag, temp_path, unchanged, Stamp};
         use std::os::unix::fs::FileExt;
         let Some((existing, name, folder, total, validator, url, side_url, auth, hdrs)) = self.update(id, |r, l| {
             (
@@ -309,8 +317,19 @@ impl Downloads {
         let fin = final_path(&folder, &name);
         let part = part_path(&folder, &name);
         let side = sidecar_path(&folder, &name);
-        let temp = temp_path(&part);
         let fin_s = fin.to_string_lossy().into_owned();
+        // One Continue at a time for this download and for this file: a second one would delete the copy the first
+        // just made, and the first would then delete the original.
+        let Some(_claim) = claim(vec![format!("download:{id}"), fin_s.clone()]) else {
+            return Err(EngineError::new(ErrorCode::InvalidState, "This file is already being continued."));
+        };
+        // Nothing is cleaned up unless the original is there: every file below is then only a copy of it.
+        if fin.symlink_metadata().is_err() {
+            return Err(EngineError::new(ErrorCode::InvalidState, "This file isn't here any more."));
+        }
+        // This download's own temporary name: a copy an earlier Continue left when Android closed Maglev.
+        let temp = temp_path(&part, &run_tag(id));
+        let _ = std::fs::remove_file(&temp);
         let src = io.open(&fin_s).ok_or_else(no_access)?;
         let stamp = Stamp::of(&src).map_err(|_| no_access())?;
         if stamp.size == 0 || stamp.size >= total {
@@ -320,7 +339,7 @@ impl Downloads {
             return Err(EngineError::new(ErrorCode::DiskFull, "Not enough space to continue this file."));
         }
         let copy = (|| -> io::Result<()> {
-            let out = File::create(&temp)?;
+            let out = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
             let mut buf = vec![0u8; 1024 * 1024];
             let mut at = 0u64;
             while at < stamp.size {
@@ -351,22 +370,42 @@ impl Downloads {
             self.save();
             return Ok(());
         }
-        // An earlier Continue cut short may have left Maglev's own part of this file: it is replaced by this copy.
-        let _ = std::fs::remove_file(&part);
+        // A part already at the name goes only when it is provably Maglev's own copy of this file from a Continue cut
+        // short; anything else there is left alone and this Continue stops.
+        if part.symlink_metadata().is_ok() {
+            if !own_leftover(&part, &side, &side_url, total) {
+                let _ = std::fs::remove_file(&temp);
+                return Err(EngineError::new(ErrorCode::InvalidState, "Another part of this file is already here."));
+            }
+            let _ = std::fs::remove_file(&part);
+            let _ = std::fs::remove_file(&side);
+        }
         if rename_no_replace(&temp, &part).is_err() {
             let _ = std::fs::remove_file(&temp);
             return Err(EngineError::internal("Couldn't continue this file. Try again."));
         }
         let mut record = Sidecar::new(&side_url, &name, Some(total), validator);
         record.set_single_pos(stamp.size);
+        // The copy is dropped only while the original still holds its bytes.
+        let drop_copy = || {
+            if fin.symlink_metadata().is_ok() {
+                let _ = std::fs::remove_file(&part);
+                let _ = std::fs::remove_file(&side);
+            }
+        };
         if record.save(&side).is_err() {
+            drop_copy();
             return Err(EngineError::internal("Couldn't continue this file. Try again."));
         }
-        // The other app's file goes only once Maglev's copy holds the same bytes and it hasn't changed meanwhile.
+        // The other app's file goes only once Maglev's copy holds the same bytes and it hasn't changed meanwhile. The
+        // provider's answer alone isn't trusted: afterwards the name is looked at again.
         let fresh_ok = io.open(&fin_s).is_some_and(|f| unchanged(&stamp, &f, &part));
-        if !fresh_ok || (!io.delete(&fin_s) && fin.symlink_metadata().is_ok()) {
-            let _ = std::fs::remove_file(&part);
-            let _ = std::fs::remove_file(&side);
+        if fresh_ok {
+            let _ = io.delete(&fin_s);
+        }
+        let original_left = fin.symlink_metadata().is_ok() && io.open(&fin_s).is_some_and(|f| unchanged(&stamp, &f, &part));
+        if original_left || (!fresh_ok && fin.symlink_metadata().is_ok()) {
+            drop_copy();
             return Err(if fresh_ok { no_access() } else { EngineError::new(ErrorCode::InvalidState, "The file changed. Try again.") });
         }
         self.update(id, |r, _| {

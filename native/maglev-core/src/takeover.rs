@@ -37,10 +37,46 @@ pub trait ProviderIo {
     fn delete(&mut self, path: &str) -> bool;
 }
 
-/// The temporary copy of `real`: a hidden file next to it.
-pub fn temp_path(real: &Path) -> PathBuf {
+/// The temporary copy of `real` for the run tagged `tag` (from its download or torrent id, so two runs never share
+/// one): a hidden file next to it.
+pub fn temp_path(real: &Path, tag: &str) -> PathBuf {
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    real.with_file_name(format!(".{name}{TEMP_SUFFIX}"))
+    let tag = if tag.is_empty() { String::new() } else { format!(".{tag}") };
+    real.with_file_name(format!(".{name}{tag}{TEMP_SUFFIX}"))
+}
+
+/// A short tag for temporary names from a download or torrent id: its last 10 letters and digits, enough to tell
+/// runs apart without making a long file name longer.
+pub fn run_tag(id: &str) -> String {
+    let chars: Vec<char> = id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    chars[chars.len().saturating_sub(10)..].iter().collect()
+}
+
+/// Ids and real paths a take-over is working on, across every run in this process.
+static BUSY: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Holds keys in `BUSY` until dropped.
+#[derive(Debug)]
+pub struct Claim(Vec<String>);
+
+/// Claims every key, or none when one is already claimed: two runs on one file would each delete what the other
+/// still needs.
+pub fn claim(keys: Vec<String>) -> Option<Claim> {
+    let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    if keys.iter().any(|k| busy.contains(k)) {
+        return None;
+    }
+    busy.extend(keys.iter().cloned());
+    Some(Claim(keys))
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        for k in &self.0 {
+            busy.remove(k);
+        }
+    }
 }
 
 /// One file of the torrent, in torrent order.
@@ -376,7 +412,7 @@ pub fn recover_journal(j: &mut Journal) -> Vec<String> {
     let mut aside = Vec::new();
     for (i, mut e) in std::mem::take(&mut j.files) {
         let real = PathBuf::from(&e.path);
-        let temp = temp_path(&real);
+        let temp = temp_path(&real, "");
         match e.step {
             Step::Copying => {
                 let _ = std::fs::remove_file(&temp);
@@ -550,18 +586,18 @@ mod tests {
         let entry = |name: &str, step: Step| Entry { path: d.join(name).to_string_lossy().into_owned(), step, stamp: Stamp::default() };
         // copying: the copy is cut short and deleted, the original stays.
         std::fs::write(d.join("a"), b"orig").unwrap();
-        std::fs::write(temp_path(&d.join("a")), b"or").unwrap();
+        std::fs::write(temp_path(&d.join("a"), ""), b"or").unwrap();
         // copied: kept for the next run.
         std::fs::write(d.join("b"), b"orig").unwrap();
-        std::fs::write(temp_path(&d.join("b")), b"orig").unwrap();
+        std::fs::write(temp_path(&d.join("b"), ""), b"orig").unwrap();
         // deleting, original still there: back to copied, looked at again before any delete.
         std::fs::write(d.join("c"), b"orig").unwrap();
-        std::fs::write(temp_path(&d.join("c")), b"orig").unwrap();
+        std::fs::write(temp_path(&d.join("c"), ""), b"orig").unwrap();
         // gone: the copy is the only one and is renamed first.
-        std::fs::write(temp_path(&d.join("e")), b"only").unwrap();
+        std::fs::write(temp_path(&d.join("e"), ""), b"only").unwrap();
         // gone, with a file made again at the name: the only copy goes beside it, never under it or over it.
         std::fs::write(d.join("g"), b"theirs").unwrap();
-        std::fs::write(temp_path(&d.join("g")), b"only g").unwrap();
+        std::fs::write(temp_path(&d.join("g"), ""), b"only g").unwrap();
         let mut j = Journal::default();
         j.files.insert(0, entry("a", Step::Copying));
         j.files.insert(1, entry("b", Step::Copied));
@@ -575,14 +611,14 @@ mod tests {
         assert_eq!(got.aside, vec![("id1".to_string(), "g (1)".to_string())]);
         assert_eq!(std::fs::read(d.join("g")).unwrap(), b"theirs");
         assert_eq!(std::fs::read(d.join("g (1)")).unwrap(), b"only g");
-        assert!(!temp_path(&d.join("g")).exists());
+        assert!(!temp_path(&d.join("g"), "").exists());
         let after = Journal::load(&journal_path(&session, "id1"));
         assert_eq!(after.files.keys().copied().collect::<Vec<_>>(), vec![1, 2]);
         assert_eq!(after.files[&2].step, Step::Copied);
-        assert!(!temp_path(&d.join("a")).exists());
+        assert!(!temp_path(&d.join("a"), "").exists());
         assert_eq!(std::fs::read(d.join("a")).unwrap(), b"orig");
         assert_eq!(std::fs::read(d.join("e")).unwrap(), b"only");
-        assert!(!temp_path(&d.join("e")).exists());
+        assert!(!temp_path(&d.join("e"), "").exists());
         // An empty journal is removed.
         Journal::default().save(&journal_path(&session, "id1")).unwrap();
         assert!(!journal_path(&session, "id1").exists());

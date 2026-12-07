@@ -1047,7 +1047,7 @@ fn continue_takes_over_matching_files_and_leaves_the_rest_for_the_question() {
     assert!(can_open_for_write(&dir.join("a.bin")), "now Maglev's own");
     assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![1u8; 16_384]);
     assert_eq!(std::fs::read(dir.join("b.bin")).unwrap(), theirs, "byte for byte as it was");
-    assert!(!crate::takeover::temp_path(&dir.join("a.bin")).exists());
+    assert!(!crate::takeover::temp_path(&dir.join("a.bin"), "").exists());
     assert!(!crate::takeover::journal_path(&engine.session_dir, &id).exists());
     let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
     wait_added(&engine, hash).expect("added after the take-over");

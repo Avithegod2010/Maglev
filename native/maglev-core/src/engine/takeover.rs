@@ -137,7 +137,7 @@ impl MaglevEngine {
         let drop_copies = |j: &mut Journal| {
             j.files.retain(|_, e| {
                 if matches!(e.step, Step::Copying | Step::Copied) {
-                    let _ = std::fs::remove_file(temp_path(Path::new(&e.path)));
+                    let _ = std::fs::remove_file(temp_path(Path::new(&e.path), ""));
                     false
                 } else {
                     true
@@ -166,7 +166,7 @@ impl MaglevEngine {
                 // Copied before Android closed Maglev: the copy is complete, and the original is opened only to be
                 // looked at again before it is deleted.
                 foreign.push(i);
-                Source::Own(temp_path(&path))
+                Source::Own(temp_path(&path, ""))
             } else {
                 match std::fs::metadata(&path) {
                     Ok(m) if m.is_file() && m.len() > 0 => {
@@ -214,7 +214,7 @@ impl MaglevEngine {
                     return Ok(TakeoverEnd::Cancelled);
                 }
                 let real = plan.dir.join(&plan.layout.files[i].rel);
-                let temp = temp_path(&real);
+                let temp = temp_path(&real, "");
                 let Source::Fd(fd) = &sources[i] else { continue };
                 let stamp = Stamp::of(fd).map_err(|_| EngineError::internal("Couldn't read one of the files."))?;
                 let free = crate::http_dl::driver::free_space(&plan.dir).unwrap_or(u64::MAX);
@@ -265,7 +265,7 @@ impl MaglevEngine {
                 }
                 let Some(entry) = journal.files.get(&key).cloned() else { continue };
                 let real = PathBuf::from(&entry.path);
-                let temp = temp_path(&real);
+                let temp = temp_path(&real, "");
                 if real.symlink_metadata().is_ok() {
                     // Looked at again: the other app may have changed it since the copy started.
                     let fresh = io.open(&entry.path);
