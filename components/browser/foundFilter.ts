@@ -173,12 +173,16 @@ function hlsParts(url: string): { origin: string; dir: string; path: string } | 
  * Hides HLS media playlists that sit next to their master. The probe gives no variant addresses,
  * so this is address-based: an HLS playlist is hidden only when an EARLIER HLS playlist from the same page and
  * origin lives in the same folder or above it (a player asks for the master first, then the variants).
+ * A second playlist that shows the same name on the same page and origin is hidden too: a playlist found by its
+ * response type is named after the page, so a rotating token in its address, or a variant sitting in the server
+ * root where the folder rule cannot reach, would otherwise list one video several times.
  * A lone HLS item is never hidden, the first one found always stays, and a playlist at the server root
  * hides nothing (it would otherwise cover every stream on that host).
  */
 export function hideVariantPlaylists(items: readonly FoundItem[]): FoundItem[] {
   const keep: FoundItem[] = [];
   const masters: { pageUrl: string; origin: string; dir: string; path: string }[] = [];
+  const titled = new Set<string>();
   for (const item of items) {
     const hls = item.stream === 'hls' ? hlsParts(item.url) : null;
     if (!hls) {
@@ -187,6 +191,12 @@ export function hideVariantPlaylists(items: readonly FoundItem[]): FoundItem[] {
     }
     const covered = masters.some((m) => m.dir !== '/' && m.pageUrl === item.pageUrl && m.origin === hls.origin && m.path !== hls.path && hls.dir.startsWith(m.dir));
     if (covered) continue;
+    // Only page-named playlists (no .m3u8/.mpd name of their own) share a name by design; real names stay distinct.
+    if (!/\.(?:m3u8|mpd)$/i.test(item.name)) {
+      const key = `${item.pageUrl}\n${hls.origin}\n${item.name}`;
+      if (titled.has(key)) continue;
+      titled.add(key);
+    }
     masters.push({ pageUrl: item.pageUrl, ...hls });
     keep.push(item);
   }
