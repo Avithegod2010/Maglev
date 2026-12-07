@@ -146,7 +146,7 @@ export function createUiTrace({ level, send, now, defer = (f) => void setTimeout
 type Native = { debugLevel?: () => number; setUiTrace?: (json: string) => void };
 let native: Native | null = null;
 try {
-  native = Platform.OS === 'android' ? requireOptionalNativeModule<Native>('MaglevEngine') : null;
+  native = Platform.OS === 'android' ? requireOptionalNativeModule<Native>('MaglevDebug') : null;
 } catch {
   native = null;
 }
