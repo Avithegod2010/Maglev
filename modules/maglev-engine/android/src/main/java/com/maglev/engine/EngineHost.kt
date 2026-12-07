@@ -1748,9 +1748,14 @@ object EngineHost {
         }
         // A folder in staging mode: the tree's files are read into staging before the torrent starts, so the same
         // check that continues Maglev's own files runs on them. It is added held for that, and started after.
+        // librqbit would otherwise make every missing staging file empty during the add, and the read never writes
+        // over a file that is there, so each of the user's files would download again.
         val tree = if (!explicitFolder && c != null) StorageManager.activeTarget(c).takeIf { it.mode == "staging" }?.treeUri else null
         val userPaused = opts["paused"] == true
-        if (tree != null) opts["paused"] = true
+        if (tree != null) {
+            opts["paused"] = true
+            opts["keep_missing_files"] = true
+        }
         val res = call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
         val newId = res["id"] as? String
         if (tree != null && c != null && isOk(res) && newId != null && res["needs_choice"] == null) {

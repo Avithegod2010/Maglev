@@ -826,6 +826,39 @@ async fn a_part_that_is_not_maglevs_leftover_is_left_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Android closing Maglev after a Continue saved its record and before its copy took the part's name leaves the record
+// and the copy under this download's temp name. The next Continue carries on from there, and Start over clears both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_continue_cut_short_before_its_rename_can_be_tried_again() {
+    let (dir, port) = (tmp("take-cut"), serve().await);
+    let leftovers = |dir: &Path| {
+        let temp = crate::takeover::temp_path(&part_path(dir, "same.bin"), &crate::takeover::run_tag("dl_a"));
+        std::fs::write(&temp, vec![7u8; 1000]).unwrap();
+        let mut sc = Sidecar::new(&format!("http://127.0.0.1:{port}/same.bin"), "same.bin", Some(LEN as u64), Some("\"v1\"".into()));
+        sc.set_single_pos(1000);
+        sc.save(&sidecar_path(dir, "same.bin")).unwrap();
+        temp
+    };
+    let d = held_for_theirs(&dir, port);
+    let temp = leftovers(&dir);
+    let d2 = d.clone();
+    tokio::task::spawn_blocking(move || d2.take_over_part("dl_a", &mut PathIo)).await.unwrap().unwrap();
+    assert_eq!(std::fs::read(part_path(&dir, "same.bin")).unwrap(), vec![7u8; 1000]);
+    assert!(sidecar_path(&dir, "same.bin").exists());
+    assert!(!temp.exists());
+    assert!(!dir.join("same.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (dir, port2) = (tmp("take-cut-over"), port);
+    let d = held_for_theirs(&dir, port2);
+    let temp = leftovers(&dir);
+    d.resolve_existing("dl_a", "start_over").unwrap();
+    assert!(!sidecar_path(&dir, "same.bin").exists());
+    assert!(!temp.exists());
+    assert_eq!(std::fs::read(dir.join("same.bin")).unwrap(), vec![7u8; 1000], "the other app's file stays");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // A Continue cut short after its copy and before the delete leaves Maglev's part and record beside the other app's
 // file. Start over removes them (the original still holds those bytes) and saves under a new name.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

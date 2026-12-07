@@ -503,6 +503,29 @@ fn an_add_records_whether_its_files_were_already_on_disk() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// A folder in staging mode is added with `keep_missing_files`: librqbit's check ends without making an empty file for a
+// file that isn't there, so the user's own copy read into staging afterwards is not turned away by a file librqbit
+// just made. Without the option the empty file is made at the add, as before.
+#[test]
+fn keep_missing_files_leaves_a_missing_file_missing_after_the_check() {
+    let (engine, base) = debrid_test_engine("keep-missing");
+    let dl = base.join("dl");
+    std::fs::create_dir_all(&dl).unwrap();
+    for (name, keep) in [("k.bin", true), ("m.bin", false)] {
+        let bytes = format!("d4:infod6:lengthi16384e4:name5:{name}12:piece lengthi16384e6:pieces20:kkkkkkkkkkkkkkkkkkkkee");
+        let tpath = base.join(format!("{name}.torrent"));
+        std::fs::write(&tpath, bytes).unwrap();
+        let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false, "keep_missing_files": keep }).to_string();
+        let added = engine.add_torrent(&tpath.to_string_lossy(), &opts).unwrap();
+        assert!(added.needs_choice.is_none());
+        let h = wait_added(&engine, MaglevEngine::parse_id(&added.id).unwrap().1).expect("added");
+        engine.run(Duration::from_secs(20), h.wait_until_initialized()).unwrap().unwrap();
+        assert_eq!(dl.join(name).exists(), !keep, "{name}");
+    }
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Waits until the torrent with `hash` is in the session, up to 20 seconds.
 fn wait_added(engine: &Arc<MaglevEngine>, hash: Id20) -> Option<Handle20> {
     let deadline = std::time::Instant::now() + Duration::from_secs(20);

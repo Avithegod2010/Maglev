@@ -940,7 +940,8 @@ export default function TorrentDetailScreen() {
         : fh.kind === 'foreign' && snap.holdReason !== 'longer' && snap.existing && snap.existing.files > 0
           ? filesHereSheet(snap.existing)
           : null;
-  const choice = choiceOpen && !existingSheet ? folderChoiceDialog(fh, snap.holdReason) : null;
+  // While the copy runs the page is the checking list with its own Cancel; no question may cover it.
+  const choice = choiceOpen && !existingSheet && !snap.takingOver ? folderChoiceDialog(fh, snap.holdReason) : null;
   const answerSheet = (id: SheetButtonId) => {
     if (id === 'skip') sendFh({ type: 'SKIP_MISMATCH' });
     else if (id === 'replace') sendFh({ type: 'REPLACE_MISMATCH' });

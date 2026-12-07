@@ -30,6 +30,11 @@ fn own_leftover(part: &Path, side: &Path, side_url: &str, total: u64) -> bool {
     crate::types::can_open_for_write(part) && rec.url == safe_url(side_url) && rec.total == Some(total) && rec.resume_offset() == len
 }
 
+/// True when `side` is a resume record for this link and size.
+fn own_record(side: &Path, side_url: &str, total: u64) -> bool {
+    Sidecar::load(side).is_some_and(|rec| rec.url == safe_url(side_url) && rec.total == Some(total))
+}
+
 fn different_notice(wanted: &str, name: &str) -> String {
     format!("A different file called {wanted} was already here. This one is saved as {name}.")
 }
@@ -263,6 +268,11 @@ impl Downloads {
                     if own_leftover(&part, &side, &side_url, total) {
                         let _ = std::fs::remove_file(&part);
                         let _ = std::fs::remove_file(&side);
+                    } else if part.symlink_metadata().is_err() && own_record(&side, &side_url, total) {
+                        // Cut short after its record was saved and before the copy took the part's name: the record
+                        // describes no bytes, and the copy under this download's temp name is dropped with it.
+                        let _ = std::fs::remove_file(&side);
+                        let _ = std::fs::remove_file(crate::takeover::temp_path(&part, &crate::takeover::run_tag(id)));
                     }
                 }
                 self.resolve_existing(id, "again_beside")
@@ -398,12 +408,21 @@ impl Downloads {
             let _ = std::fs::remove_file(&part);
             let _ = std::fs::remove_file(&side);
         }
-        if rename_no_replace(&temp, &part).is_err() {
-            let _ = std::fs::remove_file(&temp);
-            return Err(EngineError::internal("Couldn't continue this file. Try again."));
-        }
+        // The record is saved before the copy takes the part's name. Android can close Maglev between the two steps:
+        // a part with no record would be refused by every later Continue (nothing proves it is Maglev's copy), while a
+        // record with no part holds no bytes, and the next Continue writes it again over this download's own temp copy.
         let mut record = Sidecar::new(&side_url, &name, Some(total), validator);
         record.set_single_pos(stamp.size);
+        if record.save(&side).is_err() {
+            let _ = std::fs::remove_file(&temp);
+            let _ = std::fs::remove_file(&side);
+            return Err(EngineError::internal("Couldn't continue this file. Try again."));
+        }
+        if rename_no_replace(&temp, &part).is_err() {
+            let _ = std::fs::remove_file(&temp);
+            let _ = std::fs::remove_file(&side);
+            return Err(EngineError::internal("Couldn't continue this file. Try again."));
+        }
         // The copy is dropped only while the original still holds its bytes.
         let drop_copy = || {
             if fin.symlink_metadata().is_ok() {
@@ -411,10 +430,6 @@ impl Downloads {
                 let _ = std::fs::remove_file(&side);
             }
         };
-        if record.save(&side).is_err() {
-            drop_copy();
-            return Err(EngineError::internal("Couldn't continue this file. Try again."));
-        }
         // The other app's file goes only once Maglev's copy holds the same bytes and it hasn't changed meanwhile. The
         // provider's answer alone isn't trusted: afterwards the name is looked at again.
         let fresh_ok = io.open(&fin_s).is_some_and(|f| unchanged(&stamp, &f, &part));
