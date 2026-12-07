@@ -437,7 +437,7 @@
     ],
     [
       "How do I report a bug or ask for a feature?",
-      "Open an issue on [GitHub](https://github.com/Kaos599/Maglev/issues), or tap Report a bug in Settings → About. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first."
+      "Open an issue on [GitHub](https://github.com/Kaos599/Maglev/issues), or tap Report a bug in Settings → About. For questions and chat, join [r/MaglevDownloader](https://www.reddit.com/r/MaglevDownloader/) on Reddit. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first."
     ],
     [
       "Does Boost mode use my mobile data?",
