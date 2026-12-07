@@ -249,7 +249,7 @@
     {
       "id": "boost",
       "title": "Boost mode: Wi-Fi and mobile data together",
-      "text": "With Boost mode on (Settings \u2192 Network, off by default), link downloads and video-site downloads on Wi-Fi also fetch some of their parts over mobile data at the same time, so the two speeds add up. Nothing is uploaded over mobile data by Boost mode.",
+      "text": "With Boost mode on (Settings \u2192 Speed and sharing, off by default), link downloads and video-site downloads on Wi-Fi also fetch some of their parts over mobile data at the same time, so the two speeds add up. Nothing is uploaded over mobile data by Boost mode.",
       "specs": [
         "Needs a file that downloads in parts: a download in one piece, or a site that allows one connection, gets no faster",
         "Sites that only work from one address (YouTube among them), debrid and signed-in downloads stay on Wi-Fi",
