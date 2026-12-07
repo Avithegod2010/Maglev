@@ -541,6 +541,12 @@ object VideoSiteInfo {
         .replace(Regex("[ _]{2,}")) { if (it.value.contains(' ')) " " else "_" }
         .replace(Regex("^[\\s._]+|[\\s._]+$"), "")
 
+    /**
+     * [name] ending in `.ext` (any case), once. A name that came back from a backup already carries its extension, so adding it
+     * again would save "Post.jpg.jpg".
+     */
+    fun withExt(name: String, ext: String): String = if (name.endsWith(".$ext", ignoreCase = true)) name else "$name.$ext"
+
     /** The file name, as `suggestedBaseName` builds it, plus the extension. */
     fun fileName(info: Info, o: Option, named: String? = null): String {
         val site = cleanTitle(info.site)
