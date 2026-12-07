@@ -214,6 +214,12 @@ export default function AddDownloadScreen() {
       } catch {
         info = null;
       }
+      // A post with photos (Instagram, X, Pinterest, Flickr...) is chosen on Download options: this screen only lists a
+      // video's qualities, so it would end such a post on "no video". The read is cached, so that screen doesn't read again.
+      if (info && info.photos.length > 0) {
+        router.replace({ pathname: '/download-options', params: { url: input } });
+        return true;
+      }
       if (info && info.options.length > 0) {
         setSignInUse(res.signIn ?? null);
         setSite(info);
@@ -249,7 +255,7 @@ export default function AddDownloadScreen() {
     setErrorView({ body: videoSiteErrorMessage(res.code, res.details), primary: 'retry' });
     setPhase('error');
     return true;
-  }, []);
+  }, [router]);
 
   const submit = useCallback(
     async (raw: string, allowLan = false, fresh = false, signIn?: SignInMode) => {
