@@ -64,6 +64,7 @@ export function snapshotToTelemetry(s: Snapshot): TorrentTelemetry {
     includedBytes: s.includedBytes ?? 0,
     mainFile: s.mainFile ?? null,
     readyFiles: s.readyFiles ?? null,
+    takingOver: s.takingOver ?? false,
     heldBytes: s.heldBytes ?? s.progressBytes,
     webSeeds: s.webSeeds ?? 0,
     resolvingSecs: s.resolvingSecs ?? null,

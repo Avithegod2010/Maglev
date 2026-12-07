@@ -33,6 +33,7 @@ pub mod sort;
 pub mod source;
 pub mod storage_guard;
 pub mod streaming;
+pub mod takeover;
 pub mod timing;
 pub mod torrent_limits;
 pub mod trackers;

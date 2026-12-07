@@ -8,6 +8,7 @@
 //      through the callNative-style wrappers) is declared in Kotlin. Calls with a computed name are not seen.
 //  (d) The mock engine needs no check of its own: MaglevMockEngine and MaglevEngineBridge both declare
 //      `implements MaglevEngineApi`, so tsc (npm run typecheck) already fails when either one lacks a method.
+//  (e) No single Kotlin module method declares more than 30 DSL entries (the JVM 64 KB method limit).
 //
 // MAGLEV_BRIDGE_ROOT points the script at another copy of the repository (used to prove it fails on a broken tree).
 const fs = require('fs');
@@ -91,9 +92,28 @@ for (const f of tsFiles) {
 }
 for (const [name, where] of tsCalls) if (!expoFns.has(name)) problems.push(where + ': TypeScript calls native method ' + name + ' but no Kotlin module declares it');
 
+// (e) The JVM caps one method at 64 KB, and the Expo DSL inlines every Function/AsyncFunction/View entry into the method
+//     that declares it (definition() or a ModuleDefinitionBuilder extension). Past that, Build APK fails with "Method too
+//     large". Each group may declare at most MAX_DSL_ENTRIES; move entries into another extension when one is full.
+const MAX_DSL_ENTRIES = 30;
+const DSL_START = /ModuleDefinition\s*\{|fun\s+ModuleDefinitionBuilder\.(\w+)\s*\(/g;
+const DSL_ENTRY = /\b(?:Async)?Function\s*\(\s*"|\bView\s*\(|\bProperty\s*\(\s*"|\bEvents\s*\(/g;
+let dslLargest = { count: 0, where: '' };
+for (const f of ktFiles) {
+  const t = read(f);
+  const starts = [...t.matchAll(DSL_START)];
+  starts.forEach((m, i) => {
+    const end = i + 1 < starts.length ? starts[i + 1].index : t.length;
+    const count = (t.slice(m.index, end).match(DSL_ENTRY) || []).length;
+    const where = rel(f) + ':' + lineOf(t, m.index) + ' ' + (m[1] || 'definition()');
+    if (count > dslLargest.count) dslLargest = { count, where };
+    if (count > MAX_DSL_ENTRIES) problems.push(where + ': ' + count + ' module entries in one method (max ' + MAX_DSL_ENTRIES + '); split it so the class stays under the JVM 64 KB method limit');
+  });
+}
+
 if (problems.length) {
   console.log(problems.join('\n'));
   console.log('check-bridge: ' + problems.length + ' mismatch(es)');
   process.exit(1);
 }
-console.log('check-bridge: ok (' + ktJni.size + ' JNI symbols, ' + expoFns.size + ' module functions, ' + tsCalls.size + ' native methods called from TypeScript)');
+console.log('check-bridge: ok (' + ktJni.size + ' JNI symbols, ' + expoFns.size + ' module functions, ' + tsCalls.size + ' native methods called from TypeScript, largest module group ' + dslLargest.count + ' entries at ' + dslLargest.where + ')');

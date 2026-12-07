@@ -59,7 +59,7 @@ export function Dialog({ visible, onClose, title, icon, children, actions, testI
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const m = useMotion();
-  useOverlayTracking(visible);
+  useOverlayTracking(visible, 'dialog', testID);
   // A tall dialog (large font on a small phone) scrolls inside itself; the hero stays on top.
   const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();

@@ -2050,10 +2050,16 @@ export const existingFilesCopy = {
     // Both sentences stay true whoever saved the files: nothing differing is ever changed without asking.
     detailsContinue: 'Another app saved them. Android will ask you to open this folder for Maglev. Files that differ are never changed without asking.',
     detailsNoAccess: "Another app saved them, so Maglev can't open them. A new folder keeps them as they are.",
+    // The picker gave a folder that doesn't hold the torrent's folder: it opens again, and this says which to pick.
+    pickFolder: (name: string) => `Pick ${name}.`,
+    // Continue couldn't start the copy at all.
+    failed: "Couldn't start checking these files. Try again.",
   },
   differ: {
     title: (n: number) => (n === 1 ? '1 file is different' : `${n} files are different`),
     more: (n: number) => `and ${n} more`,
+    // Another app made the file again while Maglev swapped its copy in, so Maglev's copy was saved under a new name.
+    keptAside: (names: string) => `Maglev's copy is saved as ${names}`,
   },
   cantUse: {
     title: "Can't use these files",
@@ -2093,6 +2099,7 @@ export const existingFilesCopy = {
     checking: 'Checking',
     waiting: 'Waiting',
     toDownload: 'Not here',
+    cancel: 'Cancel',
   },
 } as const;
 
@@ -2210,6 +2217,8 @@ export const existingFile = {
     sound: 'Sound',
     whole: 'Downloaded',
     details: 'Maglev saved this part earlier. Start over deletes it and downloads again.',
+    // Another downloader's shorter file of the same name: Continue takes it over once the folder is allowed.
+    detailsOther: 'Another app saved it. Android will ask you to open this folder for Maglev. Start over saves a copy under a new name.',
   },
   details: 'Details',
   percent: (n: number) => `${n}%`,

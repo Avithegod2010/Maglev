@@ -115,6 +115,9 @@ impl MaglevEngine {
             ready_files: m.ready,
             mismatch_files: mismatch_of(m),
             checking_files: m.gate.clone(),
+            taking_over: false,
+            take_over_failed: None,
+            kept_aside: m.kept_aside.clone(),
             files_were_there: m.files_were_there,
             included_bytes: if exact.is_some() { total_bytes } else { included_bytes(h) },
             main_file: main_file(h),
@@ -180,6 +183,9 @@ impl MaglevEngine {
             ready_files: m.ready,
             mismatch_files: mismatch_of(m),
             checking_files: m.gate.clone(),
+            taking_over: false,
+            take_over_failed: None,
+            kept_aside: m.kept_aside.clone(),
             files_were_there: m.files_were_there,
             included_bytes: e.total_bytes,
             main_file: None,
@@ -208,6 +214,10 @@ impl MaglevEngine {
             m.resolving_since_ms,
             now_ms(),
         );
+        // Another app's files being taken over read as a check: the card says "Checking" with Cancel, and the page
+        // lists the files by how far the read has got.
+        let taking_over = !m.takeover.is_empty();
+        let (state, paused_by) = if taking_over { (TorrentState::Checking, None) } else { (state, paused_by) };
         Snapshot {
             id: id.to_string(),
             name: p
@@ -217,7 +227,7 @@ impl MaglevEngine {
             state,
             paused_by,
             finished: false,
-            progress_bytes: 0,
+            progress_bytes: if taking_over { self.take_over_at(id).min(p.total_bytes) } else { 0 },
             total_bytes: p.total_bytes,
             held_bytes: 0,
             uploaded_bytes: 0,
@@ -247,7 +257,10 @@ impl MaglevEngine {
             existing: existing_of(m),
             ready_files: m.ready,
             mismatch_files: mismatch_of(m),
-            checking_files: m.gate.clone(),
+            checking_files: if m.takeover.is_empty() { m.gate.clone() } else { m.takeover.clone() },
+            taking_over: !m.takeover.is_empty(),
+            take_over_failed: m.takeover_failed.clone().filter(|_| m.takeover.is_empty() && m.health.as_deref() == Some(HEALTH_FILES_FOREIGN)),
+            kept_aside: m.kept_aside.clone(),
             files_were_there: m.files_were_there,
             included_bytes: 0,
             main_file: None,
@@ -339,7 +352,9 @@ impl MaglevEngine {
                 let p = m.pending.as_ref().ok_or_else(EngineError::not_found)?;
                 return Ok(Detail {
                     snapshot: self.pending_snapshot(&id, m, p),
-                    files: vec![],
+                    // A torrent held for files already in its folder lists its files, so the sheets and the checking
+                    // page can name them. Its `.torrent` is saved; a magnet still looking has none.
+                    files: held_files(p),
                     peers: vec![],
                     trackers: vec![],
                     piece_count: 0,
@@ -532,4 +547,31 @@ impl MaglevEngine {
         }
         Ok(serde_json::json!({ "url": self.stream.url(&id, idx as u32), "mime": mime }))
     }
+}
+
+/// The files of a held torrent, from its saved `.torrent`, as the detail page lists them: nothing downloaded yet.
+fn held_files(p: &PendingAdd) -> Vec<FileDetail> {
+    let Ok(bytes) = std::fs::read(&p.source) else { return vec![] };
+    let Some(layout) = crate::takeover::Layout::from_torrent(&bytes) else { return vec![] };
+    let only: Option<HashSet<u32>> = p.only_files.as_ref().map(|o| o.iter().copied().collect());
+    layout
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !f.padding)
+        .map(|(i, f)| {
+            let included = only.as_ref().is_none_or(|o| o.contains(&(i as u32)));
+            FileDetail {
+                index: i as u32,
+                path: f.rel.clone(),
+                length: f.len,
+                progress_bytes: 0,
+                on_disk_bytes: 0,
+                included,
+                priority: if included { crate::priority::FilePriority::Normal } else { crate::priority::FilePriority::Skip },
+                stream_ready_bytes: 0,
+                tail_ready: false,
+            }
+        })
+        .collect()
 }

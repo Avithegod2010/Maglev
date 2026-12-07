@@ -5,11 +5,13 @@ import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { existingFilesCopy } from '../../constants/copy';
 import { PixelIcon } from '../PixelIcon';
-import { ProgressBar } from '../ui';
+import { Button, ProgressBar } from '../ui';
 import type { CheckPage, CheckRowState } from './existingFiles';
 
 interface Props {
   page: CheckPage;
+  /** Shown while another app's files are taken over: drops the copy in flight; their files stay as they were. */
+  onCancel?: () => void;
 }
 
 const STATE_ICON: Record<CheckRowState, 'check' | 'close' | 'clock' | 'minus'> = { ready: 'check', different: 'close', checking: 'clock', waiting: 'minus' };
@@ -24,7 +26,7 @@ const STATE_WORD: Record<CheckRowState, string> = {
  * The checking page, one row per file that was already in the folder: ready, different, being checked (with its own
  * small bar) or waiting. Files that weren't there fold into one row. The numbers come from existingFiles.ts.
  */
-export function CheckingFiles({ page }: Props) {
+export function CheckingFiles({ page, onCancel }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const tint = (s: CheckRowState) => (s === 'ready' ? colors.success : s === 'different' ? colors.danger : colors.textMuted);
@@ -56,6 +58,7 @@ export function CheckingFiles({ page }: Props) {
           <Text style={styles.size}>{existingFilesCopy.checking.notHere(page.notHere)}</Text>
         </View>
       ) : null}
+      {onCancel ? <Button label={existingFilesCopy.checking.cancel} variant="secondary" fullWidth onPress={onCancel} testID="checking-cancel" /> : null}
     </View>
   );
 }

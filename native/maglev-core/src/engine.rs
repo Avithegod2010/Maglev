@@ -83,6 +83,9 @@ mod storage;
 mod tick;
 mod health;
 mod gate;
+mod takeover;
+
+pub use takeover::{ProviderIo, TakeoverEnd};
 
 type Handle20 = Arc<ManagedTorrent>;
 
@@ -526,6 +529,8 @@ pub struct MaglevEngine {
     boost_seen: Mutex<HashMap<String, (u64, u64)>>,
     /// When each torrent that cannot get data last wrote its reachability line to logcat.
     peer_diag: Mutex<crate::peer_diag::PeerDiagLog>,
+    /// Take-overs of another app's files in progress, by torrent id: their Cancel and how far they have read.
+    takeovers: Mutex<HashMap<String, Arc<takeover::TakeoverRun>>>,
 }
 
 fn debrid_settings(cfg: &NativeConfig) -> DebridSettings {
@@ -926,6 +931,9 @@ impl MaglevEngine {
 
         // Half-written temp files of Maglev's own atomic writes that a kill left behind, once they are a day old.
         crate::meta::sweep_stale_tmp(&session_dir, std::time::Duration::from_secs(24 * 60 * 60));
+        // A take-over of another app's files cut short by Android: a copy whose original is already deleted is renamed
+        // into place before librqbit restores anything, and a half-written copy is deleted (its original is untouched).
+        let recovered = crate::takeover::recover(&session_dir);
         // Boost's mobile data count lives next to the session; read before any download may spend from it.
         crate::boost::init(&session_dir);
         let mut meta = MetaStore::load(&session_dir);
@@ -952,6 +960,9 @@ impl MaglevEngine {
         };
         meta.data.config = Some(cfg.clone());
         sweep_held_torrents(&session_dir, &meta);
+        for (id, name) in &recovered.aside {
+            meta.update(id, |m| m.kept_aside.push(name.clone()));
+        }
         // Files deleted while Maglev was closed: the torrent stops in Needs your choice, and librqbit is told
         // not to make the files again when it restores the session.
         let mut hold: HashSet<Id20> = HashSet::new();
@@ -1116,6 +1127,7 @@ impl MaglevEngine {
             progress_seen: Mutex::new(HashMap::new()),
             boost_seen: Mutex::new(HashMap::new()),
             peer_diag: Mutex::new(Default::default()),
+            takeovers: Mutex::new(HashMap::new()),
         });
 
         let _ = debrid_host.engine.set(Arc::downgrade(&engine));
@@ -1260,6 +1272,11 @@ impl MaglevEngine {
     }
 
     /// The answer for a download that waits on a file already in its folder (Keep file, Download again, Continue, Start over).
+    /// Continue for another app's shorter file under a download's name: taken over through the allowed folder.
+    pub fn take_over_download(&self, id: &str, io: &mut dyn ProviderIo) -> Result<(), EngineError> {
+        self.downloads.take_over_part(id, io)
+    }
+
     pub fn resolve_existing_download(&self, id: &str, action: &str) -> Result<(), EngineError> {
         self.downloads.resolve_existing(id, action)
     }

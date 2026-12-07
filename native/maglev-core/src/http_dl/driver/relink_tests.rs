@@ -728,3 +728,118 @@ async fn a_playlist_add_skips_a_finished_video_file_without_asking() {
     assert!(d.inner.lock().records.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- another app's shorter file, taken over through the folder the user allowed --------------------------------
+
+/// Opens read-only and deletes by path, as the provider's own process can.
+struct PathIo;
+impl crate::takeover::ProviderIo for PathIo {
+    fn open(&mut self, path: &str) -> Option<File> {
+        File::open(path).ok()
+    }
+    fn delete(&mut self, path: &str) -> bool {
+        std::fs::remove_file(path).is_ok()
+    }
+}
+
+/// A download of `/same.bin` held for another app's file of 1000 of its 4000 bytes, and left inert (no state that a
+/// pump would start) so the test sees the files as the take-over leaves them.
+fn held_for_theirs(dir: &Path, port: u16) -> Arc<Downloads> {
+    std::fs::write(dir.join("same.bin"), vec![7u8; 1000]).unwrap();
+    let d = build(dir, &[]);
+    let rec = DlRecord {
+        id: "dl_a".into(),
+        url: format!("http://127.0.0.1:{port}/same.bin"),
+        name: "same.bin".into(),
+        folder: dir.to_string_lossy().into_owned(),
+        state: State::Error(DlError::Network),
+        size: Some(LEN as u64),
+        validator: Some("\"v1\"".into()),
+        resumable: true,
+        existing: Some(crate::http_dl::existing::Existing {
+            kind: crate::http_dl::existing::Kind::Part,
+            own: false,
+            checked: false,
+            size: Some(LEN as u64),
+            height: None,
+            duration_secs: None,
+            tracks: Vec::new(),
+        }),
+        ..DlRecord::default()
+    };
+    let mut inner = d.inner.lock();
+    inner.live.insert("dl_a".into(), Live::default());
+    inner.records.insert("dl_a".into(), rec);
+    drop(inner);
+    d
+}
+
+// Two Continues for one file at once: the second is refused while the first runs, so neither deletes what the other
+// still needs, and the file's bytes end in Maglev's part.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_continues_of_one_file_never_lose_it() {
+    struct Overlap {
+        d: Arc<Downloads>,
+        opens: u32,
+        second: Option<Result<(), EngineError>>,
+    }
+    impl crate::takeover::ProviderIo for Overlap {
+        fn open(&mut self, path: &str) -> Option<File> {
+            self.opens += 1;
+            // The second open is the look before the delete: another Continue runs right then.
+            if self.opens == 2 {
+                self.second = Some(self.d.take_over_part("dl_a", &mut PathIo));
+            }
+            File::open(path).ok()
+        }
+        fn delete(&mut self, path: &str) -> bool {
+            std::fs::remove_file(path).is_ok()
+        }
+    }
+    let (dir, port) = (tmp("take-two"), serve().await);
+    let d = held_for_theirs(&dir, port);
+    let d2 = d.clone();
+    let (first, second) = tokio::task::spawn_blocking(move || {
+        let mut io = Overlap { d: d2.clone(), opens: 0, second: None };
+        (d2.take_over_part("dl_a", &mut io), io.second)
+    })
+    .await
+    .unwrap();
+    assert!(second.is_some_and(|r| r.is_err()), "the second Continue waits for the first");
+    first.unwrap();
+    assert_eq!(std::fs::read(part_path(&dir, "same.bin")).unwrap(), vec![7u8; 1000], "the bytes are in Maglev's part");
+    assert!(!dir.join("same.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A part at the download's name that isn't provably Maglev's leftover copy is never deleted to make room.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_part_that_is_not_maglevs_leftover_is_left_alone() {
+    let (dir, port) = (tmp("take-part"), serve().await);
+    let d = held_for_theirs(&dir, port);
+    std::fs::write(part_path(&dir, "same.bin"), b"someone's").unwrap();
+    let d2 = d.clone();
+    let r = tokio::task::spawn_blocking(move || d2.take_over_part("dl_a", &mut PathIo)).await.unwrap();
+    assert!(r.is_err());
+    assert_eq!(std::fs::read(part_path(&dir, "same.bin")).unwrap(), b"someone's");
+    assert_eq!(std::fs::read(dir.join("same.bin")).unwrap(), vec![7u8; 1000]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A Continue cut short after its copy and before the delete leaves Maglev's part and record beside the other app's
+// file. Start over removes them (the original still holds those bytes) and saves under a new name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_over_clears_a_leftover_copy_beside_the_original() {
+    let (dir, port) = (tmp("take-left"), serve().await);
+    let d = held_for_theirs(&dir, port);
+    std::fs::write(part_path(&dir, "same.bin"), vec![7u8; 1000]).unwrap();
+    let mut sc = Sidecar::new(&format!("http://127.0.0.1:{port}/same.bin"), "same.bin", Some(LEN as u64), Some("\"v1\"".into()));
+    sc.set_single_pos(1000);
+    sc.save(&sidecar_path(&dir, "same.bin")).unwrap();
+    d.resolve_existing("dl_a", "start_over").unwrap();
+    assert!(!part_path(&dir, "same.bin").exists());
+    assert!(!sidecar_path(&dir, "same.bin").exists());
+    assert_eq!(std::fs::read(dir.join("same.bin")).unwrap(), vec![7u8; 1000], "the other app's file stays");
+    assert_ne!(rec(&d).name, "same.bin");
+    let _ = std::fs::remove_dir_all(&dir);
+}
