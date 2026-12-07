@@ -1065,10 +1065,17 @@ object PlaylistQueue {
             // A busy engine gets a few short tries before the batch waits for the next start.
             var removed = false
             // A torrent added over files already on disk reuses them: its files go only when none was there before the add.
+            // A download can do the same: with sorting on, a video already in its type folder (left there by "Remove, keep
+            // files") is kept as the new download's file without fetching anything, and that file was never the batch's.
             val torrent = e.optString("kind") == "torrent"
-            val withFiles = !torrent || BatchRules.torrentFilesOurs(Json.list(snapshot()["torrents"]).firstOrNull { (it["id"] as? String)?.lowercase() == target.lowercase() })
+            val snap = snapshot()
+            val withFiles = if (torrent) {
+                BatchRules.torrentFilesOurs(Json.list(snap["torrents"]).firstOrNull { (it["id"] as? String)?.lowercase() == target.lowercase() })
+            } else {
+                BatchRules.downloadFilesOurs(Json.list(snap["downloads"]).firstOrNull { it["id"] == target })
+            }
             for (attempt in 0 until 3) {
-                val res = if (torrent) EngineHost.deleteTorrent(target, withFiles) else EngineHost.removeDownload(target, true)
+                val res = if (torrent) EngineHost.deleteTorrent(target, withFiles) else EngineHost.removeDownload(target, withFiles)
                 if (res["ok"] == true || res["code"] == "NOT_FOUND") { removed = true; break }
                 Thread.sleep(1_000)
             }
@@ -1257,6 +1264,12 @@ internal object BatchRules {
      * added. Unknown (no row, a magnet still reading its metadata) keeps them: nothing you had before is ever deleted.
      */
     fun torrentFilesOurs(row: Map<String, Any?>?): Boolean = row?.get("files_were_there") == false
+
+    /**
+     * A download's file is the batch's to delete unless the engine kept a finished file that was already in the folder
+     * (`kept_existing`). A download the list no longer shows has nothing left to keep, so its partial file goes.
+     */
+    fun downloadFilesOurs(row: Map<String, Any?>?): Boolean = row?.get("kept_existing") != true
 
     /** The picture height a batch quality asks for; null for best and audio. */
     fun heightOf(quality: String): Int? = quality.removeSuffix("p").toIntOrNull()

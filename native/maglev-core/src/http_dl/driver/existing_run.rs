@@ -209,6 +209,7 @@ impl Downloads {
                         r.held = ex.size.unwrap_or(0);
                         r.state = State::Finished;
                         r.paused_tag = None;
+                        r.kept_existing = true;
                     });
                     self.save();
                 } else {

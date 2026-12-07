@@ -130,6 +130,10 @@ pub struct DlRecord {
     /// whole segment is fetched again and compared. Cleared once checked.
     #[serde(default)]
     pub adopted: bool,
+    /// The finished file was already in the folder and was kept as this download's file, not fetched by it. Removing
+    /// the download "with its files" from a list's Undo must leave such a file alone, since the add never made it.
+    #[serde(default)]
+    pub kept_existing: bool,
 }
 
 impl Default for DlRecord {
@@ -189,6 +193,7 @@ impl Default for DlRecord {
             video: None,
             existing: None,
             adopted: false,
+            kept_existing: false,
         }
     }
 }

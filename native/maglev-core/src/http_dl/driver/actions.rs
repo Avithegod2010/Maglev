@@ -646,6 +646,7 @@ impl Downloads {
                     "mux_progress": if r.mux_needed && r.state == State::Verifying { r.mux_progress } else { None },
                     "folder": r.folder,
                     "existing": r.existing,
+                    "kept_existing": r.kept_existing,
                     "debrid_job_id": r.debrid_job_id,
                     "secret_link": r.secret_link,
                     "file_key": r.file_key,
