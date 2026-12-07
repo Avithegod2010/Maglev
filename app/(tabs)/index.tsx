@@ -169,6 +169,7 @@ export default function TransfersScreen() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<any>(null);
   const [stopOpen, setStopOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -619,7 +620,7 @@ export default function TransfersScreen() {
               color={searchOpen ? colors.accentText : undefined}
               onPress={toggleSearch}
             />
-            <IconButton icon="more" accessibilityLabel="More options" onPress={() => setMoreOpen(true)} />
+            <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
           </>
         }
       />
@@ -775,7 +776,7 @@ export default function TransfersScreen() {
           void debrid.clearFinished(debridRows.filter((r) => finished.debrid.includes(r.job.id)));
         }}
       />
-      <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title="More">
+      <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title="More" returnFocusRef={moreRef}>
         <StopMaglevRow
           onPress={() => {
             setMoreOpen(false);
