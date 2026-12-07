@@ -1770,6 +1770,8 @@ export interface VideoQueueRequest {
   usedSite?: string | null;
   /** "Use my account for these videos": Kotlin writes the queue's grant for `usedSite` before the queue. */
   useAccount?: boolean;
+  /** The post came from private browsing: every download the queue adds asks Stats to store no host. Kept with the queue. */
+  noSite?: boolean;
   /**
    * In a queue of a post's photos and videos (All), `kind` says what an entry is: `'photo'` is saved as the photo
    * whatever `quality` says, and `'video'` is saved under its `title` (the name you typed and its place in the post).
@@ -1854,6 +1856,8 @@ export interface VideoQueue {
   stoppedWhy?: 'account' | 'other' | null;
   /** The site the playlist read used your account for, when it did. */
   usedSite?: string | null;
+  /** True when the queue hides its host from Stats (private browsing); a Try again keeps it. */
+  noSite?: boolean | null;
   /** True on a running queue that holds a grant to use your account (it shows Stop using my account). */
   usesAccount?: boolean;
   /** What the queue was started with, so a plain Try again keeps it. */

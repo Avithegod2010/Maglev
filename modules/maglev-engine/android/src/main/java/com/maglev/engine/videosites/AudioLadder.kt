@@ -223,8 +223,8 @@ object AudioLadder {
      * true) and call `EngineHost.addDownload(plan.source.part.url, options + ("stream" to selection))`.
      * [VideoStreams.add] itself takes a row and does not carry these extra keys.
      */
-    fun addOptions(info: VideoSiteInfo.Info, plan: Plan, pageUrl: String, folder: String?, coverPath: String?, batch: String? = null): Map<String, Any?> {
-        val opts = LinkedHashMap(VideoSiteInfo.addOptions(info, optionOf(plan.source, plan.save), pageUrl, folder, batch, resolvedFormat(plan.source, plan.format)))
+    fun addOptions(info: VideoSiteInfo.Info, plan: Plan, pageUrl: String, folder: String?, coverPath: String?, batch: String? = null, noSite: Boolean = false): Map<String, Any?> {
+        val opts = LinkedHashMap(VideoSiteInfo.addOptions(info, optionOf(plan.source, plan.save), pageUrl, folder, batch, resolvedFormat(plan.source, plan.format), noSite = noSite))
         val convert = plan.save.audioFormat
         if (convert != null) {
             opts["audioFormat"] = convert

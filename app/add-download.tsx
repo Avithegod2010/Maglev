@@ -214,6 +214,20 @@ export default function AddDownloadScreen() {
       } catch {
         info = null;
       }
+      // A post with photos (Instagram, X, Pinterest, Flickr...) is chosen on Download options: this screen only lists a
+      // video's qualities, so it would end such a post on "no video". The read is cached, so that screen doesn't read again.
+      // The person may have left while the read ran (a background job reading the same link still answers this call),
+      // so a finished read must not open a screen over where they are now.
+      if (info && info.photos.length > 0) {
+        if (leftRef.current) return true;
+        // `from=add-link` vouches for the link (the user already tapped Get info), `account` keeps a sign-in choice this
+        // read succeeded with, and `private` keeps the host out of Stats.
+        router.replace({
+          pathname: '/download-options',
+          params: { url: input, from: 'add-link', ...(signIn === 'on' ? { account: 'on' } : {}), ...(privateOpen ? { private: '1' } : {}) },
+        });
+        return true;
+      }
       if (info && info.options.length > 0) {
         setSignInUse(res.signIn ?? null);
         setSite(info);
@@ -249,7 +263,7 @@ export default function AddDownloadScreen() {
     setErrorView({ body: videoSiteErrorMessage(res.code, res.details), primary: 'retry' });
     setPhase('error');
     return true;
-  }, []);
+  }, [router]);
 
   const submit = useCallback(
     async (raw: string, allowLan = false, fresh = false, signIn?: SignInMode) => {

@@ -94,7 +94,7 @@ object PlaylistQueue {
 
     /**
      * `videoQueueStart`: writes the queue to disk (synced) before it answers, then starts it. [spec] is
-     * `{title, pageUrl, quality, audio?, folder?, signIn?, usedSite?, useAccount?, entries: [{id, title, url, kind?: photo|video}]}` with only the picked
+     * `{title, pageUrl, quality, audio?, folder?, signIn?, usedSite?, useAccount?, noSite?, entries: [{id, title, url, kind?: photo|video}]}` with only the picked
      * entries. `signIn` is `auto` or `off` and is kept with the queue. `useAccount` (Choose videos' "Use my account for these
      * N videos") writes a grant for this queue and `usedSite` before the queue is written (`YouStart(yes)`); without a
      * `usedSite` it is refused and nothing is written.
@@ -140,6 +140,8 @@ object PlaylistQueue {
             .put("createdAt", System.currentTimeMillis())
             .put("entries", arr)
         if (usedSite != null) q.put("usedSite", usedSite)
+        // Saved with the queue so every entry's add (and a Try again) keeps the host out of Stats for a post opened from private browsing.
+        if (spec["noSite"] == true) q.put("noSite", true)
         // The Audio settings at the moment the queue starts, so changing them later doesn't change a running queue. An
         // `audio` object in the spec wins; a value missing from it or not known takes the current setting.
         if (quality == "audio") q.put("audio", audioSnapshot(c, spec))
@@ -1035,6 +1037,7 @@ object PlaylistQueue {
         var full: Boolean? = null
         try {
             val tag = batchOf(qid)
+            val hidden = q.optBoolean("noSite", false)
             // A video of a post's photos and videos (All) is named by the title the screen gave it, with its place in the post,
             // like its photos. A batch's title is only the review row's label, so a batch video keeps the name its read gives.
             val named = if (!batch && e.optString("kind") == "video") e.optString("title").ifEmpty { null } else null
@@ -1042,10 +1045,10 @@ object PlaylistQueue {
                 // The hold is read from the copy loaded under the lock, so a Start all that landed meanwhile is seen.
                 val add = extra + holdOf(fresh)
                 if (audio != null) {
-                    AudioAdd.add(info, audio, url, folder, cover, tag, add)
+                    AudioAdd.add(info, audio, url, folder, cover, tag, add, hidden)
                 } else {
                     val row = option!!
-                    if (row.stream != null) VideoStreams.add(info, row, url, folder, add, batch = tag) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag, named = named) + add)
+                    if (row.stream != null) VideoStreams.add(info, row, url, folder, add, batch = tag, noSite = hidden) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag, named = named, noSite = hidden) + add)
                 }
             }
         } finally {
@@ -1155,7 +1158,7 @@ object PlaylistQueue {
             val fresh = VideoWork.load(c, qid) ?: return
             if (fresh.optString("state") != "running") return
             val folder = q.optString("folder").ifEmpty { null }
-            val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder) + holdOf(fresh))
+            val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder, fresh.optBoolean("noSite", false)) + holdOf(fresh))
             val x = entries(fresh).first { it.optString("id") == eid }
             when {
                 res["ok"] == true -> { x.put("result", "added"); (res["id"] as? String)?.let { x.put("downloadId", it) } }
@@ -1203,6 +1206,8 @@ object PlaylistQueue {
             "listStoppedSite" to (if (q.has("listStoppedSite")) q.optString("listStoppedSite") else null),
             "stoppedWhy" to (if (q.has("stoppedWhy")) q.optString("stoppedWhy") else null),
             "usedSite" to (if (q.has("usedSite")) q.optString("usedSite") else null),
+            // Kept so a Try again on the queue screen starts the new queue with the same Stats privacy.
+            "noSite" to (if (q.optBoolean("noSite", false)) true else null),
             // What the queue was started with, so a plain Try again on the queue screen keeps it.
             "quality" to q.optString("quality", "720p"),
             "signIn" to q.optString("signIn", VideoSites.SIGN_IN_AUTO),

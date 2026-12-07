@@ -540,6 +540,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       ...(queue.folder ? { folder: queue.folder } : {}),
       signIn: queue.signIn ?? 'auto',
       usedSite: queue.usedSite ?? null,
+      ...(queue.noSite ? { noSite: true } : {}),
       entries: again,
     });
     if (!res.ok) {
