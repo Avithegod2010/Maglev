@@ -4,6 +4,7 @@
 import { parseDownloadUrl } from '../modules/maglev-engine/src/downloadLink.ts';
 import { isPlaylistUrl } from './videoPlaylist.ts';
 import { isVideoLink } from './videoSites.ts';
+import { findFinishedDownload } from './alreadyDownloaded.ts';
 
 export type FoundKind =
   | 'torrent'
@@ -315,14 +316,15 @@ export type RowState = 'ok' | 'in_transfers';
 
 /**
  * Marks links already in Transfers: a torrent whose id is the info hash, and a video page whose saved page link has
- * the same key. File links are not marked here: the saved display link drops the query, so `/dl?id=1` and `/dl` would
- * look alike. The queue checks those against the full saved link just before it adds them.
+ * the same key. A link whose download has already finished counts too (the same check the one-link flow uses, which
+ * only matches a link with no query, so `/dl?id=1` and `/dl` are never mixed up). Other file links are checked against
+ * the full saved link just before the queue adds them.
  * A marked row is unticked but can still be ticked by hand.
  */
 export function matchTransfers(
   found: readonly FoundLink[],
   torrentIds: readonly string[],
-  downloads: readonly { pageUrl?: string | null }[],
+  downloads: readonly { pageUrl?: string | null; state?: string; urlDisplay?: string }[],
 ): Set<string> {
   const ids = new Set(torrentIds.map((i) => i.toLowerCase()));
   const pages = new Set<string>();
@@ -332,6 +334,8 @@ export function matchTransfers(
     if (f.kind === 'torrent' || f.kind === 'hash') {
       if (ids.has(f.key.slice(5))) have.add(f.key);
     } else if (f.kind === 'video' && pages.has(f.key)) {
+      have.add(f.key);
+    } else if (findFinishedDownload(f.url, downloads as Parameters<typeof findFinishedDownload>[1])) {
       have.add(f.key);
     }
   }

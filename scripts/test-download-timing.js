@@ -195,6 +195,9 @@ async function main() {
   await e.pauseDownload?.(bd.id);
   listed = (await e.listTorrents()).downloads.find((x) => x.id === bd.id);
   check('boost: a paused download has no mobile parts', listed.state === 'paused' && listed.segmentsMobile === undefined, JSON.stringify(listed?.state));
+  const stripSrc = fs.readFileSync(path.join(__dirname, '..', 'utils', 'boost.ts'), 'utf8');
+  check('boost: the strip says a skipped site stays on Wi-Fi when nothing else is boosting', /oneConnection && s|enabled && oneConnection/.test(stripSrc) && /case 'idle':\s+default:\s+return stays/.test(stripSrc));
+  check('boost: the download page shows that line in Compact too', /<OneConnectionNote boostOff=\{d\.boostOff\} \/>/.test(fs.readFileSync(path.join(__dirname, '..', 'app', 'download', '[id].tsx'), 'utf8')));
   check('boost: nothing running reads idle', (await e.getBoostStatus()).state === 'idle');
 
   m.clear();
