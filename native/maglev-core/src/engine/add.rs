@@ -322,6 +322,15 @@ impl MaglevEngine {
                 .as_ref()
                 .map(|v| v.iter().map(|i| *i as usize).collect()),
         };
+        // Files a take-over left as another app's (nothing in them matched) are kept out: they are asked about, never
+        // opened, so librqbit neither fails on them nor writes over them.
+        let only_files: Option<Vec<usize>> = if opts.foreign_left.is_empty() {
+            only_files
+        } else {
+            let left: HashSet<usize> = opts.foreign_left.iter().map(|i| *i as usize).collect();
+            let base = only_files.unwrap_or_else(|| r.files.iter().map(|f| f.index as usize).collect());
+            Some(base.into_iter().filter(|i| !left.contains(i)).collect())
+        };
         let sort_cfg = self.config.lock().sort_by_type.clone();
         // A folder the user picked for a held torrent is used as it is: no type folder, no `<name>` subfolder.
         let should_sort = !opts.folder_exact && opts.sort.unwrap_or(sort_cfg.enabled);
@@ -406,9 +415,15 @@ impl MaglevEngine {
         // user is asked.
         self.meta.lock().update(&r.info_hash.to_ascii_lowercase(), |m| {
             m.files_were_there = Some(were_there);
+            // Another app's files a take-over left are known not to match: asked about with the gate's own verdict, or
+            // at once when there is nothing of Maglev's to check.
+            if own.is_empty() && !opts.foreign_left.is_empty() {
+                m.health = Some(HEALTH_FILES_MISMATCH.to_string());
+                m.queued = false;
+            }
             m.gate = own;
             m.ready = None;
-            m.mismatch.clear();
+            m.mismatch = opts.foreign_left.clone();
         });
         // The checked folder is always passed. librqbit would pick its own for a torrent with spaces around its name
         // (it keeps them, `subfolder_for` trims them) or with no name at all (it uses the longest file's name), and
@@ -493,6 +508,7 @@ impl MaglevEngine {
             category: None,
             sort_folders: None,
             folder_exact: true,
+            foreign_left: Vec::new(),
             total_bytes: r.total_bytes,
         };
         {
@@ -605,6 +621,7 @@ impl MaglevEngine {
                     sort_folders: (opts.sort == Some(true))
                         .then(|| self.config.lock().sort_by_type.folders.clone()),
                     folder_exact: false,
+                    foreign_left: Vec::new(),
                     total_bytes: 0,
                 };
                 self.meta.lock().insert(&id, initial_meta(Some(pending.clone())));
@@ -729,6 +746,7 @@ impl MaglevEngine {
                 stats: None,
                 sort_folders: pending.sort_folders.clone(),
                 folder_exact: pending.folder_exact,
+                foreign_left: pending.foreign_left.clone(),
             };
             // Removed, or answered differently, while the metadata was being read: add nothing.
             if !self.pending_still_wanted(&id, &pending) {
@@ -1077,6 +1095,16 @@ impl MaglevEngine {
                             Ok(())
                         }),
                     )??;
+                    // Another app's file a take-over left was kept out of the torrent; now that it is gone it downloads.
+                    let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
+                    if let Some(only) = only.filter(|o| !set.is_subset(o)) {
+                        let all: HashSet<usize> = only.union(&set).copied().collect();
+                        self.run(OP_TIMEOUT, async {
+                            self.session.update_only_files(&h, &all).await.map_err(|_| {
+                                EngineError::internal("Couldn't add those files back right now. Try again in a moment.")
+                            })
+                        })??;
+                    }
                     self.forget_file_snapshot(&id);
                 }
                 self.meta.lock().update(&id, |m| {
@@ -1187,7 +1215,7 @@ impl MaglevEngine {
     /// handed the torrent over ("Download directly") no longer counts, so a torrent held at that hand-over can
     /// still be given a folder. Asked with no engine lock held, because the debrid store takes its own lock and
     /// may call back into the engine.
-    fn refuse_folder_change_if_debrid_owns(&self, id: &str) -> Result<(), EngineError> {
+    pub(super) fn refuse_folder_change_if_debrid_owns(&self, id: &str) -> Result<(), EngineError> {
         if self.debrid.owns_hash(id) {
             return Err(EngineError::new(
                 ErrorCode::InvalidState,

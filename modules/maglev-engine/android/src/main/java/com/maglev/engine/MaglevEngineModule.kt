@@ -479,6 +479,13 @@ class MaglevEngineModule : Module() {
         AsyncFunction("resolveFiles") { id: String, action: String, indices: List<Int>, dir: String, promise: Promise ->
             io(promise) { EngineHost.resolveFiles(id, action, indices, dir) }
         }
+        // Continue for another app's files: treeUri is the folder the picker just gave, or null to use one allowed before.
+        AsyncFunction("takeOverFiles") { id: String, treeUri: String?, promise: Promise ->
+            io(promise) { EngineHost.takeOverFiles(id, treeUri) }
+        }
+        AsyncFunction("cancelTakeOver") { id: String, promise: Promise ->
+            io(promise) { EngineHost.cancelTakeOver(id) }
+        }
         AsyncFunction("openStream") { url: String, mime: String, title: String, promise: Promise ->
             io(promise) { EngineHost.openStream(url, mime, title) }
         }

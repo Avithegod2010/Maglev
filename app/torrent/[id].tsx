@@ -50,7 +50,7 @@ import {
 import { addedFrom } from '../../utils/search/addedFrom';
 import { ExistingFilesSheet } from '../../components/detail/ExistingFilesSheet';
 import { CheckingFiles } from '../../components/detail/CheckingFiles';
-import { checkingPage, differSheet, fileLeaf, filesHereSheet, type SheetButtonId } from '../../components/detail/existingFiles';
+import { cantUseSheet, checkingPage, differSheet, fileLeaf, filesHereSheet, type SheetButtonId } from '../../components/detail/existingFiles';
 import { FileListRow } from '../../components/detail/FileListRow';
 import { PrioritySheet } from '../../components/detail/PrioritySheet';
 import { canResumeAnyway, isHeldByFiles, resumeAnywayLabel, torrentSituation } from '../../components/transfers/model';
@@ -69,7 +69,7 @@ import { MoveSheet } from '../../components/detail/MoveSheet';
 import { useTorrentDetail } from '../../components/detail/useTorrentDetail';
 import { buildMagnet, clockTime, isStreamable, limitText, moveFailure } from '../../components/detail/torrentLabels';
 import { actionsFor, type ErrorAction } from '../../components/detail/errorActions';
-import { addTorrentFilterCopy, banners, empty, notices, playCopy, sortByTypeCopy } from '../../constants/copy';
+import { addTorrentFilterCopy, banners, empty, existingFilesCopy, notices, playCopy, sortByTypeCopy } from '../../constants/copy';
 import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../../components/add/fileFilter';
 import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { pickPlayFile, playVisible } from '../../components/detail/play';
@@ -157,6 +157,8 @@ export default function TorrentDetailScreen() {
   const [limitPending, setLimitPending] = useState<TorrentLimits | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveBusy, setMoveBusy] = useState(false);
+  // Continue is on its way: the folder check, the picker, and the start of the copy.
+  const [takeBusy, setTakeBusy] = useState(false);
   const [moveError, setMoveError] = useState<{ text: string; pickAgain: boolean } | null>(null);
   /** Trackers removed a moment ago, hidden until the next detail read stops listing them. */
   const [hiddenTrackers, setHiddenTrackers] = useState<string[]>([]);
@@ -927,20 +929,50 @@ export default function TorrentDetailScreen() {
   // Files that were there and match nothing, or another app's files with their count known: the sheet. Anything else
   // that needs a choice (deleted files, a bigger file of the same name, a hold from before the counts) keeps the dialog.
   const mismatchNames = (snap.mismatchFiles ?? []).map((i) => files.find((f) => f.index === i)?.path).filter((p): p is string => !!p).map(fileLeaf);
-  const existingSheet = !choiceOpen
+  // While another app's files are taken over the page is the checking list; a take-over that stopped says why.
+  const takeFailed = snap.takeOverFailed ?? null;
+  const existingSheet = !choiceOpen || snap.takingOver
     ? null
     : fh.kind === 'mismatch' && mismatchNames.length > 0
       ? differSheet(mismatchNames)
-      : fh.kind === 'foreign' && snap.holdReason !== 'longer' && snap.existing && snap.existing.files > 0
-        ? filesHereSheet(snap.existing)
-        : null;
+      : fh.kind === 'foreign' && takeFailed
+        ? cantUseSheet(takeFailed.reason === 'space' ? { kind: 'space', moreBytes: takeFailed.moreBytes } : { kind: takeFailed.reason })
+        : fh.kind === 'foreign' && snap.holdReason !== 'longer' && snap.existing && snap.existing.files > 0
+          ? filesHereSheet(snap.existing)
+          : null;
   const choice = choiceOpen && !existingSheet ? folderChoiceDialog(fh, snap.holdReason) : null;
   const answerSheet = (id: SheetButtonId) => {
     if (id === 'skip') sendFh({ type: 'SKIP_MISMATCH' });
     else if (id === 'replace') sendFh({ type: 'REPLACE_MISMATCH' });
     else if (id === 'newFolder') sendFh({ type: 'PICK_FOLDER' });
     else if (id === 'notNow') setChoiceOpen(false);
-    // Continue (taking over another app's files) is not offered until that is wired, so it has no case here.
+    else if (id === 'continue') void continueTakeOver();
+  };
+  // Continue: Maglev needs a folder it may open that holds the torrent's folder. Android's picker opens where the
+  // engine says (the download folder, so one answer covers later cases too) until such a folder is picked or the
+  // person backs out; then the copy runs in the background and this page shows it as a check.
+  const continueTakeOver = async () => {
+    if (!id) return;
+    setTakeBusy(true);
+    try {
+      let res = await maglevEngine.takeOverFiles(id, null);
+      while (res.ok && res.needsFolder) {
+        if (res.wrongFolder && res.folder) showNotice({ tone: 'info', text: existingFilesCopy.filesHere.pickFolder(fileLeaf(res.folder)) });
+        const picked = await maglevEngine.pickFolder(res.pickAt ?? null);
+        if ('cancelled' in picked || !picked.uri) return;
+        res = await maglevEngine.takeOverFiles(id, picked.uri);
+      }
+      if (!res.ok) showNotice({ tone: 'danger', text: existingFilesCopy.filesHere.failed });
+    } catch {
+      showNotice({ tone: 'danger', text: existingFilesCopy.filesHere.failed });
+    } finally {
+      setTakeBusy(false);
+    }
+  };
+  // Cancel on the checking list: back to Needs your choice, without the question popping up again at once.
+  const cancelTakeOver = () => {
+    setChoiceOpen(false);
+    if (id) void maglevEngine.cancelTakeOver(id);
   };
   // The checking page, once the files that were already there are known: one row each, then the ones not here.
   const checkingRows =
@@ -1083,7 +1115,7 @@ export default function TorrentDetailScreen() {
         />
       ) : null}
 
-      {checkingRows ? <CheckingFiles page={checkingRows} /> : null}
+      {checkingRows ? <CheckingFiles page={checkingRows} onCancel={snap.takingOver ? cancelTakeOver : undefined} /> : null}
 
       {ruleResume ? (
         <View style={[styles.block, { gap: spacing.sm }]}>
@@ -1365,7 +1397,7 @@ export default function TorrentDetailScreen() {
         onClose={() => setChoiceOpen(false)}
         onButton={answerSheet}
         error={fh.error}
-        busy={fh.kind === 'working' || fh.kind === 'picking'}
+        busy={fh.kind === 'working' || fh.kind === 'picking' || takeBusy}
       />
 
       <Dialog

@@ -48,6 +48,10 @@ pub struct PendingAdd {
     /// Sum of the file lengths, known once the metadata is: a held torrent shows its size.
     #[serde(default)]
     pub total_bytes: u64,
+    /// After a take-over: the files still another app's, because nothing in them matched. They are kept out of the
+    /// torrent and asked about (`files_mismatch`) instead of being opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign_left: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -127,6 +131,13 @@ pub struct TorrentMeta {
     /// any. None until that look-up ran (a magnet still reading its metadata, a torrent from before it existed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_were_there: Option<bool>,
+    /// Another app's files being taken over (Continue): not empty from the start of the run until it ends, so a run
+    /// Android cut short is started again once the engine is up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takeover: Vec<u32>,
+    /// Why the last take-over stopped, for the "Can't use these files" sheet. Cleared by the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takeover_failed: Option<crate::takeover::TakeoverFailed>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

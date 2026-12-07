@@ -12,7 +12,7 @@ import { formatBytes } from '../../constants/format.ts';
  * through the folder the person allowed. While false the sheet offers a new folder only and says why, so no button
  * leads nowhere.
  */
-export const TAKE_OVER_READY = false;
+export const TAKE_OVER_READY = true;
 
 export type SheetButtonId = 'continue' | 'newFolder' | 'notNow' | 'skip' | 'replace' | 'keep' | 'again' | 'startOver';
 

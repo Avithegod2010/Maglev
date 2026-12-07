@@ -52,7 +52,7 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 
 | Design | What it did | Result |
 |---|---|---|
-| `ContinueFiles.cfg` | The approved design. | All rules hold (21,791 states). |
+| `ContinueFiles.cfg` | The approved design. | All rules hold (25,607 states). |
 | `NoRestat.cfg` | Deletes the other app's file without checking it is still the file that was copied. | `NoBytesLost` breaks in 6 steps: the other app rewrites the file during the copy, and the new bytes are deleted. |
 | `NoJournal.cfg` | Keeps no swap record; Maglev starting deletes every leftover temporary file. | `NoBytesLost` breaks in 7 steps: Android closes Maglev after the original is deleted and before the rename, and the start-up sweep deletes the only copy. |
 | `SilentOverwrite.cfg` | librqbit as it is today: files that don't match are written over. | `NoSilentOverwrite` breaks in 3 steps. |
@@ -63,18 +63,22 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 | Action | Code (planned) |
 |---|---|
 | `Init` | `engine/add.rs` `add_resolved`: the `stat` pass (`existing_in`) and `foreign_file_in`; `hold_for_choice` for another app's files; for Maglev's own files, the torrent is added paused with a `gate` and the planner leaves it alone. |
-| `YouOpenDialog`, `YouCancel`, `YouContinue`, `YouNewFolder` | `components/detail/ExistingFilesSheet.tsx`. |
+| `YouOpenDialog`, `YouCancel`, `YouContinue`, `YouNewFolder` | `components/detail/ExistingFilesSheet.tsx`; Continue is `continueTakeOver` in `app/torrent/[id].tsx`, then `EngineHost.takeOverFiles`. |
+| `YouStopCheck` | Cancel: `cancel_take_over` sets the run's flag; `take_over` drops every copy not yet swapped and leaves the torrent held. |
 | `PickerGrants`, `PickerBack` | `pickFolder` in `MaglevEngineModule.kt` with `EXTRA_INITIAL_URI`, then the grant check. |
-| `StartCopy`, `FinishCopy` | `takeover.rs` (copy with hashing) fed a read descriptor by `storage/Takeover.kt`; the journal written with `write_atomic` before each step. |
-| `SwapOut`, `SwapIn` | `Takeover.kt` restat and `DocumentsContract.deleteDocument`; `takeover.rs` rename without replace. |
+| `StartCopy`, `FinishCopy` | `engine/takeover.rs` `take_over` calls `takeover.rs` `copy_and_hash` with read descriptors from `storage/Takeover.kt` (`Io.open`); the journal (`takeover.rs` `Journal`) is written with `write_atomic` before each step. |
+| `SwapOut`, `SwapIn` | `takeover.rs` `unchanged` (size, date, first and last MiB through a fresh descriptor), then `Takeover.kt` `Io.delete`; `takeover.rs` `rename_no_replace`. |
 | `CheckOwn` | librqbit's initial check, torrent added paused and held from the planner (`engine/tick.rs` leaves a gated torrent out of the plan). |
 | `CheckDone` | `engine/gate.rs` `run_gates` / `judge_gate`: once the check has ended, a file with no verified piece and some byte that isn't zero is a mismatch and sets `files_mismatch`; otherwise the gate opens and the planner starts the torrent. |
 | `YouReplace`, `YouSkipThem`, `DeleteReplaced` | `resolve_files` `replace_mismatch` / `skip_mismatch` (`engine/add.rs`); `resolve_held` for another app's files. |
 | `Write` | librqbit writing pieces. |
 | `OtherAppChanges` | Another app. No Maglev code runs. |
-| `AndroidClosesMaglev`, `MaglevStarts` | Process death; `MaglevEngine::new` reads `<sessionDir>/takeover/*.json` before the session starts. |
+| `AndroidClosesMaglev`, `MaglevStarts` | Process death; `MaglevEngine::new` runs `takeover::recover` on `<sessionDir>/takeover/*.json` before the session starts, and Kotlin starts the take-over again (`EngineHost.resumeTakeOvers`, from `take_overs_waiting`). |
 
 ## What the model leaves out
+
+- The journal has one more step than the model: `deleting`, written just before the delete through the provider. On start, `deleting` with the original still there goes back to `copied` (the delete may not have happened, so the original is looked at again first); with the original gone it is `gone`. The model's `SwapOut` is the delete and its `gone` record as one step.
+- A file the other app changed between its copy and its delete is copied again up to twice, then left as it is and asked about; the model reads it again without a limit.
 
 - Pieces across files and files with nothing checkable: folded into each file's `Data` value ("can't check yet" is treated as "mismatch").
 - A file of zeros with no verified piece is `blank`, not a mismatch: a torrent that made the file and never wrote to it leaves exactly that, and writing over it loses nothing. Without this a torrent stopped half way would ask about every file it had made but not filled.

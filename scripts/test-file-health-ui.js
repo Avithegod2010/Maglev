@@ -175,7 +175,14 @@ async function main() {
   check('sheet 1 has no jargon', !/provider|hash|piece|SAF/i.test(JSON.stringify(here)));
   check('sheet 1: one file is singular', ex.filesHereSheet({ files: 1, bytes: 1, ofBytes: 2 }, true).title === '1 file already here');
   const noTake = ex.filesHereSheet({ files: 5, bytes: 4.2 * GBn, ofBytes: 21.4 * GBn });
-  check('until files can be taken over, no Continue button leads nowhere', ex.TAKE_OVER_READY === false && labelsOf(noTake) === 'New folder|Not now' && /can't open them/.test(noTake.details), JSON.stringify(noTake));
+  check('Continue is offered: another app\'s files can be taken over', ex.TAKE_OVER_READY === true && labelsOf(noTake) === 'Continue|New folder|Not now', JSON.stringify(noTake));
+  const noAccess = ex.filesHereSheet({ files: 5, bytes: 4.2 * GBn, ofBytes: 21.4 * GBn }, false);
+  check('without a way to take them over, no Continue button leads nowhere', labelsOf(noAccess) === 'New folder|Not now' && /can't open them/.test(noAccess.details), JSON.stringify(noAccess));
+  // Continue on the torrent page: the picker until a folder that holds the torrent's is allowed, Cancel while it copies,
+  // and the "can't use" sheet when the copy stopped.
+  check('Continue runs the take-over, opening the picker where the engine says', /id === 'continue'\) void continueTakeOver\(\)/.test(page) && /takeOverFiles\(id, null\)/.test(page) && /pickFolder\(res\.pickAt/.test(page) && /takeOverFiles\(id, picked\.uri\)/.test(page));
+  check('a stopped take-over shows the "can\'t use" sheet with its reason', /takeFailed\s*\n?\s*\? cantUseSheet\(/.test(page));
+  check('the checking list offers Cancel only while files are taken over', /onCancel=\{snap\.takingOver \? cancelTakeOver : undefined\}/.test(page));
   const differ = ex.differSheet(['S01E03.mkv', 'S01E03.srt']);
   check('sheet 4: names with a cross, Skip them primary, Replace danger, New folder', differ.title === '2 files are different' && differ.rows.length === 2 && differ.rows.every((r) => r.state === 'different') && labelsOf(differ) === 'Skip them|Replace|New folder' && differ.buttons[1].variant === 'danger', JSON.stringify(differ));
   const many = ex.differSheet(['a', 'b', 'c', 'd', 'e', 'f']);

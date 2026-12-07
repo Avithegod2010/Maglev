@@ -431,6 +431,7 @@ object EngineHost {
         emit("onStorageStatus", st)
         // A playlist queue or a background video job left on disk carries on now that the engine runs.
         com.maglev.engine.videosites.VideoWork.resume(c)
+        resumeTakeOvers(c)
         return LinkedHashMap(res).apply { put("storage", st) }
     }
 
@@ -2433,8 +2434,78 @@ object EngineHost {
     /** `{files: [{index, state: "ok"|"missing"|"changed"}]}` for the included files. */
     fun fileHealth(id: String): Map<String, Any?> = call { NativeCore.nativeFileHealth(id) }
 
+    /**
+     * Continue for a torrent held for another app's files. Needs a folder Maglev may read and write that holds the
+     * torrent's folder: [treeUri] when the picker just gave one, or one allowed before. Without one the answer is
+     * `needsFolder` with `pickAt`, where the picker should open; a picked folder that doesn't hold the torrent's
+     * folder is the same answer with `wrongFolder`. The copy then runs in the background; the torrent's card
+     * and page show it as a check, with Cancel.
+     */
+    fun takeOverFiles(id: String, treeUri: String?): Map<String, Any?> {
+        val c = ctx ?: return Json.failure("NOT_READY", "Maglev isn't ready yet.")
+        val detail = call { NativeCore.nativeGetDetail(id) }
+        val folder = (detail["snapshot"] as? Map<*, *>)?.get("output_folder") as? String
+            ?: return Json.failure("NOT_FOUND", "This torrent is gone.")
+        val picked = treeUri?.let { android.net.Uri.parse(it) }
+        val tree = when {
+            picked != null && com.maglev.engine.storage.Takeover.covers(picked, folder) -> picked
+            else -> com.maglev.engine.storage.Takeover.grantFor(c, folder)
+        }
+        if (tree == null) {
+            return linkedMapOf(
+                "ok" to true,
+                "needsFolder" to true,
+                // A picked folder that doesn't hold the torrent's folder: the screen says which one to pick.
+                "wrongFolder" to (picked != null),
+                "folder" to folder,
+                "pickAt" to com.maglev.engine.storage.Takeover.pickAt(java.io.File(StorageManager.activeTarget(c).path), folder),
+            )
+        }
+        startTakeOver(c, id, tree)
+        return mapOf("ok" to true, "needsFolder" to false)
+    }
+
+    private fun startTakeOver(c: Context, id: String, tree: android.net.Uri?) {
+        ioScope.launch {
+            call { NativeCore.nativeTakeOver(id, com.maglev.engine.storage.Takeover.Io(c, tree)) }
+            pollNow()
+        }
+        pollNow()
+    }
+
+    /** Cancel on the checking card or page: the copy in flight is dropped and the torrent waits again. */
+    fun cancelTakeOver(id: String) = call { NativeCore.nativeCancelTakeOver(id) }.also { pollNow() }
+
+    /** A take-over Android cut short carries on once the engine runs, through the folder allowed for it. */
+    private fun resumeTakeOvers(c: Context) {
+        val waiting = (call { NativeCore.nativeTakeOversWaiting() }["value"] as? List<*>)?.filterIsInstance<String>() ?: return
+        for (id in waiting) {
+            val folder = (call { NativeCore.nativeGetDetail(id) }["snapshot"] as? Map<*, *>)?.get("output_folder") as? String
+            // No folder grant any more: the run stops at once with "No access", and the copies are dropped.
+            startTakeOver(c, id, folder?.let { com.maglev.engine.storage.Takeover.grantFor(c, it) })
+        }
+    }
+
     /** [action] is `stop`, `again`, `folder`, `recheck`, `skip_mismatch` or `replace_mismatch`; [dir] is only read by `folder`. */
     fun resolveFiles(id: String, action: String, indices: List<Int>, dir: String): Map<String, Any?> {
+        // Replace for another app's files a take-over left: the engine can't delete them by path, so they go through
+        // the folder the person allowed first.
+        if (action == "replace_mismatch") {
+            val c = ctx ?: return Json.failure("NOT_READY", "Maglev isn't ready yet.")
+            val detail = call { NativeCore.nativeGetDetail(id) }
+            val snap = detail["snapshot"] as? Map<*, *>
+            val folder = snap?.get("output_folder") as? String
+            val wanted = (snap?.get("mismatch_files") as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty().toSet()
+            val paths = (detail["files"] as? List<*>).orEmpty().mapNotNull { f ->
+                val m = f as? Map<*, *> ?: return@mapNotNull null
+                val index = (m["index"] as? Number)?.toInt() ?: return@mapNotNull null
+                val rel = m["path"] as? String ?: return@mapNotNull null
+                if (folder != null && index in wanted) java.io.File(folder, rel).path else null
+            }
+            if (!com.maglev.engine.storage.Takeover.deleteForeign(c, paths)) {
+                return Json.failure("PERMISSION", "No access to this folder")
+            }
+        }
         // "Pick folder" hands over a SAF tree URI; Rust needs the POSIX path behind it, as Move does.
         var target = dir
         if (dir.startsWith("content://")) {

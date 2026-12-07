@@ -197,13 +197,14 @@ CheckDone ==
      IN phase' = IF bad # {} /\ DESIGN # "silentOverwrite" THEN "ask" ELSE "running"
   /\ UNCHANGED <<app, grant, owner, data, temp, tdata, journal, snap, verdict, skip, replace, changes, lost, overwritten, refused>>
 
-\* Stop the check. A copy in flight is dropped; a swap past its delete finishes
-\* first (it is one rename), so Cancel waits for it.
+\* Stop the check. A copy in flight is dropped, and so is a complete copy whose
+\* original is still there (it holds nothing the original doesn't); a swap past
+\* its delete finishes first (it is one rename), so Cancel waits for it.
 YouStopCheck ==
   /\ app = "on" /\ phase = "checking"
-  /\ \A f \in Files : journal[f] \in {"none", "copying"}
+  /\ \A f \in Files : journal[f] \in {"none", "copying", "copied"}
   /\ phase' = "held"
-  /\ temp' = [f \in Files |-> IF journal[f] = "copying" THEN "none" ELSE temp[f]]
+  /\ temp' = [f \in Files |-> IF journal[f] \in {"copying", "copied"} THEN "none" ELSE temp[f]]
   /\ journal' = [f \in Files |-> "none"]
   /\ verdict' = [f \in Files |-> "unknown"]
   /\ UNCHANGED <<app, grant, owner, data, tdata, snap, skip, replace, changes, lost, overwritten, refused>>

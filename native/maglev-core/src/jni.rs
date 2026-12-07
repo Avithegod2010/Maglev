@@ -9,7 +9,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock};
 
-use jni::objects::{JByteArray, JByteBuffer, JClass, JShortArray, JString};
+use jni::objects::{JByteArray, JByteBuffer, JClass, JObject, JShortArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use parking_lot::Mutex;
@@ -1305,5 +1305,78 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSortPreview(
         }),
         None => r#"{"folder":null,"known":false}"#.to_string(),
     };
+    reply(&mut env, &out)
+}
+
+/// The provider side of a take-over, as Kotlin gives it: `open(path): Int` (a detached read-only descriptor, or -1)
+/// and `delete(path): Boolean`. Called on this same thread, inside the native call, so no attach is needed.
+struct JavaProviderIo<'a, 'local> {
+    env: &'a mut JNIEnv<'local>,
+    io: &'a JObject<'local>,
+}
+
+impl JavaProviderIo<'_, '_> {
+    fn call(&mut self, name: &str, sig: &str, path: &str) -> Option<jni::objects::JValueOwned<'_>> {
+        let s = self.env.new_string(path).ok()?;
+        let out = self.env.call_method(self.io, name, sig, &[JValue::Object(&s)]);
+        let _ = self.env.delete_local_ref(s);
+        // A Kotlin exception must not stay pending across the next JNI call.
+        if self.env.exception_check().unwrap_or(false) {
+            let _ = self.env.exception_clear();
+            return None;
+        }
+        out.ok()
+    }
+}
+
+impl crate::engine::ProviderIo for JavaProviderIo<'_, '_> {
+    fn open(&mut self, path: &str) -> Option<std::fs::File> {
+        use std::os::unix::io::FromRawFd;
+        let fd = self.call("open", "(Ljava/lang/String;)I", path)?.i().ok()?;
+        // SAFETY: Kotlin detached the descriptor from its ParcelFileDescriptor, so this File is its only owner.
+        (fd >= 0).then(|| unsafe { std::fs::File::from_raw_fd(fd) })
+    }
+
+    fn delete(&mut self, path: &str) -> bool {
+        self.call("delete", "(Ljava/lang/String;)Z", path).and_then(|v| v.z().ok()).unwrap_or(false)
+    }
+}
+
+/// Continue for a torrent held for another app's files. Blocking for as long as the copy takes; call from IO.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeTakeOver<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    id: JString<'local>,
+    io: JObject<'local>,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => {
+            let mut provider = JavaProviderIo { env: &mut env, io: &io };
+            guarded(|| with_engine(|e| result_envelope(e.take_over(&id, &mut provider))))
+        }
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+/// Cancel for a take-over in progress.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeCancelTakeOver(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => guarded(|| with_engine(|e| result_envelope(e.cancel_take_over(&id)))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+/// Ids whose take-over Android cut short, to run again once the engine is up.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeTakeOversWaiting(mut env: JNIEnv, _class: JClass) -> jstring {
+    let out = guarded(|| with_engine(|e| ok_envelope(&e.take_overs_waiting())));
     reply(&mut env, &out)
 }

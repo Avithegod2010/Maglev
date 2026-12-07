@@ -35,6 +35,11 @@ async function main() {
   const { isAddableLink } = await import('../utils/addableLink.ts');
   const { selectionKey, parseSelectionKey, splitSelection } = await import('../utils/bulkSummary.ts');
 
+  // Taking over another app's files reads as a check, and the card's button is Cancel; a plain check has no button.
+  const takeAct = model.torrentCardAction({ state: 'CHECKING', pausedBy: null, takingOver: true });
+  check('taking over another app\'s files: the card offers Cancel', takeAct?.kind === 'cancelCheck' && takeAct.label === 'Cancel' && takeAct.icon === 'close', JSON.stringify(takeAct));
+  check('a plain check has no card button', model.torrentCardAction({ state: 'CHECKING', pausedBy: null }) === null);
+
   console.log('torrent status');
   // Rule: left = one phrase then the percent last, never an amount; right = one value
   // (speed if data flows, else the amount, else the size, else a dash).
