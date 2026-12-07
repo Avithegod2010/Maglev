@@ -33,14 +33,14 @@ function useBoostStatus(enabled: boolean): [BoostStatus | null, () => void] {
  * One row above the transfer list, under the rule banners: what Boost is doing while something downloads on Wi-Fi.
  * It says nothing when Boost is off, idle, stopped, or blocked by a rule the settings already explain.
  */
-export function BoostStrip() {
+export function BoostStrip({ oneConnection = false }: { oneConnection?: boolean }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { settings } = useSettings();
   const enabled = settings.network.boost.enabled;
   const [status, read] = useBoostStatus(enabled);
-  const model = boostStripModel(enabled, status);
+  const model = boostStripModel(enabled, status, oneConnection);
   if (!model) return null;
 
   const onButton = () => {

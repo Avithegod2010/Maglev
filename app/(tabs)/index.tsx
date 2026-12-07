@@ -654,7 +654,7 @@ export default function TransfersScreen() {
         />
       ) : null}
 
-      {!nothingHere ? <BoostStrip /> : null}
+      {!nothingHere ? <BoostStrip oneConnection={downloads.some((d) => d.state === 'downloading' && d.boostOff === true)} /> : null}
 
       {/* Off by default (Settings → Appearance → Speed totals); Pause all / Resume all also live in the notification. */}
       {settings.appearance.showSpeedTotals && !nothingHere ? (
