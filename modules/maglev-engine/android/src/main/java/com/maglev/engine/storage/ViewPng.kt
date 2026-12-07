@@ -33,6 +33,20 @@ object ViewPng {
         }
     }
 
+    /**
+     * Finds the view for a React tag. This module does not compile against React Native, so the lookup goes through
+     * reflection on the two classes the running app has.
+     */
+    fun resolve(reactContext: Context, tag: Int): View? = try {
+        val helper = Class.forName("com.facebook.react.uimanager.UIManagerHelper")
+        val rcClass = Class.forName("com.facebook.react.bridge.ReactContext")
+        val ui = helper.getMethod("getUIManagerForReactTag", rcClass, Int::class.javaPrimitiveType).invoke(null, reactContext, tag)
+        val api = Class.forName("com.facebook.react.uimanager.UIManager")
+        if (ui == null) null else api.getMethod("resolveView", Int::class.javaPrimitiveType).invoke(ui, tag) as? View
+    } catch (_: Throwable) {
+        null
+    }
+
     /** Removes every ticket image left from an earlier run. */
     fun clean(context: Context) {
         File(context.cacheDir, DIR).deleteRecursively()
