@@ -822,3 +822,172 @@ fn magnet_keeps_type_folder_name_from_add_time() {
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// ---- files that were already Maglev's when the torrent was added -------------------------------------------------
+
+/// SHA-1 of `data`, to build a torrent whose pieces really match the bytes written next to it.
+fn sha1_of(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+    for chunk in msg.chunks(64) {
+        let mut w = [0u32; 80];
+        for (i, b) in chunk.chunks(4).enumerate() {
+            w[i] = u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5A827999),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                _ => (b ^ c ^ d, 0xCA62C1D6u32),
+            };
+            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = t;
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
+            *x = x.wrapping_add(y);
+        }
+    }
+    let mut out = [0u8; 20];
+    for (i, x) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&x.to_be_bytes());
+    }
+    out
+}
+
+#[test]
+fn the_test_sha1_matches_the_known_answer() {
+    let hex: String = sha1_of(b"abc").iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(hex, "a9993e364706816aba3e25717850c26c9cd0d89d");
+}
+
+/// Three files of one piece each (16 KiB), named `a.bin`, `b.bin`, `c.bin`, in a torrent called `Show`.
+fn three_file_torrent(pieces: &[Vec<u8>; 3]) -> Vec<u8> {
+    let mut t = b"d4:infod5:filesl".to_vec();
+    for name in ["a.bin", "b.bin", "c.bin"] {
+        t.extend_from_slice(format!("d6:lengthi16384e4:pathl5:{name}ee").as_bytes());
+    }
+    t.extend_from_slice(b"e4:name4:Show12:piece lengthi16384e6:pieces60:");
+    for p in pieces {
+        t.extend_from_slice(&sha1_of(p));
+    }
+    t.extend_from_slice(b"ee");
+    t
+}
+
+/// Adds the three-file torrent over what is already in `dl/Show`, and waits for the gate to be judged.
+fn add_over_existing(
+    name: &str,
+    existing: &[(&str, Vec<u8>)],
+) -> (Arc<MaglevEngine>, std::path::PathBuf, String, std::path::PathBuf) {
+    let (engine, base) = debrid_test_engine(name);
+    let pieces: [Vec<u8>; 3] = std::array::from_fn(|n| vec![n as u8 + 1; 16_384]);
+    let dl = base.join("dl");
+    let dir = dl.join("Show");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (f, bytes) in existing {
+        std::fs::write(dir.join(f), bytes).unwrap();
+    }
+    let tpath = base.join("s.torrent");
+    std::fs::write(&tpath, three_file_torrent(&pieces)).unwrap();
+    let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
+    let added = engine.add_torrent(&tpath.to_string_lossy(), &opts).unwrap();
+    assert!(added.needs_choice.is_none(), "Maglev's own files never hold the add");
+    let (_, hash) = MaglevEngine::parse_id(&added.id).unwrap();
+    wait_added(&engine, hash).expect("added");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let judged = engine.meta.lock().get(&added.id).is_some_and(|m| m.gate.is_empty());
+        if judged {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the check never ended");
+        let _ = engine.run(OP_TIMEOUT, engine.tick());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    (engine, base, added.id, dir)
+}
+
+// Files of Maglev's own that all match continue with no question; the card counts them as ready.
+#[test]
+fn own_files_that_match_continue_without_a_question() {
+    let right = vec![1u8; 16_384];
+    let (engine, base, id, _) = add_over_existing("own-match", &[("a.bin", right)]);
+    let meta = engine.meta.lock();
+    let m = meta.get(&id).unwrap();
+    assert_eq!(m.health, None);
+    assert_eq!(m.ready, Some(ReadyFiles { ready: 1, of: 3 }));
+    assert!(m.mismatch.is_empty());
+    drop(meta);
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A file that is there, holds data and matches no piece is never written over: the torrent waits for Skip them or
+// Replace. A file of zeros (what a torrent leaves when it never wrote to it) is not a question.
+#[test]
+fn a_file_that_matches_nothing_holds_the_torrent_and_skip_leaves_it_alone() {
+    let theirs = vec![9u8; 16_384];
+    let (engine, base, id, dir) = add_over_existing(
+        "own-mismatch-skip",
+        &[("a.bin", vec![1u8; 16_384]), ("b.bin", theirs.clone()), ("c.bin", vec![0u8; 16_384])],
+    );
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.health.as_deref(), Some(HEALTH_FILES_MISMATCH));
+        assert_eq!(m.mismatch, vec![1]);
+        assert_eq!(m.ready, Some(ReadyFiles { ready: 1, of: 3 }));
+        let h = engine.find(MaglevEngine::parse_id(&id).unwrap().1).unwrap();
+        assert!(!is_running(rq_state(&h.stats())), "nothing is written before the answer");
+        assert_eq!(mismatch_of(m), vec![1]);
+    }
+    assert_eq!(std::fs::read(dir.join("b.bin")).unwrap(), theirs);
+    // Resume doesn't get around the question.
+    assert_eq!(engine.resume(&id).unwrap_err().code, ErrorCode::Unsupported);
+    // Another action is refused for a torrent that is not waiting.
+    engine.resolve_files(&id, "skip_mismatch", "[]", "").unwrap();
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.health, None);
+        assert!(m.mismatch.is_empty());
+    }
+    let h = engine.find(MaglevEngine::parse_id(&id).unwrap().1).unwrap();
+    assert!(!h.only_files().unwrap().contains(&1), "the skipped file is left out");
+    assert_eq!(std::fs::read(dir.join("b.bin")).unwrap(), theirs, "byte for byte as it was");
+    assert_eq!(
+        engine.resolve_files(&id, "skip_mismatch", "[]", "").unwrap_err().code,
+        ErrorCode::InvalidState
+    );
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn replace_deletes_the_file_that_matched_nothing_so_it_downloads_fresh() {
+    let theirs = vec![9u8; 16_384];
+    let (engine, base, id, dir) = add_over_existing("own-mismatch-replace", &[("b.bin", theirs.clone())]);
+    assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_FILES_MISMATCH));
+    engine.resolve_files(&id, "replace_mismatch", "[]", "").unwrap();
+    let m = engine.meta.lock().get(&id).cloned().unwrap();
+    assert_eq!(m.health, None);
+    assert!(std::fs::read(dir.join("b.bin")).map(|b| b != theirs).unwrap_or(true), "the old bytes are gone");
+    let h = engine.find(MaglevEngine::parse_id(&id).unwrap().1).unwrap();
+    assert!(h.only_files().is_none_or(|o| o.contains(&1)), "it downloads again");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -17,7 +17,9 @@
 
    One torrent, a few files. Each path holds nothing, a file of Maglev's, or a
    file of another app's, and its bytes are "match" (every piece checks),
-   "partial" (some pieces check) or "mismatch" (none do). *)
+   "partial" (some pieces check), "mismatch" (none do, and somebody's data is
+   there) or "blank" (none do, and every byte is zero: what a torrent leaves when
+   it made the file and never wrote to it, so writing over it loses nothing). *)
 
 EXTENDS Naturals, FiniteSets
 
@@ -25,7 +27,7 @@ CONSTANTS
   Files,   \* the torrent's files, e.g. {"f1", "f2"}
   DESIGN   \* "takeover" (approved), "noRestat", "noJournal", "silentOverwrite", "pathAfterGrant"
 
-Data == {"match", "partial", "mismatch"}
+Data == {"match", "partial", "mismatch", "blank"}
 Owners == {"none", "own", "foreign"}
 
 VARIABLES

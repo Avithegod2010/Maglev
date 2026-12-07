@@ -31,7 +31,7 @@ async function main() {
   const health = [...(/HEALTH_TAGS[^=]*=\s*\[([\s\S]*?)\]/.exec(types)[1]).matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
   const tagBlock = /export type ActiveBlockTag =([\s\S]*?);/.exec(types)[1];
   const tags = [...tagBlock.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
-  check('found PausedBy values and block tags', pausedBy.length >= 10 && health.length === 6 && tags.length === 9, `${pausedBy.length}/${health.length}/${tags.length}`);
+  check('found PausedBy values and block tags', pausedBy.length >= 10 && health.length === 7 && tags.length === 9, `${pausedBy.length}/${health.length}/${tags.length}`);
   const keys = [...new Set([...pausedBy, ...health, ...tags, 'queued'])];
   for (const k of keys) {
     const r = R.reasonFor(k, { blocks: [{ tag: k, sinceMs: 1, thresholdPct: 20, levelPct: 15 }], queueLimit: 3 });

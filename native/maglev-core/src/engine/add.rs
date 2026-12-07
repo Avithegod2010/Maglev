@@ -374,6 +374,15 @@ impl MaglevEngine {
             .map(|f| (f.path.clone(), f.length))
             .collect();
         let rel: Vec<String> = included.iter().map(|(p, _)| p.clone()).collect();
+        let indexed: Vec<(u32, String, u64)> = r
+            .files
+            .iter()
+            .filter(|f| only_files.as_ref().is_none_or(|o| o.contains(&(f.index as usize))))
+            .map(|f| (f.index as u32, f.path.clone(), f.length))
+            .collect();
+        // Looked at by name and size before librqbit opens anything: the counts for the sheet, and which files are
+        // Maglev's own (their check result decides below whether the torrent may start).
+        let (existing, own) = existing_in(&dir, &indexed, &can_open_for_write);
         // Files left by an earlier install belong to another UID (Android 11+) and can't be opened for writing.
         // A file longer than the torrent's would be cut to the torrent's length by librqbit before any piece is
         // checked, losing whatever was at its end. Either way the torrent waits for the user's choice; it never
@@ -386,13 +395,21 @@ impl MaglevEngine {
             None
         };
         if let Some(reason) = hold {
-            self.hold_for_choice(r, opts, &dir, sorted_into, sort_fallback, reason)?;
+            self.hold_for_choice(r, opts, &dir, sorted_into, sort_fallback, reason, existing)?;
             return Ok(AddOutcome::Held);
         }
         // Looked up before librqbit opens anything (it reuses files already there): a batch's Undo deletes the files
         // only when none was there, so it never removes files that were on disk before this add.
         let were_there = rel.iter().any(|p| dir.join(p).exists());
-        self.meta.lock().update(&r.info_hash.to_ascii_lowercase(), |m| m.files_were_there = Some(were_there));
+        // The files that were already Maglev's are judged once librqbit's check has ended: until then the planner
+        // leaves the torrent alone (`gate`), so nothing is written over a file that matches nothing before the
+        // user is asked.
+        self.meta.lock().update(&r.info_hash.to_ascii_lowercase(), |m| {
+            m.files_were_there = Some(were_there);
+            m.gate = own;
+            m.ready = None;
+            m.mismatch.clear();
+        });
         // The checked folder is always passed. librqbit would pick its own for a torrent with spaces around its name
         // (it keeps them, `subfolder_for` trims them) or with no name at all (it uses the longest file's name), and
         // the files must be written in the folder that was checked.
@@ -457,6 +474,7 @@ impl MaglevEngine {
         sorted_into: Option<String>,
         sort_fallback: bool,
         reason: Option<&str>,
+        existing: ExistingFiles,
     ) -> Result<(), EngineError> {
         let id = r.info_hash.to_ascii_lowercase();
         let path = held_torrent_path(&self.session_dir, &id);
@@ -486,6 +504,7 @@ impl MaglevEngine {
                 m.pending = Some(pending);
                 m.health = Some(HEALTH_FILES_FOREIGN.to_string());
                 m.hold_reason = reason.map(str::to_string);
+                m.existing = Some(existing);
                 m.paused_by = Some(HEALTH_FILES_FOREIGN.to_string());
                 m.queued = false;
                 m.resolving_since_ms = None;
@@ -605,6 +624,7 @@ impl MaglevEngine {
                     id,
                     needs_choice: None,
                     hold_reason: None,
+                    existing: None,
                 })
             }
             Source::Url(_) | Source::File(_) => {
@@ -643,12 +663,18 @@ impl MaglevEngine {
                     }
                 };
                 let _ = self.run(OP_TIMEOUT, self.tick_soon());
-                let hold_reason = if held { self.meta.lock().get(&id).and_then(hold_reason_of) } else { None };
+                let (hold_reason, existing) = if held {
+                    let meta = self.meta.lock();
+                    (meta.get(&id).and_then(hold_reason_of), meta.get(&id).and_then(existing_of))
+                } else {
+                    (None, None)
+                };
                 Ok(AddResult {
                     info_hash: id.clone(),
                     id,
                     needs_choice: held.then(|| HEALTH_FILES_FOREIGN.to_string()),
                     hold_reason,
+                    existing,
                 })
             }
         }
@@ -887,8 +913,8 @@ impl MaglevEngine {
     }
 
     /// `nativeResolveFiles`: what the user chose for files that went missing or changed, and the
-    /// Needs your choice answers. `stop`, `again` (Use same folder), `folder` (Pick a folder) and
-    /// `recheck` (for changed files). A torrent held before it was added takes only `folder`.
+    /// Needs your choice answers. `stop`, `again` (Use same folder), `folder` (Pick a folder),
+    /// `recheck` (for changed files) and `skip_mismatch` / `replace_mismatch` (files that were there and don't match). A torrent held before it was added takes only `folder`.
     pub fn resolve_files(
         self: &Arc<Self>,
         id: &str,
@@ -1000,6 +1026,70 @@ impl MaglevEngine {
                 self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None))??;
                 self.set_meta_health(&id, None);
             }
+            // The answer to `files_mismatch`: files that were there and match nothing. Skip them leaves them exactly
+            // as they are and downloads the rest; Replace deletes them and downloads them fresh.
+            "skip_mismatch" | "replace_mismatch" => {
+                let mismatch: Vec<u32> = {
+                    let meta = self.meta.lock();
+                    match meta.get(&id).filter(|m| m.health.as_deref() == Some(HEALTH_FILES_MISMATCH)) {
+                        Some(m) => m.mismatch.clone(),
+                        None => return Err(busy("Nothing here is waiting for a choice.")),
+                    }
+                };
+                let set = self.valid_file_set(&h, &mismatch)?;
+                if action == "skip_mismatch" {
+                    let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
+                    let keep: HashSet<usize> = h
+                        .with_metadata(|md| {
+                            md.file_infos
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, fi)| !fi.attrs.padding && only.as_ref().is_none_or(|o| o.contains(i)) && !set.contains(i))
+                                .map(|(i, _)| i)
+                                .collect()
+                        })
+                        .map_err(|_| busy("Wait until the torrent has been checked."))?;
+                    self.run(OP_TIMEOUT, async {
+                        self.session.update_only_files(&h, &keep).await.map_err(|_| {
+                            EngineError::internal("Couldn't skip those files right now. Try again in a moment.")
+                        })
+                    })??;
+                } else {
+                    // The torrent forgets what it held of them and lets go of the files; the old bytes are then deleted
+                    // here, so nothing of the file that matched nothing is left to be mistaken for a download.
+                    let folder = h.output_folder().to_path_buf();
+                    let names: Vec<PathBuf> = h
+                        .with_metadata(|md| {
+                            set.iter().filter_map(|i| md.file_infos.get(*i)).map(|fi| fi.relative_filename.clone()).collect()
+                        })
+                        .map_err(|_| busy("Wait until the torrent has been checked."))?;
+                    self.run(
+                        DELETE_TIMEOUT,
+                        self.with_paused(&id, &h, || -> Result<(), String> {
+                            h.forget_files_data(&set).map_err(|e| format!("{e:#}"))?;
+                            for rel in &names {
+                                match std::fs::remove_file(folder.join(rel)) {
+                                    Ok(()) => {}
+                                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                                    Err(e) => return Err(e.to_string()),
+                                }
+                            }
+                            Ok(())
+                        }),
+                    )??;
+                    self.forget_file_snapshot(&id);
+                }
+                self.meta.lock().update(&id, |m| {
+                    m.health = None;
+                    m.mismatch.clear();
+                    // The planner paused it under this tag; clearing the tag lets it queue again.
+                    if m.paused_by.as_deref() == Some(HEALTH_FILES_MISMATCH) {
+                        m.paused_by = None;
+                        m.queued = true;
+                    }
+                });
+                self.save_meta();
+            }
             _ => {
                 return Err(EngineError::new(
                     ErrorCode::InvalidArgument,
@@ -1078,6 +1168,7 @@ impl MaglevEngine {
             m.pending = Some(next.clone());
             m.health = None;
             m.hold_reason = None;
+            m.existing = None;
             if m.paused_by.as_deref() == Some(HEALTH_FILES_FOREIGN) {
                 m.paused_by = None;
             }

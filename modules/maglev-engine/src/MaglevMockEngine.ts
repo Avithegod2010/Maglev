@@ -1593,6 +1593,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
       for (const [i, v] of [...states]) if (v === 'missing') states.delete(i);
     } else if (action === 'recheck') {
       for (const [i, v] of [...states]) if (v === 'changed') states.delete(i);
+    } else if (action === 'skip_mismatch' || action === 'replace_mismatch') {
+      // The mock never holds a torrent for files that match nothing; the answer just clears the tag.
+      if (m.health !== 'files_mismatch') return fail('INVALID_STATE', 'Nothing here is waiting for a choice.');
     } else {
       return fail('INVALID_ARGUMENT', "That isn't something Maglev can do with these files");
     }

@@ -71,7 +71,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `removeFiles(id, indices)` | `nativeRemoveFiles` | `{freedBytes}`. |
 | `setHealth(id, tag)` | `nativeSetHealth` | `''` clears the tag. |
 | `scanFileHealth()`, `fileHealth(id)` | `nativeScanFileHealth`, `nativeFileHealth` | File states `ok`, `missing`, `changed`. `scanFileHealth` also has Kotlin look at the file of every finished link download (`fileMissing`, below). |
-| `resolveFiles(id, action, indices, dir)` | `nativeResolveFiles` | `action` is `stop`, `again`, `folder` or `recheck`. These are the Needs your choice answers: `again` is Use same folder for deleted files, `folder` is Pick a folder (see Needs your choice below). A `files_foreign` torrent takes only `folder`. |
+| `resolveFiles(id, action, indices, dir)` | `nativeResolveFiles` | `action` is `stop`, `again`, `folder`, `recheck`, `skip_mismatch` or `replace_mismatch`. These are the Needs your choice answers: `again` is Use same folder for deleted files, `folder` is Pick a folder (see Needs your choice below), `skip_mismatch` and `replace_mismatch` answer `files_mismatch` (Skip them leaves the files that match nothing as they are and downloads the rest; Replace deletes them and downloads them again; `indices` is ignored, the engine knows which files). A `files_foreign` torrent takes only `folder`. |
 | `reannounce(id)` | `nativeReannounce` | May fail with `retryAfterSecs`. |
 | `addTrackers(id, urls)`, `removeTracker(id, url)` | `nativeAddTrackers`, `nativeRemoveTracker` | |
 | `exportTorrent(id)` | `nativeExportTorrent` | Kotlin picks the destination path. `shareExportedTorrent(path)` is Kotlin. |
@@ -502,6 +502,10 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 | `moveProgress` | 0 to 1 while `MOVING`, else `null`. |
 | `health` | `null` or a `HealthTag`. |
 | `oldFolder` | `null`, or the folder a Pick a folder answer left files in, while that folder still exists. The torrent page says "The old files are still in <folder>." with Open folder. |
+| `existing` | While a `files_foreign` torrent is held (also in the `addTorrent` answer): what its folder holds, from names and sizes alone, `{files, of, bytes, ofBytes, foreign, longer}`. The "N files already here" sheet reads it. Absent otherwise, and for a hold saved before it existed. |
+| `readyFiles` | `{ready, of}` once the check of files that were already Maglev's has ended: how many are whole, out of the files the torrent downloads. The card says "5 ready · 7 to go" for the first minute. `null` when none were there. |
+| `mismatchFiles` | While `files_mismatch` holds the torrent: indices of the files that were there and match no piece. |
+| `checkingFiles` | While the check of files that were already Maglev's hasn't ended: their indices, for the checking page. Empty otherwise. |
 | `holdReason` | `'longer'` while a `files_foreign` torrent is held because a file of the same name in its folder is bigger than the torrent's file; `null` or absent for an earlier install's files and for every torrent that is not held. The torrent page says a bigger file with that name is there and nothing was changed. |
 | `mainFile` | Largest included file, `null` until metadata. |
 | `resolvingSecs`, `stalledSecs` | How long a magnet has looked for metadata; how long a torrent has waited with no peer. |
@@ -566,7 +570,7 @@ Phone checks for a stream-only sound: SoundCloud Audio only as M4A gives a `.m4a
 |---|---|---|
 | `TorrentState` | `INITIALIZING`, `QUEUED`, `DOWNLOADING`, `SEEDING`, `PAUSED`, `CHECKING`, `ERROR`, `COMPLETED`, `MOVING` | Rust. `scheduler.rs` plans queue, seed limits and rule pauses; `engine.rs` sets `MOVING`. |
 | `PausedBy` | `user`, `seed_limit` (set when the ratio or time limit is reached); rule tags `wifi_only`, `battery`, `charging_only`, `schedule`, `network_unvalidated`, `vpn_required`, `seed_metered`, `fgs_timeout`; health tags | Rust stores it. Kotlin decides the rule tags. |
-| `HealthTag` | `files_missing`, `files_foreign`, `files_changed`, `storage_full`, `storage_unavailable`, `no_peers` | Rust (`file_health.rs`, `storage_guard.rs`, the folder check in `engine.rs`), Kotlin storage health. `files_missing` and `files_foreign` are Needs your choice. |
+| `HealthTag` | `files_missing`, `files_foreign`, `files_mismatch`, `files_changed`, `storage_full`, `storage_unavailable`, `no_peers` | Rust (`file_health.rs`, `storage_guard.rs`, the folder check in `engine.rs`, the gate in `engine/gate.rs`), Kotlin storage health. `files_missing`, `files_foreign` and `files_mismatch` are Needs your choice. `files_mismatch`: files of Maglev's own were in the folder before the add, librqbit's check has ended, and some match no piece while holding data (a file of zeros is not one). Set before anything is written: until the check ends, and while the tag holds, the planner doesn't start the torrent. Model: [`specs/continue-existing-files/`](../specs/continue-existing-files/). |
 | `DownloadState` | `resolving`, `queued`, `downloading`, `paused`, `verifying`, `finished`, `needs_link`, `error` | Rust, `http_dl/machine.rs`: a pure `step(state, event)` with a unit test per transition. A finished download whose file is gone stays `finished` with `fileMissing` (Kotlin). |
 | `EngineStatus.kind` | `starting`, `ready`, `unavailable` | TS bridge. |
 
@@ -628,7 +632,7 @@ Rust picks the code and writes a plain-English `message`. For Rust's torrent and
 | `NETWORK`, any code containing `TRACKER` | Can't reach anyone right now. | Retry |
 | `INTERNAL` and anything else (the fallback) | Something went wrong. | Retry, Recheck |
 
-A torrent that needs your choice (`health` `files_missing` or `files_foreign`) shows the file-health banner (`components/detail/fileHealthMachine.ts`) instead, and its row says "Needs your choice" with a Choose folder button. The dialog (Use same folder for deleted files only, Pick a folder, Cancel) opens only for something the person did on screen: adding the torrent from Add torrent, tapping Resume on its page, opening the torrent or tapping Choose folder. A watch, a feed, a magnet's metadata, a debrid job's Download directly, the scan and the engine starting never open it.
+A torrent that needs your choice (`health` `files_missing`, `files_foreign` or `files_mismatch`) shows the file-health banner (`components/detail/fileHealthMachine.ts`) instead, and its row says "Needs your choice" with a Choose folder button. The dialog (Use same folder for deleted files only, Pick a folder, Cancel) opens only for something the person did on screen: adding the torrent from Add torrent, tapping Resume on its page, opening the torrent or tapping Choose folder. A watch, a feed, a magnet's metadata, a debrid job's Download directly, the scan and the engine starting never open it.
 
 ### Adding a torrent (`app/add-torrent.tsx`, `constants/copy.ts`)
 

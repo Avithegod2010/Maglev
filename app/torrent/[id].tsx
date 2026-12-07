@@ -48,6 +48,9 @@ import {
   type HealthBanner,
 } from '../../components/detail/fileHealthMachine';
 import { addedFrom } from '../../utils/search/addedFrom';
+import { ExistingFilesSheet } from '../../components/detail/ExistingFilesSheet';
+import { CheckingFiles } from '../../components/detail/CheckingFiles';
+import { checkingPage, differSheet, fileLeaf, filesHereSheet, type SheetButtonId } from '../../components/detail/existingFiles';
 import { FileListRow } from '../../components/detail/FileListRow';
 import { PrioritySheet } from '../../components/detail/PrioritySheet';
 import { canResumeAnyway, isHeldByFiles, resumeAnywayLabel, torrentSituation } from '../../components/transfers/model';
@@ -312,15 +315,24 @@ export default function TorrentDetailScreen() {
   // went through.
   const [choiceOpen, setChoiceOpen] = useState(false);
   const choiceAtOpen = useRef<boolean | null>(null);
+  const checkInvite = useRef(false);
   const resumeTriedAt = useRef(0);
   useEffect(() => {
     if (choiceAtOpen.current === null && detail) {
       const h = detail.snapshot.health;
-      choiceAtOpen.current = h === 'files_missing' || h === 'files_foreign';
+      // A torrent opened while it checks files that were already there is mid-add: the question that check may raise
+      // is the answer to what the person just did, so it opens the sheet too.
+      const checking = (detail.snapshot.checkingFiles?.length ?? 0) > 0;
+      choiceAtOpen.current = h === 'files_missing' || h === 'files_foreign' || h === 'files_mismatch' || checking;
+      checkInvite.current = checking;
+    } else if (checkInvite.current && detail && (detail.snapshot.checkingFiles?.length ?? 0) === 0) {
+      // The check ended. Without a question the invitation ends with it, so a later problem doesn't pop a sheet.
+      checkInvite.current = false;
+      if (detail.snapshot.health !== 'files_mismatch') choiceAtOpen.current = false;
     }
   }, [detail]);
   useEffect(() => {
-    if (fh.kind === 'missing' || fh.kind === 'foreign') {
+    if (fh.kind === 'missing' || fh.kind === 'foreign' || fh.kind === 'mismatch') {
       const invited = choiceAtOpen.current === true || Date.now() - resumeTriedAt.current < RESUME_INVITES_CHOICE_MS;
       if (invited) {
         choiceAtOpen.current = false;
@@ -740,6 +752,12 @@ export default function TorrentDetailScreen() {
         case 'recheck':
           sendFh({ type: 'RECHECK' });
           return;
+        case 'skip':
+          sendFh({ type: 'SKIP_MISMATCH' });
+          return;
+        case 'replace':
+          sendFh({ type: 'REPLACE_MISMATCH' });
+          return;
         case 'stopSharing':
           sendFh({ type: 'STOP_SHARING' });
           return;
@@ -899,12 +917,36 @@ export default function TorrentDetailScreen() {
   // File health has its own machine; the storage-gone and looking-for-metadata banners come from the health tag. A health banner replaces the error one.
   const stuckFrom = snap.state === 'INITIALIZING' && snap.resolvingSecs != null && snap.resolvingSecs >= STUCK_MAGNET_SECS ? addedFrom(id ?? '') : undefined;
   const healthBanner: HealthBanner | null =
-    fileHealthBanner(fh, snap.holdReason) ??
+    fileHealthBanner(fh, snap.holdReason, snap.mismatchFiles?.length ?? 0) ??
     healthBannerFor(snap.health) ??
     (stuckFrom ? stuckMagnetBanner({ secs: snap.resolvingSecs, pageUrl: stuckFrom.pageUrl, torrentUrl: stuckFrom.torrentUrl }) : null);
   const healthBusy = fh.kind === 'working' || fh.kind === 'picking';
-  const busyButton = fh.action === 'stop' ? 'stop' : fh.action === 'again' ? 'again' : fh.action === 'folder' ? 'folder' : fh.action === 'recheck' ? 'recheck' : null;
-  const choice = choiceOpen ? folderChoiceDialog(fh, snap.holdReason) : null;
+  const busyButton =
+    fh.action === 'stop' ? 'stop' : fh.action === 'again' ? 'again' : fh.action === 'folder' ? 'folder' : fh.action === 'recheck' ? 'recheck'
+      : fh.action === 'skip_mismatch' ? 'skip' : fh.action === 'replace_mismatch' ? 'replace' : null;
+  // Files that were there and match nothing, or another app's files with their count known: the sheet. Anything else
+  // that needs a choice (deleted files, a bigger file of the same name, a hold from before the counts) keeps the dialog.
+  const mismatchNames = (snap.mismatchFiles ?? []).map((i) => files.find((f) => f.index === i)?.path).filter((p): p is string => !!p).map(fileLeaf);
+  const existingSheet = !choiceOpen
+    ? null
+    : fh.kind === 'mismatch' && mismatchNames.length > 0
+      ? differSheet(mismatchNames)
+      : fh.kind === 'foreign' && snap.holdReason !== 'longer' && snap.existing && snap.existing.files > 0
+        ? filesHereSheet(snap.existing)
+        : null;
+  const choice = choiceOpen && !existingSheet ? folderChoiceDialog(fh, snap.holdReason) : null;
+  const answerSheet = (id: SheetButtonId) => {
+    if (id === 'skip') sendFh({ type: 'SKIP_MISMATCH' });
+    else if (id === 'replace') sendFh({ type: 'REPLACE_MISMATCH' });
+    else if (id === 'newFolder') sendFh({ type: 'PICK_FOLDER' });
+    else if (id === 'notNow') setChoiceOpen(false);
+    // Continue (taking over another app's files) is not offered until that is wired, so it has no case here.
+  };
+  // The checking page, once the files that were already there are known: one row each, then the ones not here.
+  const checkingRows =
+    snap.state === 'CHECKING' && (snap.checkingFiles?.length ?? 0) > 0
+      ? checkingPage(files, snap.checkingFiles ?? [], snap.progressBytes, snap.totalBytes)
+      : null;
   const resolving =
     snap.state === 'INITIALIZING' && snap.resolvingSecs != null ? { peersSeen: snap.peersSeen, secs: snap.resolvingSecs } : null;
   const storageGone = snap.health === 'storage_unavailable' || snap.pausedBy === 'storage_unavailable';
@@ -1040,6 +1082,8 @@ export default function TorrentDetailScreen() {
           }}
         />
       ) : null}
+
+      {checkingRows ? <CheckingFiles page={checkingRows} /> : null}
 
       {ruleResume ? (
         <View style={[styles.block, { gap: spacing.sm }]}>
@@ -1315,6 +1359,14 @@ export default function TorrentDetailScreen() {
           </View>
         </View>
       ) : null}
+
+      <ExistingFilesSheet
+        sheet={existingSheet}
+        onClose={() => setChoiceOpen(false)}
+        onButton={answerSheet}
+        error={fh.error}
+        busy={fh.kind === 'working' || fh.kind === 'picking'}
+      />
 
       <Dialog
         visible={!!choice}

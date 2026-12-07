@@ -145,12 +145,79 @@ async function main() {
   check('no dialog while a picker or a call owns the screen', m.folderChoiceDialog(fPick) === null && m.folderChoiceDialog(working) === null);
   check('the machine has no Use same folder event for foreign files', !/USE_SAME|sameFailed/.test(require('fs').readFileSync(require('path').join(__dirname, '../components/detail/fileHealthMachine.ts'), 'utf8')));
   const page = require('fs').readFileSync(require('path').join(__dirname, '../app/torrent/[id].tsx'), 'utf8');
+  check('the page shows the sheet for files that differ or are another app\'s, and the dialog for the rest', /existingSheet/.test(page) && /differSheet\(mismatchNames\)/.test(page) && /filesHereSheet\(snap\.existing\)/.test(page) && /const choice = choiceOpen && !existingSheet/.test(page));
+  check('a torrent mid-add opens the sheet its check raises', /checkInvite/.test(page) && /checkingFiles/.test(page));
   check('Pick a folder opens the picker at the torrent folder', /\.pickFolder\(detail\?\.snapshot\.outputFolder \?\? null\)/.test(page));
+
+  // Files that were there before the add and match nothing (the check has ended, nothing was written).
+  const mismatch = { kind: 'mismatch', indices: [] };
+  row('idle + files_mismatch needs a choice', idle, { type: 'SYNC', health: 'files_mismatch', missing: [] }, 'mismatch', []);
+  row('mismatch + Skip them calls skip_mismatch', mismatch, { type: 'SKIP_MISMATCH' }, 'working', [{ type: 'call', action: 'skip_mismatch', indices: [], dir: '' }]);
+  row('mismatch + Replace calls replace_mismatch', mismatch, { type: 'REPLACE_MISMATCH' }, 'working', [{ type: 'call', action: 'replace_mismatch', indices: [], dir: '' }]);
+  row('mismatch + New folder opens the picker', mismatch, { type: 'PICK_FOLDER' }, 'picking', [{ type: 'pickFolder' }]);
+  row('mismatch + AGAIN does nothing', mismatch, { type: 'AGAIN' }, 'mismatch', []);
+  const mPick = { kind: 'picking', indices: [], back: 'mismatch', action: 'folder' };
+  row('mismatch picker backed out: the question is back', mPick, { type: 'FOLDER_CANCELLED' }, 'mismatch', []);
+  row('mismatch tag cleared: back to idle', mismatch, { type: 'SYNC', health: null, missing: [] }, 'idle', []);
+  const mErr = step({ kind: 'working', indices: [], back: 'mismatch', action: 'skip_mismatch' }, { type: 'RESULT_ERR', code: 'INVALID_STATE', message: '' });
+  check('a failed answer brings the mismatch question back', mErr.kind === 'mismatch', JSON.stringify(mErr.state));
+  const mb = m.fileHealthBanner(mismatch, null, 2);
+  check('mismatch banner: count and the three answers, Skip them first', mb.title === '2 files are different' && mb.buttons.map((b) => b.label).join('|') === 'Skip them|Replace|New folder' && mb.buttons[0].variant === 'primary', JSON.stringify(mb));
+  check('mismatch banner stays while the picker is open', m.fileHealthBanner(mPick, null, 2) !== null);
+
+  // The "files already here" sheets and the checking page (components/detail/existingFiles.ts).
+  const ex = await import('../components/detail/existingFiles.ts');
+  const labelsOf = (s) => s.buttons.map((b) => b.label).join('|');
+  const GBn = 1024 ** 3;
+  const here = ex.filesHereSheet({ files: 5, bytes: 4.2 * GBn, ofBytes: 21.4 * GBn }, true);
+  check('sheet 1: title, size line, Continue first', here.title === '5 files already here' && here.line.text === '4.2 GB of 21.4 GB' && labelsOf(here) === 'Continue|New folder|Not now' && here.buttons[0].variant === 'primary', JSON.stringify(here));
+  check('sheet 1 says Android will ask for the folder, and that differing files are never changed unasked', /Android will ask you to open this folder/.test(here.details) && /never changed without asking/.test(here.details));
+  check('sheet 1 has no jargon', !/provider|hash|piece|SAF/i.test(JSON.stringify(here)));
+  check('sheet 1: one file is singular', ex.filesHereSheet({ files: 1, bytes: 1, ofBytes: 2 }, true).title === '1 file already here');
+  const noTake = ex.filesHereSheet({ files: 5, bytes: 4.2 * GBn, ofBytes: 21.4 * GBn });
+  check('until files can be taken over, no Continue button leads nowhere', ex.TAKE_OVER_READY === false && labelsOf(noTake) === 'New folder|Not now' && /can't open them/.test(noTake.details), JSON.stringify(noTake));
+  const differ = ex.differSheet(['S01E03.mkv', 'S01E03.srt']);
+  check('sheet 4: names with a cross, Skip them primary, Replace danger, New folder', differ.title === '2 files are different' && differ.rows.length === 2 && differ.rows.every((r) => r.state === 'different') && labelsOf(differ) === 'Skip them|Replace|New folder' && differ.buttons[1].variant === 'danger', JSON.stringify(differ));
+  const many = ex.differSheet(['a', 'b', 'c', 'd', 'e', 'f']);
+  check('sheet 4 lists four names and counts the rest', many.rows.length === 5 && many.rows[4].label === 'and 2 more' && many.title === '6 files are different', JSON.stringify(many.rows));
+  check('sheet 4: one file is singular', ex.differSheet(['a']).title === '1 file is different');
+  const cant = ex.cantUseSheet({ kind: 'space', moreBytes: 3.1 * GBn });
+  check('sheet 5: one reason, New folder first', cant.title === "Can't use these files" && cant.line.text === 'Not enough space · 3.1 GB more' && labelsOf(cant) === 'New folder|Not now', JSON.stringify(cant));
+  check('sheet 5 other reasons', ex.cantUseSheet({ kind: 'access' }).line.text === 'No access to this folder' && ex.cantUseSheet({ kind: 'removed' }).line.text === 'Storage was removed');
+  const fdone = ex.fileDoneSheet({ name: 'report-2026.pdf', bytes: 12.4 * 1024 ** 2, newName: 'report-2026 (2).pdf', sampled: true });
+  check('sheet 6A: Keep file first, samples match', fdone.title === 'Already downloaded' && fdone.line.icon === 'check' && labelsOf(fdone) === 'Keep file|Download again' && /3 samples of it match/.test(fdone.details), JSON.stringify(fdone));
+  const fdone2 = ex.fileDoneSheet({ name: 'r.pdf', bytes: 5, newName: 'r (2).pdf', sampled: false });
+  check('sheet 6A without a range server says it could not check', fdone2.line.icon === 'info' && /couldn't check it/.test(fdone2.details));
+  const fpart = ex.filePartSheet({ haveBytes: 48 * 1024 ** 2, totalBytes: 120 * 1024 ** 2 });
+  check('sheet 6B: bar, Continue first', fpart.title === 'Part already here' && fpart.bar.text === '48.0 MB of 120 MB' && fpart.bar.percent === 40 && labelsOf(fpart) === 'Continue|Start over', JSON.stringify(fpart));
+  const vparts = ex.videoPartsSheet({ kind: 'tracks', picture: 100, sound: 40 });
+  check('sheet 7A: picture done, sound with a bar', vparts.rows[0].state === 'done' && vparts.rows[1].state === 'bar' && vparts.rows[1].percent === 40 && labelsOf(vparts) === 'Continue|Start over');
+  check('sheet 7A stream: one bar of parts', ex.videoPartsSheet({ kind: 'stream', done: 212, total: 530 }).bar.text === '212 of 530 parts');
+  const vother = ex.videoOtherAppSheet({ name: 'Big Buck Bunny.mp4', bytes: 412 * 1024 ** 2, newName: 'Big Buck Bunny (2).mp4' });
+  check('sheet 7B: Download again is the primary', vother.title === 'Same name already here' && labelsOf(vother) === 'Download again|Keep file' && /can't check it/.test(vother.details), JSON.stringify(vother));
+  check('own finished video reads "1080p · 9:56"', ex.videoOwnDoneSheet({ height: 1080, seconds: 596 }).line.text === '1080p · 9:56');
+  const allSheets = JSON.stringify([here, noTake, differ, cant, fdone, fpart, vparts, vother]);
+  check('no sheet says provider, hash, piece or SAF', !/provider|\bhash|piece|\bSAF\b/i.test(allSheets));
+
+  const tfiles = [
+    { index: 0, path: 'S/E01.mkv', length: 100 },
+    { index: 1, path: 'S/E02.mkv', length: 100 },
+    { index: 2, path: 'S/E03.mkv', length: 100 },
+    { index: 3, path: 'S/E04.mkv', length: 100 },
+    { index: 4, path: 'S/E05.mkv', length: 100 },
+  ];
+  const pg = ex.checkingPage(tfiles, [0, 1, 2], 150, 500);
+  check('checking page: passed, in progress, waiting', JSON.stringify(pg.rows.map((r) => r.state)) === '["ready","checking","waiting"]' && pg.rows[1].fraction === 0.5 && pg.notHere === 2, JSON.stringify(pg));
+  check('checking page bar text', pg.bar.text === '150 B of 500 B checked' && pg.bar.fraction === 0.3, pg.bar.text);
+  check('checking page names are the last path part', pg.rows[0].name === 'E01.mkv');
+  const pg2 = ex.checkingPage(tfiles, [0, 1], 500, 500, [1]);
+  check('checking page: a file with a different verdict shows a cross', pg2.rows[1].state === 'different' && pg2.rows[0].state === 'ready');
 
   // State labels
   const labels = {
     files_missing: 'Needs your choice',
     files_foreign: 'Needs your choice',
+    files_mismatch: 'Needs your choice',
     files_changed: 'Files changed',
     storage_full: 'Storage full',
     storage_unavailable: 'SD card removed',

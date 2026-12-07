@@ -3,22 +3,22 @@
 // Pure: no React, no IO. The detail screen runs the effects.
 // Anything not in the transition table is a no-op.
 
-import { banners, longerFileCopy } from '../../constants/copy.ts';
+import { banners, existingFilesCopy, longerFileCopy } from '../../constants/copy.ts';
 
-export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck';
+export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck' | 'skip_mismatch' | 'replace_mismatch';
 
 /**
- * `missing` and `foreign` are Needs your choice: files deleted outside Maglev, or files from an earlier install in the
- * torrent's folder. `picking` is Android's folder picker over the app, `working` an engine call.
+ * `missing`, `foreign` and `mismatch` are Needs your choice: files deleted outside Maglev, files from an earlier install in
+ * the torrent's folder, or files that were already there and match nothing in the torrent. `picking` is Android's folder picker over the app, `working` an engine call.
  */
-export type FileHealthKind = 'idle' | 'missing' | 'foreign' | 'changed' | 'picking' | 'working' | 'kept';
+export type FileHealthKind = 'idle' | 'missing' | 'foreign' | 'mismatch' | 'changed' | 'picking' | 'working' | 'kept';
 
 export interface FileHealthState {
   kind: FileHealthKind;
   /** Missing file indices while `missing`, `picking` or `working` on a missing set. */
   indices: number[];
   /** The banner state to return to when a pick is cancelled or a call fails. */
-  back?: 'missing' | 'changed' | 'foreign';
+  back?: 'missing' | 'changed' | 'foreign' | 'mismatch';
   error?: string;
   /** Shown on the busy button while `working`. */
   action?: ResolveAction;
@@ -34,6 +34,9 @@ export type FileHealthEvent =
   | { type: 'FOLDER_CANCELLED' }
   | { type: 'PICK_FAILED' }
   | { type: 'RECHECK' }
+  /** Files that were there and match nothing: leave them as they are, or delete them and download them again. */
+  | { type: 'SKIP_MISMATCH' }
+  | { type: 'REPLACE_MISMATCH' }
   | { type: 'STOP_SHARING' }
   | { type: 'RESULT_OK' }
   | { type: 'RESULT_ERR'; code: string; message: string };
@@ -87,6 +90,11 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
       if (state.kind === 'foreign') return same;
       return { state: { kind: 'foreign', indices: [] }, effects: [] };
     }
+    // Files of Maglev's own that were there and match nothing: the check has ended, nothing was written.
+    if (event.health === 'files_mismatch') {
+      if (state.kind === 'mismatch') return same;
+      return { state: { kind: 'mismatch', indices: [] }, effects: [] };
+    }
     if (event.health === 'files_changed') {
       if (state.kind === 'changed' || state.kind === 'kept') return same;
       return { state: { kind: 'changed', indices: [] }, effects: [] };
@@ -121,6 +129,23 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
       }
       return same;
     }
+    case 'mismatch': {
+      if (event.type === 'SKIP_MISMATCH' || event.type === 'REPLACE_MISMATCH') {
+        const action: ResolveAction = event.type === 'SKIP_MISMATCH' ? 'skip_mismatch' : 'replace_mismatch';
+        return {
+          state: { kind: 'working', indices: [], back: 'mismatch', action },
+          effects: [{ type: 'call', action, indices: [], dir: '' }],
+        };
+      }
+      // New folder: the same picker as for any held torrent; the engine adds the torrent there and checks it again.
+      if (event.type === 'PICK_FOLDER') {
+        return {
+          state: { kind: 'picking', indices: [], back: 'mismatch', action: 'folder' },
+          effects: [{ type: 'pickFolder' }],
+        };
+      }
+      return same;
+    }
     case 'changed': {
       if (event.type === 'RECHECK') {
         return {
@@ -133,7 +158,7 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
       return same;
     }
     case 'picking': {
-      const back = state.back === 'foreign' ? 'foreign' : 'missing';
+      const back = state.back === 'foreign' ? 'foreign' : state.back === 'mismatch' ? 'mismatch' : 'missing';
       if (event.type === 'FOLDER_PICKED') {
         return {
           state: { ...state, kind: 'working', back, action: 'folder' },
@@ -170,6 +195,8 @@ export type BannerButtonId =
   | 'again'
   | 'folder'
   | 'recheck'
+  | 'skip'
+  | 'replace'
   | 'stopSharing'
   | 'freeSpace'
   | 'move'
@@ -207,7 +234,18 @@ const MISSING_TITLE = 'Some files were deleted outside Maglev.';
 export type HoldReason = 'longer' | null | undefined;
 
 /** The file-health banner for the machine's state, or null when none shows. */
-export function fileHealthBanner(state: FileHealthState, holdReason?: HoldReason): HealthBanner | null {
+export function fileHealthBanner(state: FileHealthState, holdReason?: HoldReason, mismatchCount = 0): HealthBanner | null {
+  if (state.kind === 'mismatch' || ((state.kind === 'picking' || state.kind === 'working') && state.back === 'mismatch')) {
+    return {
+      tone: 'warning',
+      title: existingFilesCopy.differ.title(Math.max(1, mismatchCount)),
+      buttons: [
+        { id: 'skip', label: existingFilesCopy.buttons.skip, variant: 'primary' },
+        { id: 'replace', label: existingFilesCopy.buttons.replace, variant: 'secondary' },
+        { id: 'folder', label: existingFilesCopy.buttons.newFolder, variant: 'secondary' },
+      ],
+    };
+  }
   if (state.kind === 'foreign' || ((state.kind === 'picking' || state.kind === 'working') && state.back === 'foreign')) {
     return { tone: 'warning', title: holdReason === 'longer' ? longerFileCopy.title : FOREIGN_TITLE, buttons: FOREIGN_BUTTONS };
   }
@@ -310,6 +348,7 @@ export function healthLabel(tag: string | null | undefined): string | undefined 
   switch (tag) {
     case 'files_missing':
     case 'files_foreign':
+    case 'files_mismatch':
       return 'Needs your choice';
     case 'files_changed':
       return 'Files changed';

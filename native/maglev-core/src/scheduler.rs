@@ -5,7 +5,7 @@
 //! unit tested on its own.
 //!
 //! Vocabulary for `paused_by`: `"user"`, `"seed_limit"`, or any other string, which is treated as a governance tag
-//! (`"wifi_only"`, `"battery"`, `"charging_only"`). The health tags (`"files_missing"`, `"files_foreign"`, `"files_changed"`,
+//! (`"wifi_only"`, `"battery"`, `"charging_only"`). The health tags (`"files_missing"`, `"files_foreign"`, `"files_mismatch"`, `"files_changed"`,
 //! `"storage_full"`, `"storage_unavailable"`, `"no_peers"`) are governance tags too, set by a torrent's own `health`
 //! field.
 
@@ -55,9 +55,13 @@ pub const HEALTH_NO_PEERS: &str = "no_peers";
 /// The torrent's folder holds its files from an earlier install, which this install can't open for writing
 /// (Android 11+). The torrent waits for the user's choice and is never added to the session meanwhile.
 pub const HEALTH_FILES_FOREIGN: &str = "files_foreign";
-pub const HEALTH_TAGS: [&str; 6] = [
+/// Files of Maglev's own were in the torrent's folder before the add, and some of them match nothing in the torrent.
+/// Set after librqbit's check, before anything is written; the torrent waits for Skip them or Replace.
+pub const HEALTH_FILES_MISMATCH: &str = "files_mismatch";
+pub const HEALTH_TAGS: [&str; 7] = [
     HEALTH_FILES_MISSING,
     HEALTH_FILES_FOREIGN,
+    HEALTH_FILES_MISMATCH,
     HEALTH_FILES_CHANGED,
     HEALTH_STORAGE_FULL,
     HEALTH_STORAGE_UNAVAILABLE,

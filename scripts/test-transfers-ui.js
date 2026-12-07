@@ -66,7 +66,14 @@ async function main() {
   s = model.torrentStatus(torrent({ state: 'ERROR', error: { code: 'DISK_FULL', message: 'engine text that must not show' } }), '—');
   check('error: words from the code, percent, amount, danger', left(s) === 'Storage full · 34%' && s.value === '412 MB of 1.2 GB' && s.tone === 'danger', JSON.stringify(s));
   s = model.torrentStatus(torrent({ state: 'CHECKING', progressPercent: 40 }), '—');
-  check('checking files: no ellipsis, percent, size', left(s) === 'Checking files · 40%' && s.value === '1.2 GB', JSON.stringify(s));
+  check('checking: no ellipsis, percent, amount read so far', left(s) === 'Checking · 40%' && s.value === '412 MB of 1.2 GB', JSON.stringify(s));
+  // Files that were already there: "5 ready · 7 to go" for the first minute of downloading, then the usual lead.
+  const readyRow = { state: 'DOWNLOADING', downloadSpeedBytes: 8_000_000, etaSeconds: 120, progressPercent: 23, readyFiles: { ready: 5, of: 12 }, activeSecs: 20 };
+  s = model.torrentStatus(torrent(readyRow), '2m');
+  check('5 ready · 7 to go leads the first minute', left(s).startsWith('5 ready · 7 to go'), JSON.stringify(s));
+  s = model.torrentStatus(torrent({ ...readyRow, activeSecs: 61 }), '2m');
+  check('after a minute the usual lead is back', left(s).startsWith('2m left'), JSON.stringify(s));
+  check('no ready phrase when none were ready or all are', model.readyLead({ readyFiles: { ready: 0, of: 12 }, activeSecs: 1 }) === null && model.readyLead({ readyFiles: { ready: 12, of: 12 }, activeSecs: 1 }) === null && model.readyLead({ readyFiles: null }) === null);
   s = model.torrentStatus(torrent({ state: 'MOVING', moveProgress: 0.4 }), '—');
   check('moving files: no ellipsis, percent, size', left(s) === 'Moving files · 40%' && s.value === '1.2 GB', JSON.stringify(s));
   s = model.torrentStatus(torrent({ state: 'INITIALIZING', totalSizeBytes: 0, downloadedBytes: 0 }), '—');
