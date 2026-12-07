@@ -7,6 +7,8 @@
 -keep class com.maglev.engine.MaglevEngineModule { *; }
 -keep class com.maglev.engine.service.MaglevTorrentService { *; }
 -keep class com.maglev.engine.storage.MaglevFileProvider { *; }
+# Rust calls open(String) and delete(String) on this by name during a take-over.
+-keep class com.maglev.engine.storage.Takeover$Io { *; }
 
 # Video sites (youtubedl-android). commons-compress registers its zip extra-field classes by
 # reflection in a static block (ExtraFieldUtils.register -> newInstance); R8 sees no direct use,

@@ -102,6 +102,8 @@ export interface TorrentTelemetry {
   webSeeds?: number;
   /** Files that were there before the add and read as right after the check, out of the files it downloads. Null when none were there. */
   readyFiles?: { ready: number; of: number } | null;
+  /** True while another app's files are being taken over: the card's button is Cancel. */
+  takingOver?: boolean;
   /** Seconds a magnet has been looking for its metadata, null once it has it. */
   resolvingSecs?: number | null;
   /** Seconds spent downloading (not paused, queued, waiting, checking or seeding). 0 for items from before 0.26: show "—". */
@@ -341,6 +343,20 @@ export interface ErrorDetails {
   source?: SignInSource;
 }
 
+/** Why a take-over of another app's files stopped. `moreBytes` is set for `space`. */
+export interface TakeOverFailed {
+  reason: 'space' | 'access' | 'removed';
+  moreBytes: number;
+}
+
+/** What Continue answered: the picker is needed first, or the copy has started. */
+export interface TakeOverStart {
+  needsFolder: boolean;
+  wrongFolder?: boolean;
+  folder?: string;
+  pickAt?: string;
+}
+
 export type EngineResult<T = object> =
   | ({ ok: true } & T)
   | {
@@ -479,6 +495,12 @@ export interface Snapshot {
   mismatchFiles?: number[];
   /** While the check of files that were already there hasn't ended: their indices. Empty otherwise. */
   checkingFiles?: number[];
+  /** True while another app's files are being taken over (Continue): a check the card and page offer Cancel for. */
+  takingOver?: boolean;
+  /** With `files_foreign`: why the last Continue stopped, for the "Can't use these files" sheet. Null or absent otherwise. */
+  takeOverFailed?: TakeOverFailed | null;
+  /** Names Maglev's copies were saved under because a file came back at their own name during Continue. Empty or absent otherwise. */
+  keptAside?: string[];
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */
@@ -1280,6 +1302,17 @@ export interface MaglevEngineApi {
    * (moving or checking).
    */
   resolveFiles(id: string, action: ResolveFilesAction, indices: number[], dir: string): Promise<EngineResult>;
+  /**
+   * Continue for a torrent held for another app's files: takes them over through a folder Maglev may read and write.
+   * `treeUri` is the folder the picker just gave, or null to use one allowed before. `needsFolder` asks for the picker at
+   * `pickAt`; with `wrongFolder` the picked folder doesn't hold `folder`. Otherwise the copy runs in the background and
+   * the torrent shows as checking (`takingOver`).
+   */
+  takeOverFiles(id: string, treeUri: string | null): Promise<EngineResult<TakeOverStart>>;
+  /** Continue for another app's shorter file under a download's name: the same folder answers as `takeOverFiles`; the copy runs before it answers. */
+  takeOverDownload(id: string, folder: string, treeUri: string | null): Promise<EngineResult<TakeOverStart>>;
+  /** Cancel for a take-over in progress: the copy in flight is dropped and the torrent waits again. */
+  cancelTakeOver(id: string): Promise<EngineResult>;
   /** Only while DOWNLOADING or SEEDING. Rate limited to once per 60 s per torrent. */
   reannounce(id: string): Promise<EngineResult<{ retryAfterSecs?: number }>>;
   /**

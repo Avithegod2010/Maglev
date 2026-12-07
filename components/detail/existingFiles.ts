@@ -12,7 +12,7 @@ import { formatBytes } from '../../constants/format.ts';
  * through the folder the person allowed. While false the sheet offers a new folder only and says why, so no button
  * leads nowhere.
  */
-export const TAKE_OVER_READY = false;
+export const TAKE_OVER_READY = true;
 
 export type SheetButtonId = 'continue' | 'newFolder' | 'notNow' | 'skip' | 'replace' | 'keep' | 'again' | 'startOver';
 
@@ -65,13 +65,15 @@ export function filesHereSheet(
 }
 
 /** Files that were there and match nothing: Skip them keeps them as they are, Replace downloads them again over them. */
-export function differSheet(names: readonly string[], listed = 4): ExistingSheet {
+export function differSheet(names: readonly string[], listed = 4, keptAside: readonly string[] = []): ExistingSheet {
   const shown = names.slice(0, listed);
   const rows: SheetRow[] = shown.map((label) => ({ label, state: 'different' }));
   const left = names.length - shown.length;
   if (left > 0) rows.push({ label: copy.differ.more(left), state: 'different' });
   return {
     title: copy.differ.title(names.length),
+    // Another app made a file again where Maglev had just taken one over: Maglev's copy went beside it, and this says where.
+    line: keptAside.length > 0 ? { icon: 'info', text: copy.differ.keptAside(keptAside.join(', ')) } : undefined,
     rows,
     buttons: [b('skip', 'primary'), b('replace', 'danger'), b('newFolder', 'secondary')],
   };

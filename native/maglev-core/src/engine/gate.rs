@@ -84,9 +84,12 @@ impl MaglevEngine {
                 }
                 m.gate.clear();
                 m.ready = Some(ReadyFiles { ready: verdict.ready, of });
-                if !verdict.mismatch.is_empty() {
+                // Joined with another app's files a take-over left (set at the add), so one answer covers both.
+                m.mismatch.extend(verdict.mismatch.iter().copied());
+                m.mismatch.sort_unstable();
+                m.mismatch.dedup();
+                if !m.mismatch.is_empty() {
                     m.health = Some(HEALTH_FILES_MISMATCH.to_string());
-                    m.mismatch = verdict.mismatch.clone();
                     m.queued = false;
                 }
             });

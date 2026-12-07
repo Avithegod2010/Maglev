@@ -80,6 +80,13 @@ pub struct Snapshot {
     pub mismatch_files: Vec<u32>,
     /// While the check of files that were already there hasn't ended: their indices, so the page can list them.
     pub checking_files: Vec<u32>,
+    /// True while another app's files are being taken over (Continue): the card offers Cancel.
+    pub taking_over: bool,
+    /// Why the last take-over stopped, while the torrent waits again: the "Can't use these files" sheet.
+    pub take_over_failed: Option<crate::takeover::TakeoverFailed>,
+    /// Names Maglev's copies were saved under because a file came back at their own name during a take-over: the
+    /// question about that file says so.
+    pub kept_aside: Vec<String>,
     /// True when some of its files were already on disk when it was added, false when none were, null until that
     /// is known. Removing a batch's add with its files is safe only on false: the files were all written since.
     pub files_were_there: Option<bool>,
@@ -236,6 +243,10 @@ pub struct AddOptions {
     /// set by the engine for a held torrent whose folder the user chose.
     #[serde(skip)]
     pub folder_exact: bool,
+    /// Files of another app's that a take-over left in the folder because nothing in them matched: kept out of the
+    /// torrent and asked about. Never read from JSON.
+    #[serde(skip)]
+    pub foreign_left: Vec<u32>,
 }
 
 /// Folder name used under a custom output folder, so two multi-file torrents never mix files.
