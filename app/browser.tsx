@@ -300,6 +300,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   }, [foundAll, dismissed, scanUrl, scanTitle]);
   const [trayOpen, setTrayOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<any>(null);
   const bookmarks = useBookmarks();
   const [bookmarkEditOpen, setBookmarkEditOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -1390,6 +1391,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               </View>
             </Pressable>
             <Pressable
+              ref={menuRef}
               onPress={() => setMenuOpen(true)}
               accessibilityRole="button"
               accessibilityLabel="More"
@@ -1659,7 +1661,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       />
       <PopupCard prompt={prompt} onAllowOnce={popupOpen} onBlock={popupBlock} onAlwaysAllow={popupAlways} onDismiss={popupDismiss} />
 
-      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={hasPage ? historyCopy.menuTitlePage : historyCopy.menuTitleBlank} hideTitle>
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={hasPage ? historyCopy.menuTitlePage : historyCopy.menuTitleBlank} hideTitle returnFocusRef={menuRef}>
         <IconActionRow
           actions={[
             {

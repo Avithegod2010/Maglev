@@ -19,6 +19,7 @@ function check(name, cond) {
 const sheet = strip(read('components/ui/Sheet.tsx'));
 const search = strip(read('app/(tabs)/search.tsx'));
 const transfers = read('app/(tabs)/index.tsx');
+const browser = read('app/browser.tsx');
 const iconButton = strip(read('components/ui/IconButton.tsx'));
 const tabs = strip(read('components/tabs/TabsSection.tsx'));
 const detail = strip(read('app/torrent/[id].tsx'));
@@ -37,6 +38,7 @@ check('Sheet moves focus to its title', /ref=\{titleRef\}/.test(sheet));
 check('Sort sheet returns focus to its button', /returnFocusRef=\{sortBtnRef\}/.test(search));
 check('IconButton can hand its pressable back for focus return', /pressableRef\?: React\.Ref/.test(iconButton) && /pressableRef=\{pressableRef\}/.test(iconButton));
 check('Transfers More sheet returns focus to its button', /returnFocusRef=\{moreRef\}/.test(transfers) && /pressableRef=\{moreRef\}/.test(transfers));
+check('Browser More sheet returns focus to its button', /returnFocusRef=\{menuRef\}/.test(browser) && /ref=\{menuRef\}[\s\S]{0,200}accessibilityLabel="More"/.test(browser));
 
 console.log('Search announcements');
 check('announces Removed', /`Removed \$\{text\}`/.test(search));
