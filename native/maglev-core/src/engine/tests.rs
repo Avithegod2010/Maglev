@@ -1102,6 +1102,33 @@ fn continue_takes_over_matching_files_and_leaves_the_rest_for_the_question() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// Every file of another app's differs from the torrent's: nothing is Maglev's to check, so the question is asked at
+// once and the torrent never shows as finished with nothing selected. The files stay as they were.
+#[test]
+fn continue_with_no_matching_file_asks_and_never_finishes_with_nothing_selected() {
+    let a = vec![8u8; 16_384];
+    let b = vec![9u8; 16_384];
+    let (engine, base, id, dir) = add_over_foreign("take-over-none", &[("a.bin", a.clone()), ("b.bin", b.clone())]);
+    let end = engine.take_over(&id, &mut PathIo).unwrap();
+    assert_eq!(end, TakeoverEnd::Done { taken: 0, different: 2 });
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    wait_added(&engine, hash).expect("added after the take-over");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let _ = engine.run(OP_TIMEOUT, engine.tick());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let m = engine.meta.lock().get(&id).cloned().unwrap();
+    assert_eq!(m.health.as_deref(), Some(HEALTH_FILES_MISMATCH), "the question is kept");
+    assert_eq!(m.mismatch, vec![0, 1]);
+    let h = engine.find(hash).unwrap();
+    assert!(!is_running(rq_state(&h.stats())), "not started, not finished");
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), a, "byte for byte as it was");
+    assert_eq!(std::fs::read(dir.join("b.bin")).unwrap(), b, "byte for byte as it was");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // Another app makes a file again at a name right after Maglev deleted its original there, and a later file can't be
 // deleted, so the run stops. Maglev's copy (the only one of the deleted file) is put beside the new file, and Continue
 // again never writes over it.

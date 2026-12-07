@@ -769,7 +769,12 @@ impl MaglevEngine {
                     meta.update(&id, |m| {
                         m.pending = None;
                         m.resolving_since_ms = None;
-                        m.health = None;
+                        // `add_resolved` may just have asked about files a take-over found different (nothing of
+                        // Maglev's left to check): that question must survive, or the torrent would count as done
+                        // with nothing selected.
+                        if m.health.as_deref() != Some(HEALTH_FILES_MISMATCH) {
+                            m.health = None;
+                        }
                         // A folder the user picked for a held torrent isn't sorted again; the type folder
                         // recorded when it was held stays, so the copy to a storage folder still uses it.
                         if !pending.folder_exact {
