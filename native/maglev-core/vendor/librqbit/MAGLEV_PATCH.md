@@ -250,9 +250,10 @@ starts (`engine.rs`, `lost_while_closed`) and asks the user instead.
   sets `paused = true` and `keep_missing_files = true` on the `AddTorrentOptions` of each torrent in the set.
 - `src/session.rs` `AddTorrentOptions::keep_missing_files: bool` (`#[serde(skip)]`, so not persisted), copied into the new
   `ManagedTorrentOptions::keep_missing_files` (`src/torrent_state/mod.rs`) in `add_torrent`.
-- `src/storage/filesystem/fs.rs` `FilesystemStorage::init`: with the flag, an included file that does not exist gets `OpenedFile::new_lazy`
+- `src/storage/filesystem/fs.rs` `FilesystemStorage::init`: with the flag, an included non-empty file that does not exist gets `OpenedFile::new_lazy`
   (hunk 25) instead of being created. The initial check reads it as missing pieces, `ensure_file_length` logs a warning for it (it never
   creates), and its first write creates it, which only happens after the user's choice, because the torrent stays paused until then.
+  An empty file is still created: it has no pieces, so no write would ever create it, and the copy out of a staging folder needs it.
 
 A torrent re-added by Maglev (Recheck, Move, Pick a folder) goes through `add_torrent` without the flag and creates its files as before.
 
