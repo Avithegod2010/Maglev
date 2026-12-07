@@ -87,6 +87,11 @@ object AutoRetry {
         if (n == 0) prefs(c).edit().remove(ROUNDS_PREFIX + id).apply() else prefs(c).edit().putInt(ROUNDS_PREFIX + id, n).apply()
     }
 
+    /** Stop Maglev: no retry may wake the app later and start a download the user just stopped. */
+    fun cancelAll(c: Context) {
+        scheduled.toList().forEach { cancel(c, it) }
+    }
+
     /** The user retried by hand, so the count starts again. */
     fun reset(c: Context, id: String) {
         setRounds(c, id, 0)
