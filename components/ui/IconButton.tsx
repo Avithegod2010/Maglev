@@ -20,6 +20,8 @@ export interface IconButtonProps {
   /** In use (e.g. a filter is applied): the icon turns accent and grows. No box behind it. */
   selected?: boolean;
   testID?: string;
+  /** The pressable itself, so a sheet or dialog it opened can give TalkBack focus back to it. */
+  pressableRef?: React.Ref<any>;
 }
 
 /**
@@ -41,6 +43,7 @@ export function IconButton({
   disabled = false,
   selected,
   testID,
+  pressableRef,
 }: IconButtonProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -63,6 +66,7 @@ export function IconButton({
       }}
       disabled={disabled}
       testID={testID}
+      pressableRef={pressableRef}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled, selected }}
