@@ -67,6 +67,30 @@ check('entry exists with the visible title', !!entry);
 check('entry keywords: logs, debug, bug report, diagnostics, support',
   !!entry && ['logs', 'debug', 'bug report', 'diagnostics', 'support'].every((k) => entry[0].includes(`"${k}"`)));
 
+console.log('Debug actions (pull request builds)');
+const dbg = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/debug/';
+const actionsKt = read(dbg + 'DebugActions.kt');
+const receiverKt = read(dbg + 'DebugActionReceiver.kt');
+const debugModuleKt = read(dbg + 'MaglevDebugModule.kt');
+const actionsTs = read('utils/debug/debugActions.ts');
+const catalog = [...actionsKt.matchAll(/Entry\("(\w+)", "[^"]*", "(app|native)"/g)].map((m) => ({ name: m[1], runsIn: m[2] }));
+const appNames = catalog.filter((e) => e.runsIn === 'app').map((e) => e.name).sort();
+const tsNames = ((/APP_ACTIONS = \[([^\]]*)\]/.exec(actionsTs) || [])[1] || '').match(/\w+/g) || [];
+check('the catalog lists the first set of actions', ['open', 'add_link', 'add_links', 'add_torrent', 'share_text', 'set_setting', 'transfer', 'undo', 'stop_maglev', 'sheet', 'press', 'back', 'list_actions'].every((n) => catalog.some((e) => e.name === n)));
+check('every app action in the catalog has a JS handler, and no handler is missing from the catalog', JSON.stringify([...tsNames].sort()) === JSON.stringify(appNames));
+check('receiver checks its action name and PrDebugHooks.enabled', /intent\.action != DebugActions\.ACTION/.test(receiverKt) && /!PrDebugHooks\.enabled\(context\)/.test(receiverKt));
+check('the app side answers only in a build with hooks', /PrDebugHooks\.enabled\(it\)\) DebugActions\.finishFromApp/.test(debugModuleKt) && /ready && \(context\?\.let \{ PrDebugHooks\.enabled\(it\) \}/.test(debugModuleKt));
+check('an app action with no app running says so in its answer file', /app_not_ready/.test(actionsKt) && /app_no_answer/.test(actionsKt) && /action-\$id\.json/.test(actionsKt));
+check('answers are cleaned like the dump', /DebugLogRedactor\.redact\(o\.toString\(2\), secrets\)/.test(actionsKt));
+check('debug module stays far below the 30-entry method limit', (debugModuleKt.match(/^\s{8}(Function|AsyncFunction|Events|OnCreate|OnDestroy|Name)\b/gm) || []).length < 30);
+check('plugin adds both receivers behind the DUMP permission and removes both at level 0', /DEBUG_RECEIVERS/.test(read('plugins/withPrBuild.js')) && /android\.permission\.DUMP/.test(read('plugins/withPrBuild.js')));
+const ciText = read('.github/workflows/ci.yml');
+check('CI fails a release APK that has the action receiver or its action name', /HAS_ACTIONS" = "\$WANT_RECEIVER"/.test(ciText) && /HAS_ACTION_NAME" = "\$WANT_RECEIVER"/.test(ciText));
+check('JS handler reads no cookies, tokens or history', !/cookie|history|getToken|signIn/i.test(actionsTs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/SECRET_KEY = [^\n]*/, '')));
+check('Button and MorphButton report to the debug registry', /useDebugButton\(label/.test(read('components/ui/Button.tsx')) && /useDebugButton\(label/.test(read('components/ui/MorphButton.tsx')));
+check('Sheet, Dialog and FloatingSheet mark their buttons as overlay buttons', ['components/ui/Sheet.tsx', 'components/ui/Dialog.tsx', 'components/browser/FloatingSheet.tsx'].every((f) => /OverlayScope\.Provider value>/.test(read(f))));
+check('the root layout mounts the action host', /<DebugActionHost \/>/.test(read('app/_layout.tsx')));
+
 if (failed) {
   console.error(`\n${failed} check(s) failed`);
   process.exit(1);

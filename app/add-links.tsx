@@ -21,6 +21,7 @@ import { PixelIcon, type PixelIconName } from '../components/PixelIcon';
 import { Checkbox } from '../components/detail/Checkbox';
 import { MAX_LINKS, MAX_TEXT_BYTES, buildQueueEntries, extractLinks, isSafeShareId, matchTransfers, type FoundKind, type FoundLink } from '../utils/linkBatch';
 import { takeLinkBatch } from '../utils/linkBatchHandoff';
+import { useDebugControls } from '../utils/debug/debugControls';
 
 type Filter = 'all' | 'ticked' | 'notTicked';
 
@@ -312,6 +313,18 @@ export default function AddLinksScreen() {
     },
     [tickedNow, toggle, styles, colors.textMuted],
   );
+
+  // The debug actions (pull request builds only) drive this screen through its own setters and its own Add.
+  useDebugControls('add-links', {
+    ready: links !== null,
+    count: links?.length ?? 0,
+    pickedCount: pickedRows.length,
+    adding,
+    failure: addError,
+    setQuality: (q: PlaylistQuality) => setQuality(q),
+    setPaused: (p: boolean) => setPaused(p),
+    add: () => void add(),
+  });
 
   if (links === null) return <Screen title={C.title} onBack={close} />;
   if (!links.length) {

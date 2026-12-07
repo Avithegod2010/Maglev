@@ -10,8 +10,9 @@
 // suffix. Two apps with different ids keep separate data, settings, notification channels and background work.
 //
 // Pull request builds also get debugging hooks, written into the manifest here and nowhere else, so the released app has
-// none of them: a marker (com.maglev.engine.PR_DEBUG_HOOKS) that turns on WebView inspection at startup, and a receiver
-// only the shell can call (android.permission.DUMP) that writes the app's state to a file.
+// none of them: a marker (com.maglev.engine.PR_DEBUG_HOOKS) that turns on WebView inspection at startup, and two receivers
+// only the shell can call (android.permission.DUMP): one writes the app's state to a file, the other does an action (add a
+// link, press Undo) and writes its answer to a file.
 //
 // How many hooks a pull request build carries is its debug level, MAGLEV_DEBUG_LEVEL at prebuild (CI sets it from the
 // pull request's labels): 0 none, 1 the marker and receiver (the default), 2 also the screen and open sheets in the
@@ -36,6 +37,13 @@ const HOOKS_META = 'com.maglev.engine.PR_DEBUG_HOOKS';
 const LEVEL_META = 'com.maglev.engine.PR_DEBUG_LEVEL';
 const DUMP_RECEIVER = 'com.maglev.engine.debug.DebugDumpReceiver';
 const DUMP_ACTION = 'com.maglev.pr.DEBUG_DUMP';
+const ACTION_RECEIVER = 'com.maglev.engine.debug.DebugActionReceiver';
+const DEBUG_ACTION = 'com.maglev.pr.DEBUG_ACTION';
+/** Every debug receiver: [class, broadcast action]. They share one gate, so they are added and removed together. */
+const DEBUG_RECEIVERS = [
+  [DUMP_RECEIVER, DUMP_ACTION],
+  [ACTION_RECEIVER, DEBUG_ACTION],
+];
 
 /** True when this prebuild is a pull request or branch build. */
 function isPrBuild(env = process.env) {
@@ -62,7 +70,7 @@ function applyPrSuffix(src) {
 }
 
 /**
- * Pure transform: add the debug marker and the shell-only dump receiver to a parsed AndroidManifest. Idempotent.
+ * Pure transform: add the debug marker and the shell-only dump and action receivers to a parsed AndroidManifest. Idempotent.
  * Exported with android:permission=DUMP, which apps cannot hold but the shell does, so only adb can send the broadcast.
  * Level 0 adds nothing (and removes what an earlier run added); level 1 is the marker and the receiver; level 2 adds the
  * level meta-data on top.
@@ -71,18 +79,20 @@ function applyPrDebugHooks(manifest, level = 1) {
   const app = manifest.manifest && manifest.manifest.application && manifest.manifest.application[0];
   if (!app) throw new Error('withPrBuild: no <application> in AndroidManifest.xml');
   app['meta-data'] = (app['meta-data'] || []).filter((m) => m.$['android:name'] !== HOOKS_META && m.$['android:name'] !== LEVEL_META);
-  app.receiver = (app.receiver || []).filter((r) => r.$['android:name'] !== DUMP_RECEIVER);
+  app.receiver = (app.receiver || []).filter((r) => !DEBUG_RECEIVERS.some(([name]) => name === r.$['android:name']));
   if (level < 1) return manifest;
   app['meta-data'].push({ $: { 'android:name': HOOKS_META, 'android:value': 'true' } });
   if (level >= 2) app['meta-data'].push({ $: { 'android:name': LEVEL_META, 'android:value': '2' } });
-  app.receiver.push({
-    $: {
-      'android:name': DUMP_RECEIVER,
-      'android:exported': 'true',
-      'android:permission': 'android.permission.DUMP',
-    },
-    'intent-filter': [{ action: [{ $: { 'android:name': DUMP_ACTION } }] }],
-  });
+  for (const [name, action] of DEBUG_RECEIVERS) {
+    app.receiver.push({
+      $: {
+        'android:name': name,
+        'android:exported': 'true',
+        'android:permission': 'android.permission.DUMP',
+      },
+      'intent-filter': [{ action: [{ $: { 'android:name': action } }] }],
+    });
+  }
   return manifest;
 }
 

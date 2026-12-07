@@ -6,6 +6,7 @@ import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 import { ExperimentalTag } from './ExperimentalTag';
 import { FocusAnchor, rowKey } from '../settings/settingsFocus';
+import { useDebugButton } from '../../utils/debug/debugControls';
 
 export interface ListRowProps {
   title: string;
@@ -62,6 +63,7 @@ function ListRowBody({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const tint = destructive ? colors.danger : colors.text;
+  useDebugButton(title, disabled ? undefined : onPress);
 
   const body = (
     <>

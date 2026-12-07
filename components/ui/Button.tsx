@@ -5,6 +5,7 @@ import { ThemeColors, motion, radius, spacing, type, touch } from '../../constan
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 import { useReduceMotion } from '../motion';
+import { useDebugButton } from '../../utils/debug/debugControls';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'dangerFilled';
 export type ButtonSize = 'md' | 'lg';
@@ -76,6 +77,7 @@ export function Button({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const inactive = disabled || loading;
+  useDebugButton(label, inactive ? undefined : onPress);
 
   const fg =
     variant === 'primary' || variant === 'dangerFilled'

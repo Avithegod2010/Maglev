@@ -95,13 +95,19 @@ const names = (m, k) => (m.manifest.application[0][k] || []).map((e) => e.$['and
 for (const v of [undefined, '', '1', 'on', 'junk']) assert.strictEqual(debugLevel({ MAGLEV_APP_VARIANT: 'pr', MAGLEV_DEBUG_LEVEL: v }), 1, 'default level for ' + v);
 const l1 = applyPrDebugHooks(manifestOf());
 assert.deepStrictEqual(names(l1, 'meta-data'), ['other', 'com.maglev.engine.PR_DEBUG_HOOKS']);
-assert.deepStrictEqual(names(l1, 'receiver'), ['com.maglev.engine.debug.DebugDumpReceiver']);
+assert.deepStrictEqual(names(l1, 'receiver'), ['com.maglev.engine.debug.DebugDumpReceiver', 'com.maglev.engine.debug.DebugActionReceiver']);
+// Both receivers are shell-only (DUMP) and carry their own broadcast action; the action receiver never lacks the lock.
+for (const [cls, act] of [['DebugDumpReceiver', 'com.maglev.pr.DEBUG_DUMP'], ['DebugActionReceiver', 'com.maglev.pr.DEBUG_ACTION']]) {
+  const r = l1.manifest.application[0].receiver.find((x) => x.$['android:name'].endsWith(cls));
+  assert.strictEqual(r.$['android:permission'], 'android.permission.DUMP', cls + ' needs the DUMP permission');
+  assert.strictEqual(r['intent-filter'][0].action[0].$['android:name'], act);
+}
 assert.deepStrictEqual(applyPrDebugHooks(applyPrDebugHooks(manifestOf(), 1), 1), l1, 'level 1 is idempotent');
 // Level 0: no receiver, no marker.
 for (const v of ['0', 'off']) assert.strictEqual(debugLevel({ MAGLEV_APP_VARIANT: 'pr', MAGLEV_DEBUG_LEVEL: v }), 0);
 const l0 = applyPrDebugHooks(manifestOf(), 0);
 assert.deepStrictEqual(names(l0, 'meta-data'), ['other']);
-assert.deepStrictEqual(names(l0, 'receiver'), [], 'level 0 has no receiver');
+assert.deepStrictEqual(names(l0, 'receiver'), [], 'level 0 has no receivers');
 assert.deepStrictEqual(names(applyPrDebugHooks(applyPrDebugHooks(manifestOf(), 2), 0), 'receiver'), [], 'level 0 removes what a level 2 run added');
 // Level 2: level 1 plus the level marker the app reads.
 for (const v of ['2', 'trace', ' Trace ']) assert.strictEqual(debugLevel({ MAGLEV_APP_VARIANT: 'pr', MAGLEV_DEBUG_LEVEL: v }), 2);
