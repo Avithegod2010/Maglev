@@ -1,6 +1,6 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["com.maglev.engine.MaglevEngineModule", "com.maglev.engine.watch.MaglevWatchModule", "com.maglev.engine.share.MaglevQuickShareModule"]
+    "modules": ["com.maglev.engine.MaglevEngineModule", "com.maglev.engine.watch.MaglevWatchModule", "com.maglev.engine.share.MaglevQuickShareModule", "com.maglev.engine.debug.MaglevDebugModule"]
   }
 }

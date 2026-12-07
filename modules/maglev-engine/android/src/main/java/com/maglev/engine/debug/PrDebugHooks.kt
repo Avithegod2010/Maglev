@@ -24,24 +24,55 @@ import org.json.JSONObject
  * They exist only when plugins/withPrBuild.js wrote the marker below into the manifest, and the dump receiver is
  * declared in that manifest alone, so the released app has neither the marker nor the receiver and every call here
  * does nothing.
+ *
+ * How much a build carries is its level, chosen by a label on the pull request: 0 none, 1 the state dump and WebView
+ * inspection (the marker alone), 2 also the screen and open sheets (the level meta-data below).
  */
 object PrDebugHooks {
     private const val TAG = "MaglevDebug"
     private const val MARKER = "com.maglev.engine.PR_DEBUG_HOOKS"
+    private const val LEVEL = "com.maglev.engine.PR_DEBUG_LEVEL"
+    private const val MAX_UI_CHARS = 4000
     private const val MAX_ERROR_LINES = 40
     private const val MAX_FOUND = 100
+
+    /**
+     * 0 in the released app and in a pull request build labelled off (no marker), 1 with the marker alone, 2 when the
+     * manifest also names level 2. Read from the manifest each time: it is cheap and nothing can change it at run time.
+     */
+    fun level(c: Context): Int = try {
+        val meta = c.packageManager.getApplicationInfo(c.packageName, PackageManager.GET_META_DATA).metaData
+        if (meta?.getBoolean(MARKER, false) != true) 0 else meta.getInt(LEVEL, 1).coerceIn(1, 2)
+    } catch (_: Exception) {
+        0
+    }
+
+    /** True only in a pull request build that has debug hooks: level 1 or 2. */
+    fun enabled(c: Context): Boolean = level(c) >= 1
 
     /** One line per step of Stop Maglev, under its own tag, in pull request builds only. */
     fun stopLog(c: Context?, msg: String) {
         if (c != null && enabled(c)) Log.i("MaglevStop", msg)
     }
 
-    /** True only in a pull request build: the manifest carries the marker. */
-    fun enabled(c: Context): Boolean = try {
-        val info = c.packageManager.getApplicationInfo(c.packageName, PackageManager.GET_META_DATA)
-        info.metaData?.getBoolean(MARKER, false) == true
-    } catch (_: Exception) {
-        false
+    /** The screen state JS last sent (level 2 only), as JSON text. */
+    @Volatile
+    private var ui: String? = null
+
+    /**
+     * Keeps the screen state the app reports: the route, open sheets, keyboard and focused field. Does nothing below
+     * level 2, and JS does not call it there. Only objects of limited size are kept, and the dump cleans the text again.
+     */
+    fun setUi(c: Context, json: String) {
+        if (level(c) < 2 || json.length > MAX_UI_CHARS) return
+        try {
+            val o = JSONObject(json)
+            ui = o.toString()
+            // The verbose part of level 2: one line per change, for `adb logcat -s MaglevDebug`.
+            Log.i(TAG, "ui route=" + o.optString("route") + " sheets=" + o.optJSONArray("sheets") + " keyboard=" + o.optString("keyboard"))
+        } catch (_: Exception) {
+            Log.w(TAG, "ui state ignored")
+        }
     }
 
     /**
@@ -107,6 +138,7 @@ object PrDebugHooks {
         out.put("channels", section { channels(c) })
         out.put("notifications", section { notifications(c) })
         out.put("recentErrors", JSONArray(recentErrors()))
+        if (level(c) >= 2) out.put("ui", section { ui?.let { JSONObject(it) } })
         // A saved debrid key is removed by its exact text too, wherever it ended up.
         val secrets = try {
             com.maglev.engine.debrid.DebridTokenStore.usableKeys(c).values

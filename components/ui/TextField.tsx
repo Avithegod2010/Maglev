@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, selectionColor, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { IconButton } from './IconButton';
+import { uiTrace, uiTraceOn } from '../../utils/debug/uiTrace';
 
 export interface TextFieldProps extends TextInputProps {
   /** Visible label above the field. Also the accessibility label unless you pass one. */
@@ -96,16 +97,20 @@ export const TextField = forwardRef<TextFieldRef, TextFieldProps>(function TextF
   const fontSize = size === 'lg' ? type.size.lg : type.size.base;
   const lineHeight = Math.round(fontSize * LINE_HEIGHT);
 
+  const traceLabel = accessibilityLabel ?? label ?? placeholder;
   const handleFocus = useCallback<NonNullable<TextInputProps['onFocus']>>(
     (e) => {
       setFocused(true);
+      // Debug trace (level 2 builds only): which field has the keyboard.
+      if (uiTraceOn()) uiTrace().setFocus(traceLabel);
       onFocus?.(e);
     },
-    [onFocus],
+    [onFocus, traceLabel],
   );
   const handleBlur = useCallback<NonNullable<TextInputProps['onBlur']>>(
     (e) => {
       setFocused(false);
+      if (uiTraceOn()) uiTrace().setFocus(null);
       onBlur?.(e);
     },
     [onBlur],
@@ -127,8 +132,8 @@ export const TextField = forwardRef<TextFieldRef, TextFieldProps>(function TextF
         ref={inner}
         value={value}
         onChangeText={onChangeText}
-        onFocus={onFocus}
-        onBlur={onBlur}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
         editable={editable}
         multiline={multiline}
         placeholder={placeholder}

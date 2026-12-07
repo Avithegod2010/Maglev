@@ -4,6 +4,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { IconButton } from './IconButton';
+import { ScreenTitleTrace } from '../debug/UiTraceHost';
+import { uiTraceOn } from '../../utils/debug/uiTrace';
 
 export interface ScreenProps {
   /** Leave it out to keep back and actions with no title, when the screen shows its own heading. */
@@ -37,6 +39,7 @@ export function Screen({
   const hasHeader = !!title || !!onBack || !!actions;
   return (
     <SafeAreaView style={styles.root} edges={edges} testID={testID}>
+      {uiTraceOn() ? <ScreenTitleTrace title={title} /> : null}
       {hasHeader ? (
         <View style={styles.header}>
           {onBack ? <IconButton icon="back" onPress={onBack} accessibilityLabel="Go back" /> : null}
