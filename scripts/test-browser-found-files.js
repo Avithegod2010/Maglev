@@ -66,6 +66,18 @@ async function main() {
     check('a fake-extension playlist is named from the page title', merged[0].name === 'Dandadan Episode 1 - AnimeX', merged[0].name);
     check('an opaque v1.<token> playlist is named from the page title', merged[2].name === 'Dandadan Episode 1 - AnimeX', merged[2].name);
     check('master and variant on one player show as one video', f.hideVariantPlaylists(merged).map((i) => i.id).join() === 'mm,cx');
+    {
+      const tok = sniff;
+      const renew = f.mergeFound([], [tok('a', 'https://cdnx.test/uwu/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/uwu/v1.BBBBBBBB'), tok('c', 'https://cdnx.test/s/x.txt?t=1'), tok('d', 'https://cdnx.test/s/x.txt?t=2')]);
+      check('a renewed playlist address folds into one row with the newest address', f.hideVariantPlaylists(renew).map((i) => i.id).join() === 'b,d');
+      check('removing the renewed row does not bring the old address back', f.removeFound(renew, 'b').every((i) => i.id !== 'a'));
+      const apart = f.mergeFound([], [tok('a', 'https://cdnx.test/video-a/TOKENAAAAAAA'), tok('b', 'https://cdnx.test/video-b/TOKENBBBBBBB')]);
+      check('different paths on one CDN stay two videos', f.hideVariantPlaylists(apart).length === 2);
+      const two = f.mergeFound([], [tok('a', 'https://cdnx.test/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/v1.BBBBBBBB', { pageUrl: 'https://animex.test/watch/other', pageTitle: 'Other Show' })]);
+      check('another page keeps its own row', f.hideVariantPlaylists(two).length === 2);
+      const named = [mk('p', { url: 'https://cdn.test/a.m3u8', stream: 'hls', ext: 'm3u8', name: 'a.m3u8' }), mk('q', { url: 'https://cdn.test2/a.m3u8', stream: 'hls', ext: 'm3u8', name: 'a.m3u8' })];
+      check('playlists with their own name on other hosts stay', f.hideVariantPlaylists(named).length === 2);
+    }
     check('a real playlist name is kept', f.mergeFound([], [sniff('r', 'https://cdn.test/v/master.m3u8')])[0].name === 'master.m3u8');
     check('no usable title falls back to the site, not the token', f.mergeFound([], [sniff('t', 'https://cdnx.test/uwu/v1.abc', { pageTitle: 'https://animex.test/watch/dandadan-1' })])[0].name === 'animex.test');
     check('files are never renamed', f.mergeFound([], [mk('plain')])[0].name === 'plain.mp4');

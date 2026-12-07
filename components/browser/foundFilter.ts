@@ -170,24 +170,46 @@ function hlsParts(url: string): { origin: string; dir: string; path: string } | 
 }
 
 /**
+ * What stays the same when a signed playlist address is renewed: the whole path, except that a last segment of
+ * the form "v1.<token>" counts as just "v1.". Any other last segment (a plain name) is kept whole.
+ */
+function renewalShape(path: string): string {
+  const cut = path.lastIndexOf('/') + 1;
+  const m = /^([^.]+\.)[A-Za-z0-9_-]{6,}$/.exec(path.slice(cut));
+  return m ? path.slice(0, cut) + m[1] : path;
+}
+
+/**
  * Hides HLS media playlists that sit next to their master. The probe gives no variant addresses,
  * so this is address-based: an HLS playlist is hidden only when an EARLIER HLS playlist from the same page and
  * origin lives in the same folder or above it (a player asks for the master first, then the variants).
+ * A page-named playlist (found by its response type, so it has no name of its own) that is a renewed address of an
+ * earlier one folds into one row too: the same path with another query, or the same folder and "v1.<token>" style
+ * name with another token. The row takes the NEWEST address, because the older token may have expired. Other paths
+ * stay separate rows, since two videos on one CDN can share a page title.
  * A lone HLS item is never hidden, the first one found always stays, and a playlist at the server root
  * hides nothing (it would otherwise cover every stream on that host).
  */
 export function hideVariantPlaylists(items: readonly FoundItem[]): FoundItem[] {
   const keep: FoundItem[] = [];
   const masters: { pageUrl: string; origin: string; dir: string; path: string }[] = [];
+  const renewed = new Map<string, number>();
   for (const item of items) {
     const hls = item.stream === 'hls' ? hlsParts(item.url) : null;
     if (!hls) {
       keep.push(item);
       continue;
     }
+    const key = /\.(?:m3u8|mpd)$/i.test(item.name) ? null : `${item.pageUrl}\n${hls.origin}\n${renewalShape(hls.path)}`;
+    const at = key === null ? undefined : renewed.get(key);
+    if (key !== null && at !== undefined) {
+      keep[at] = item;
+      continue;
+    }
     const covered = masters.some((m) => m.dir !== '/' && m.pageUrl === item.pageUrl && m.origin === hls.origin && m.path !== hls.path && hls.dir.startsWith(m.dir));
     if (covered) continue;
     masters.push({ pageUrl: item.pageUrl, ...hls });
+    if (key !== null) renewed.set(key, keep.length);
     keep.push(item);
   }
   return keep;
