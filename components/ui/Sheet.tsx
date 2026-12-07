@@ -85,7 +85,7 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
     else kbPad.value = withTiming(kb, { duration: m.fast, easing: m.easing });
   }, [kb, m, kbPad]);
   const kbPadStyle = useAnimatedStyle(() => ({ paddingBottom: kbPad.value }));
-  useOverlayTracking(visible);
+  useOverlayTracking(visible, 'sheet', testID);
 
   // The Modal stays mounted while the sheet slides out.
   const [mounted, setMounted] = useState(visible);

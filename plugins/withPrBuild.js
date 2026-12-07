@@ -12,6 +12,11 @@
 // Pull request builds also get debugging hooks, written into the manifest here and nowhere else, so the released app has
 // none of them: a marker (com.maglev.engine.PR_DEBUG_HOOKS) that turns on WebView inspection at startup, and a receiver
 // only the shell can call (android.permission.DUMP) that writes the app's state to a file.
+//
+// How many hooks a pull request build carries is its debug level, MAGLEV_DEBUG_LEVEL at prebuild (CI sets it from the
+// pull request's labels): 0 none, 1 the marker and receiver (the default), 2 also the screen and open sheets in the
+// dump (com.maglev.engine.PR_DEBUG_LEVEL). Names work too: off, on, trace. Only a pull request build reads it; any other
+// build has level 0 whatever the variable says.
 // Docs: https://developer.android.com/build/configure-app-module#change_the_application_id_for_testing
 //       https://developer.android.com/build/build-variants#change-app-id
 const MARKER = 'maglev-pr-build';
@@ -28,12 +33,25 @@ android {
 `;
 
 const HOOKS_META = 'com.maglev.engine.PR_DEBUG_HOOKS';
+const LEVEL_META = 'com.maglev.engine.PR_DEBUG_LEVEL';
 const DUMP_RECEIVER = 'com.maglev.engine.debug.DebugDumpReceiver';
 const DUMP_ACTION = 'com.maglev.pr.DEBUG_DUMP';
 
 /** True when this prebuild is a pull request or branch build. */
 function isPrBuild(env = process.env) {
   return String(env.MAGLEV_APP_VARIANT || '').trim().toLowerCase() === 'pr';
+}
+
+/**
+ * The debug level this prebuild bakes in: 0 for anything that is not a pull request build (so a release build never has
+ * hooks), else MAGLEV_DEBUG_LEVEL (0/off, 1/on, 2/trace; empty or unknown means 1, today's hooks).
+ */
+function debugLevel(env = process.env) {
+  if (!isPrBuild(env)) return 0;
+  const v = String(env.MAGLEV_DEBUG_LEVEL || '').trim().toLowerCase();
+  if (v === '0' || v === 'off') return 0;
+  if (v === '2' || v === 'trace') return 2;
+  return 1;
 }
 
 /** Pure transform: append the applicationIdSuffix block to app/build.gradle text. Idempotent. */
@@ -46,13 +64,17 @@ function applyPrSuffix(src) {
 /**
  * Pure transform: add the debug marker and the shell-only dump receiver to a parsed AndroidManifest. Idempotent.
  * Exported with android:permission=DUMP, which apps cannot hold but the shell does, so only adb can send the broadcast.
+ * Level 0 adds nothing (and removes what an earlier run added); level 1 is the marker and the receiver; level 2 adds the
+ * level meta-data on top.
  */
-function applyPrDebugHooks(manifest) {
+function applyPrDebugHooks(manifest, level = 1) {
   const app = manifest.manifest && manifest.manifest.application && manifest.manifest.application[0];
   if (!app) throw new Error('withPrBuild: no <application> in AndroidManifest.xml');
-  app['meta-data'] = (app['meta-data'] || []).filter((m) => m.$['android:name'] !== HOOKS_META);
-  app['meta-data'].push({ $: { 'android:name': HOOKS_META, 'android:value': 'true' } });
+  app['meta-data'] = (app['meta-data'] || []).filter((m) => m.$['android:name'] !== HOOKS_META && m.$['android:name'] !== LEVEL_META);
   app.receiver = (app.receiver || []).filter((r) => r.$['android:name'] !== DUMP_RECEIVER);
+  if (level < 1) return manifest;
+  app['meta-data'].push({ $: { 'android:name': HOOKS_META, 'android:value': 'true' } });
+  if (level >= 2) app['meta-data'].push({ $: { 'android:name': LEVEL_META, 'android:value': '2' } });
   app.receiver.push({
     $: {
       'android:name': DUMP_RECEIVER,
@@ -73,8 +95,9 @@ function withPrBuild(config) {
     c.modResults.contents = applyPrSuffix(c.modResults.contents);
     return c;
   });
+  const level = debugLevel();
   return withAndroidManifest(config, (c) => {
-    c.modResults = applyPrDebugHooks(c.modResults);
+    c.modResults = applyPrDebugHooks(c.modResults, level);
     return c;
   });
 }
@@ -83,5 +106,6 @@ module.exports = withPrBuild;
 module.exports.applyPrSuffix = applyPrSuffix;
 module.exports.applyPrDebugHooks = applyPrDebugHooks;
 module.exports.isPrBuild = isPrBuild;
+module.exports.debugLevel = debugLevel;
 module.exports.MARKER = MARKER;
 module.exports.SUFFIX = SUFFIX;

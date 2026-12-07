@@ -183,6 +183,16 @@ These are not part of `run-checks.js`. They need a device.
 
 ### Reading a PR build over adb (no screenshots)
 
+**Debug levels.** A pull request into `dev` (or any base but `main`) builds an APK with the `build-apk` label, and a second label picks how much debugging that APK carries. Adding or removing a level label starts a new run.
+
+| Label | Level | What the `com.maglev.pr` APK has |
+|---|---|---|
+| `apk-debug-off` | 0 | No debug hooks: no receiver, no WebView inspection. Closest to the release. |
+| none (the default) | 1 | The state dump, WebView DevTools and the PR-only logs, as before. |
+| `apk-debug-trace` | 2 | Level 1, plus the `ui` section in the dump and one `MaglevDebug` log line for each screen, sheet or keyboard change. |
+
+With both level labels, the higher one wins (trace). A pull request into `main` always builds the real `com.maglev` with no hooks, whatever its labels. CI reads the finished APK's manifest and fails the build when the receiver or the level 2 marker does not match the level.
+
 Every APK CI builds for a pull request whose base is not `main` (dev, feature branches, forks), and every run started by hand, is this `com.maglev.pr` build (`MAGLEV_APP_VARIANT=pr` in `ci.yml`). Pull requests into `main`, pushes to `dev` and `main` and releases build the real `com.maglev` with no hooks. Builds of `com.maglev.pr` carry debug hooks that the released app does not have. `plugins/withPrBuild.js` adds them to the manifest, so a build without `MAGLEV_APP_VARIANT=pr` has no receiver and no marker.
 
 - **State dump.** Only the shell can send the broadcast (the receiver needs `android.permission.DUMP`).
@@ -193,6 +203,7 @@ Every APK CI builds for a pull request whose base is not `main` (dev, feature br
   ```
 
   The file holds the version, transfers (id, name, state, progress and total bytes, speeds, error code), the video and link queues, Boost status, network state, the engine's settings with secrets removed, the found files of the tab on screen, notification channels, active notifications and the last warnings and errors. Web addresses lose their queries. Cookies, tokens, debrid keys, sign-in data and browsing history are never in it. Logcat tag `MaglevDebug` gets a one-line summary. The same text prints from `adb shell dumpsys activity service com.maglev.pr/com.maglev.engine.service.MaglevTorrentService` while that service is running.
+- **Screen and sheets (level 2 only).** The dump gains a `ui` object: `route` (the route pattern, for example `/torrent/[id]`, never the address with its ids), `params` (every value is `[redacted]` except short choices under the keys `tab`, `section` and `range`), `screenTitle` (only on a screen with no dynamic part), `sheets` (the open sheets, dialogs and cards by name, top one last; the name is the `testID` or just `sheet`, `dialog` or `card`), `keyboard` (`open` or `closed`), `focused` (the accessibility label of the focused input, or null) and `at` (when anything last changed, in ms). Run the dump command above, then read `state.json`. Sheets and dialogs report through `useOverlayTracking`, so a new one needs nothing extra; give it a `testID` to get a useful name. Labels that look like an address or a file name show as `[hidden]`. Below level 2 the app never sends this and the dump has no `ui`.
 - **WebView.** Pages can be inspected over USB: open `chrome://inspect` on a computer, or `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>` and read `http://localhost:9222/json`.
 - **Screen text.** `adb exec-out uiautomator dump /dev/tty` lists what is on screen. It can lag the screen, so take a fresh screenshot before a tap.
 

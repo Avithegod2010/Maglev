@@ -215,6 +215,14 @@ class MaglevEngineModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("MaglevEngine")
 
+        // How much debugging this build carries (see PrDebugHooks.level), read by JS to decide whether to report the screen.
+        Function("debugLevel") { context?.let { com.maglev.engine.debug.PrDebugHooks.level(it) } ?: 0 }
+
+        // Level 2 only: JS sends the screen state, and PrDebugHooks drops it at any other level.
+        Function("setUiTrace") { json: String ->
+            context?.let { com.maglev.engine.debug.PrDebugHooks.setUi(it, json) }
+        }
+
         Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus")
 
         // Network changes are pushed only while JS listens for them.

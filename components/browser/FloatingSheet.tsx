@@ -35,7 +35,7 @@ export function FloatingSheet({ visible, onClose, title, subtitle, children, tes
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const m = useMotion();
-  useOverlayTracking(visible);
+  useOverlayTracking(visible, 'card', testID);
 
   // The Modal stays mounted while the card fades out.
   const [mounted, setMounted] = useState(visible);
