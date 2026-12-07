@@ -2,6 +2,7 @@ package com.maglev.engine
 
 import com.maglev.engine.network.BoostInputs
 import com.maglev.engine.network.BoostPolicy
+import com.maglev.engine.network.BoostPrefs
 import com.maglev.engine.network.DefaultNetworkTracker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
