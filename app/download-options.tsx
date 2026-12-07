@@ -490,6 +490,8 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
       signIn: accountModeRef.current === 'off' ? 'off' : 'auto',
       // The queue reads the post again for each item, so the account this read used travels as the queue's grant.
       ...(accountSite && accountOn ? { usedSite: accountSite, useAccount: true } : {}),
+      // Private browsing: the queue's adds (photos and videos) ask Stats to store no host.
+      ...(privateOpen ? { noSite: true } : {}),
       entries: items.map((it) => ({
         id: `${it.photo ? 'photo' : 'video'}-${it.position}`,
         title: `${base} ${it.position}`,

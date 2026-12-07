@@ -127,8 +127,10 @@ object VideoSiteInfo {
     }
 
     /** `addDownload` options for one photo: a plain file that keeps the photo's own page link ([pageUrl]) to be read again. */
-    fun photoAddOptions(p: Photo, pageUrl: String, name: String, folder: String?): Map<String, Any?> {
+    fun photoAddOptions(p: Photo, pageUrl: String, name: String, folder: String?, noSite: Boolean = false): Map<String, Any?> {
         val opts = LinkedHashMap<String, Any?>()
+        // Without a tag the app guesses the host from the page link at finish time, so a private save must say no site outright.
+        if (noSite) opts["stats"] = mapOf("via" to "video", "noSite" to true)
         opts["pageUrl"] = pageUrl
         opts["fromRead"] = true
         opts["name"] = name
@@ -569,9 +571,11 @@ object VideoSiteInfo {
      * `opus` or `original`), the video's length and, for a playlist run, the run's id ([batch]). The engine drops anything
      * out of range, so no checks are needed here.
      */
-    fun statsTag(format: String?, durationSec: Double?, batch: String?): Map<String, Any?> {
+    fun statsTag(format: String?, durationSec: Double?, batch: String?, noSite: Boolean = false): Map<String, Any?> {
         val tag = LinkedHashMap<String, Any?>()
         tag["via"] = "video"
+        // Private browsing handed this over: Stats must keep no host for it, as for a single video saved from the same screen.
+        if (noSite) tag["noSite"] = true
         if (!format.isNullOrEmpty()) tag["format"] = format
         if (durationSec != null && durationSec >= 1.0) tag["durationSec"] = Math.round(durationSec)
         if (!batch.isNullOrEmpty()) tag["batch"] = batch
@@ -583,14 +587,14 @@ object VideoSiteInfo {
      * the saved quality for the Stats tag when the row alone doesn't say (an audio plan's conversion); left out, it comes
      * from the row: its height, or `m4a` for a sound taken out of a video, or `original`. [named] is the title a screen gave this one video of a post (its file name uses it).
      */
-    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?, batch: String? = null, format: String? = null, named: String? = null): Map<String, Any?> {
+    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?, batch: String? = null, format: String? = null, named: String? = null, noSite: Boolean = false): Map<String, Any?> {
         val opts = LinkedHashMap<String, Any?>()
         val rowFormat = when {
             o.audioOnly || o.extractAudio -> if (o.extractAudio) "m4a" else "original"
             o.height != null -> "${o.height}p"
             else -> null
         }
-        opts["stats"] = statsTag(format ?: rowFormat, info.durationSec, batch)
+        opts["stats"] = statsTag(format ?: rowFormat, info.durationSec, batch, noSite)
         opts["headers"] = engineHeaders(o.video)
         opts["pageUrl"] = pageUrl
         // Every caller adds from a read, so the download can be read again for a fresh link on any site.
