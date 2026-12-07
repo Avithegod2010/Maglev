@@ -78,9 +78,11 @@ export interface PixelCityProps {
   onPick: (i: number) => void;
   accessibilityLabel: string;
   valueText: string;
+  /** The flag over the busiest building. Default: "Busiest week" for a year, else "Busiest day". */
+  busiestLabel?: string;
 }
 
-export function PixelCity({ kind, buckets, busiest, selected, minIndex, peakHour, finished, live, inert, onPick, accessibilityLabel, valueText }: PixelCityProps) {
+export function PixelCity({ kind, buckets, busiest, selected, minIndex, peakHour, finished, live, inert, onPick, accessibilityLabel, valueText, busiestLabel }: PixelCityProps) {
   const { colors } = useTheme();
   const ink = useMemo(() => statsInk(colors), [colors]);
   const s = useMemo(() => makeStyles(colors), [colors]);
@@ -214,9 +216,9 @@ export function PixelCity({ kind, buckets, busiest, selected, minIndex, peakHour
     if (busiest < 0) return out;
     const bx = ux(busiest) + Math.floor(L.bw / 2);
     const bt = BASE - heights[busiest] - 1;
-    out.push({ x: Math.min(W - 20, Math.max(20, bx + 0.5)), y: bt - 6, text: kind === 'year' ? 'Busiest week' : 'Busiest day', fill: ink.hi });
+    out.push({ x: Math.min(W - 20, Math.max(20, bx + 0.5)), y: bt - 6, text: busiestLabel ?? (kind === 'year' ? 'Busiest week' : 'Busiest day'), fill: ink.hi });
     return out;
-  }, [t, kind, buckets, ux, L.bw, heights, busiest, ink, W]);
+  }, [t, kind, buckets, ux, L.bw, heights, busiest, ink, W, busiestLabel]);
   const tick = kind !== 'week' && busiest >= 0 && t == null ? rectD(ux(busiest) + Math.floor(L.bw / 2), BASE - heights[busiest] - 5, 1, 3) : '';
 
   // The lime tick under the selected day (the train sits above it).

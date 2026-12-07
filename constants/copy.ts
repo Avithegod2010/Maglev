@@ -56,6 +56,9 @@ const toName = (s: string | number) => String(s);
 // Notices
 // ---------------------------------------------------------------------------------------------
 export const notices = {
+  statsForgotten: 'Stats history forgotten.',
+  statsForgetFailed: "Stats history couldn't be forgotten. Try again.",
+  statsTicketFailed: "The ticket couldn't be shared. Try again.",
   /** Used by more than one screen. */
   common: {
     retryFailed: "Couldn't try again.",
@@ -234,6 +237,13 @@ export const SEARCH_TURN_ON_MORE = 'Turn on more sources';
 export const offSourcesSentence = (k: number): string => (k === 1 ? '1 more source is off.' : `${k} more sources are off.`);
 
 export const empty = {
+  statsCargo: { title: 'Nothing finished here', body: 'Finished downloads in this range show up here, by where they came from.' },
+  statsSites: { title: 'No sites yet', body: 'Downloads from video sites, links and the browser show their site here. Torrents have none.' },
+  statsQuality: { title: 'No site downloads yet', body: 'Pick a quality when you download from a video site and it shows up here.' },
+  statsSpeed: { title: 'Not enough downloads yet', body: 'After 5 finished downloads, your busiest day and hour show up here.' },
+  statsBlocker: { title: 'Nothing blocked yet', body: 'Open a page in the browser and blocked ads and trackers show up here.' },
+  statsStreak: { title: 'No streak yet', body: 'Finish a download today to start one.' },
+  statsAll: { title: 'Nothing downloaded yet', body: 'Download something and your first building appears here.' },
   transfers: {
     none: { title: 'Nothing downloading', body: 'Paste a link to a video, file, magnet or torrent, or find something.' },
     /** Under the finder tiles: the Share route, which the screen's buttons don't cover. */
@@ -899,6 +909,140 @@ export const backupCopy = {
   startAll: 'Start all',
   started: (n: number) => `Started ${n}`,
   done: 'Done',
+} as const;
+
+// ---- stats (Stats screen) ----
+export const statsCopy = {
+  title: 'Stats',
+  ranges: { week: 'Week', month: 'Month', year: 'Year', all: 'All' },
+  allTitle: 'All time',
+  sections: { overview: 'Overview', cargo: 'Cargo', saved: 'Saved', speed: 'Speed', blocker: 'Blocker', records: 'Records' },
+  sectionBarLabel: 'Stats sections',
+  hero: {
+    week: 'downloaded this week', weekOpen: 'downloaded this week so far',
+    month: (m: string) => `downloaded in ${m}`, monthOpen: (m: string) => `downloaded in ${m} so far`,
+    year: (y: string) => `downloaded in ${y}`, yearOpen: (y: string) => `downloaded in ${y} so far`,
+    all: 'downloaded with Maglev',
+    vs: (size: string, more: boolean, what: string, soFar: boolean) => `${size} ${more ? 'more' : 'less'} than ${what}${soFar ? ' so far' : ''}`,
+    same: (what: string) => `Same as ${what}`,
+    since: (d: string) => `Since ${d}`,
+  },
+  tiles: {
+    finished: 'Finished', failed: (n: string) => `${n} failed`, noneFailed: 'none failed',
+    time: 'Time spent', timeSub: 'while downloading',
+    topSource: 'Top place', ofBytes: (p: number) => `${p}% of finished bytes`, notEnough: 'Not enough yet',
+    blocked: 'Blocked', blockedSub: 'ads and trackers', countingFromToday: 'Counting from today',
+  },
+  vias: { torrent: 'Torrents', video: 'Video sites', link: 'File links', browser: 'Browser', debrid: 'Debrid', share: 'Shared to Maglev', unknown: 'Unknown (before the update)' },
+  viaShort: { torrent: 'torrent', video: 'video site', link: 'file link', browser: 'browser', debrid: 'debrid', share: 'shared' },
+  cargo: {
+    title: 'Where it came from', size: 'Size', count: 'Count', measureLabel: 'Measure by',
+    biggest: 'Biggest share', selected: 'Selected', ofDownloads: 'of all downloads',
+    items: (n: string) => `${n} items`,
+    olderLeftOut: "Some older downloads aren't counted here",
+    ofFinishedBytes: 'of finished bytes',
+  },
+  sites: {
+    title: 'Top stations', rankLabel: 'Rank sites by', lead: 'Where your cargo was loaded. Torrents have no site and are left out.',
+    debridTag: 'debrid service', mainTag: 'main station',
+  },
+  saved: {
+    title: 'What you saved',
+    video: 'Video', videoSub: 'of watching saved', videoOnly: 'Video sites only',
+    songs: 'Songs', albums: (n: string) => `in ${n} albums or playlists`,
+    photos: 'Photos', photosSub: 'pictures and posts',
+    files: 'Other files', filesSub: 'apps, archives, documents',
+    records: 'Records', noNames: 'No names shown',
+    biggest: 'Biggest', longestVideo: 'Longest video', longestWait: 'Longest wait',
+  },
+  quality: {
+    title: 'Quality and format',
+    mostly: (q: string) => `Mostly ${q}.`, picked4k: (n: string) => ` You picked 4K ${n} times.`,
+    video: 'Video', audio: 'Audio only', photo: 'Photos',
+    videos: 'videos', tracks: 'tracks', photosUnit: 'photos',
+    lowest: '480p or less', original: 'Original',
+    favouriteNote: 'Lime squares are your favourite in each group.',
+  },
+  speed: {
+    title: 'Speed corner', scope: 'for the nerds',
+    fastest: 'Fastest download', bySource: 'Average speed by where it came from',
+    debridFaster: (x: string) => `Debrid ran ${x}× faster than your torrents.`,
+    boostFaster: (x: string) => `Boosted downloads ran ${x}× faster than your others from the same site.`,
+    boost: 'Boost', boosted: 'downloads boosted', boostOf: 'Of the bytes in boosted downloads.',
+    wifi: 'Wi-Fi', mobile: 'Mobile',
+    busiest: 'Busiest day and hour', usually: (h: string) => `Downloads usually finish around ${h}`,
+    heatHint: 'Tap or drag across the squares to read them.', heatLabel: 'Downloads finished by weekday and hour',
+    heatRead: (d: string, from: string, to: string, n: string, busiest: boolean) => `${d} ${from}–${to} · ${n} finished${busiest ? ' · busiest' : ''}`,
+    histTitle: 'How fast your downloads ran, in MB/s',
+    histMost: (a: string, b: string) => `Most ran at ${a} to ${b} MB/s. Tap a bar to read it.`,
+    histTop: (a: string) => `Most ran at ${a} MB/s or more. Tap a bar to read it.`,
+    histRead: (k: string, n: string) => `${k} MB/s · ${n} downloads`,
+  },
+  blocker: {
+    title: 'Ad blocker', lead: 'Blocked in the browser', sub: 'ads, trackers and cookie notices',
+    ads: 'Ads', trackers: 'Trackers', cookies: 'Cookie notices', adsAndTrackers: 'Ads and trackers',
+    dataSaved: 'Data not loaded', timeSaved: 'Time not waited', estimate: 'Estimate', about: 'about',
+    howTitle: 'How the estimates work',
+    how: 'Each blocked request counts as about 24 KB and 0.3 seconds, the average for ad and tracker requests. Hidden cookie notices are not counted. Real numbers vary a lot per site, so these are rounded and always say "about".',
+    since: (d: string) => `Counting since ${d}`,
+  },
+  streak: {
+    title: 'Streaks and milestones', scope: 'all time',
+    inARow: 'Days in a row', longest: (n: string, span: string) => `Longest: ${n}, ${span}`,
+    stripLabel: 'Last 28 days, a filled square is a day something finished',
+    today: 'Today',
+    quiet: 'A new ticket is stamped quietly here. No bursts, no pop-ups.',
+    notYet: 'Not yet', fresh: 'New', ticketsLabel: 'Milestone tickets',
+    milestones: {
+      gb100: 'First 100 GB', dl1000: '1,000 downloads', first4k: 'First 4K video', streak: 'Longest streak',
+      firstDebrid: 'First debrid download', night50: '50 downloads after midnight',
+      tb1: (gb: string) => `${gb} of 1,024 GB`, dl5000: (n: string) => `${n} of 5,000`,
+    },
+  },
+  year: {
+    title: 'Year in review',
+    band: (y: string) => `MAGLEV · ${y}`, noSites: 'Not enough sites yet',
+    teaser: (y: string) => `Your ${y} ticket arrives on 1 December`, teaserSub: 'It stays here until 31 January.',
+    here: (y: string) => `Your ${y} ticket is here until 31 January. Pick what it shows, then share it.`,
+    shareTicket: 'Share ticket', shareLabel: 'Share year ticket', nothing: 'Nothing to put on a ticket yet',
+    sheetTitle: (y: string) => `Your ${y} ticket`,
+    sheetLead: 'Made on this phone. Nothing leaves it until you share the image.',
+    show: 'Show on the ticket',
+    options: { total: 'Total, downloads, hours and songs', sites: 'Top 3 sites', hour: 'Usual hour', streak: 'Longest streak', quality: 'Favourite quality', ads: 'Ads blocked' },
+    privacyNote: 'Counts and site names only. Never titles, file names, page addresses or search words.',
+    shareImage: 'Share image', close: 'Close',
+    admit: (from: string, to: string) => `Admit one · ${from} to ${to}`,
+    rows: { sites: 'Top stations', hour: 'Usually departs', nightTrain: ', a night train', streak: 'Longest run', streakValue: (n: string) => `${n} days in a row`, quality: 'Favourite quality', ads: 'Ads blocked' },
+    stub: { year: 'Year', no: (n: string) => `No. ${n}` },
+  },
+  board: {
+    title: 'Nerd details', button: 'Departure board', sub: 'Raw numbers for this range',
+    head: { platform: 'Platform', number: 'Number' },
+    p1: 'Platform 1 · Torrents', p2: 'Platform 2 · Network', p3: 'Platform 3 · Reliability', p4: 'Platform 4 · Time',
+    downloaded: 'Downloaded', uploaded: 'Uploaded', ratio: 'Share ratio',
+    wifi: 'Over Wi-Fi', mobile: 'Over mobile data', boost: 'Boost mobile bytes', debrid: 'Through debrid',
+    firstTry: 'Finished first try', retried: 'Retried', failed: 'Failed', cancelled: 'Cancelled',
+    downloading: 'Downloading', avgWait: 'Average wait to finish', kept: 'Records kept',
+  },
+  tabsLabel: 'Range', prev: (k: string) => `Previous ${k}`, next: (k: string) => `Next ${k}`,
+  footer: 'Stats stay on this phone.', privacyLink: 'Privacy',
+  privacy: {
+    title: 'What Stats keeps',
+    rows: { title: 'One row per finished download', keep: '1 year', what: 'Size, time, Wi-Fi and mobile bytes, retries, kind, file name, where it came from, site name (host only), format, length.' },
+    days: { title: 'Daily totals', keep: 'Until you forget them', what: 'Bytes, finished, failed, time spent, ads and trackers blocked (overall only).' },
+    months: { title: 'Monthly totals', keep: 'Until you forget them', what: 'Rows older than 1 year are folded in here.' },
+    names: 'File names stay on this phone. They never go on the shared ticket.',
+    never: 'Never kept: page addresses, page titles, search words.',
+    backup: 'Stats, new data included, go in a backup when you tick them.',
+    forget: 'Forget history', close: 'Close',
+  },
+  forget: {
+    title: 'Forget Stats history?',
+    body: "This removes every recorded download, day and month. Your downloaded files stay. This can't be undone.",
+    confirm: 'Forget history', cancel: 'Cancel',
+  },
+  off: { title: 'Stats are off', body: "Maglev isn't keeping stats right now.", turnOn: 'Turn on stats', card: 'Turn on stats to see your downloads here. Nothing is recorded while they are off.' },
+  failedRead: { title: "Stats couldn't be read", body: 'Try again later.' },
 } as const;
 
 // region photos

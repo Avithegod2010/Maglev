@@ -1678,6 +1678,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
       : fail('NOT_FOUND', "The saved file isn't there any more. Save it again.");
   }
 
+  public async shareViewPng(_viewTag: number, _widthPx: number, fileName: string): Promise<EngineResult> {
+    return /^maglev-\d{4}-ticket\.png$/.test(fileName) ? ok() : fail('NOT_FOUND', "The ticket couldn't be drawn.");
+  }
+
   public async getFreeSpace(): Promise<EngineResult<FreeSpace>> {
     return {
       ok: true,

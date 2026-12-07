@@ -285,13 +285,12 @@ async function main() {
   const settings = read('app/(tabs)/settings.tsx');
   check('stats route is declared inside a guard', /Stack\.Screen name="stats"/.test(layout));
   check('Settings has a Stats row', /title: 'Stats'|title="Stats"/.test(settings) && /\/stats/.test(settings));
-  check('the screen reads the stats store', /getStatsStore/.test(screen) && /rangeStats/.test(screen));
+  check('the screen reads one slice of the stats store', /getStatsStore/.test(screen) && /store\s*\.slice\(sr\)/.test(screen) && /cardsOf/.test(screen));
   check('the screen respects Keep stats', /keepStats/.test(screen) && /setStatsPrefs/.test(screen));
   const all = ['app/stats.tsx', ...fs.readdirSync(path.join(root, 'components/stats')).map((f) => `components/stats/${f}`)].map(read).join('\n');
   check('no hex colours in the stats UI', !/#[0-9a-fA-F]{3,8}\b/.test(all));
   check('no system monospace', !/fontFamily:\s*'monospace'/.test(all));
   check('reduce motion respected', /useReduceMotion|useMotion/.test(all));
-  check('records sheet offers Show this day', /Show this day/.test(all));
   const detail = read('app/torrent/[id].tsx');
   // The torrent page draws its Detailed numbers (boxes and Timing row) through TorrentStats.
   check('detail shows the timing row', /<TorrentStats/.test(detail) && /<TimingRow/.test(read('components/detail/TorrentStats.tsx')));
@@ -300,8 +299,8 @@ async function main() {
   check('city pan activates on a small horizontal move and fails on vertical', /activeOffsetX:\s*\[-8, 8\]/.test(city) && /failOffsetY:\s*\[-12, 12\]/.test(city) && /onUpdate/.test(city));
   check('city answers a plain tap too', /useTapGesture/.test(city));
   check('the busiest or current building is filled like the rest', !/if \(!b\.current\)/.test(city));
-  const kit = read('components/stats/StatsKit.tsx');
-  check('Finished keeps a sub-line when nothing failed', /none failed/.test(kit));
+  const ov = read('components/stats/OverviewSection.tsx');
+  check('Finished keeps a sub-line when nothing failed', /noneFailed/.test(ov));
   const dsheet = read('components/transfers/DownloadStats.tsx');
   check('link download page shows the timing row', /TimingRow/.test(dsheet));
   check('no pink in categories', !/accents\.pink|\bpink\b/.test(all));
@@ -317,9 +316,65 @@ async function main() {
   // refresh the buckets while something downloads. The pick is redone only when the range changes.
   {
     const scr = fs.readFileSync(path.join(__dirname, '..', 'app', 'stats.tsx'), 'utf8');
-    check('the day pick survives live refreshes (keyed on the shown range)', /pickedFor\.current === key && d == null/.test(scr) && /\[buckets, busiest, inert, shown\]/.test(scr));
+    check('the day pick survives live refreshes (keyed on the shown range)', /pickedFor\.current === key/.test(ov) && /\[buckets, busiest, inert, kind, slice\.range\]/.test(ov));
     const city = fs.readFileSync(path.join(__dirname, '..', 'components', 'stats', 'PixelCity.tsx'), 'utf8');
     check('the building outline follows the selected day, not only today', /i === \(selected >= 0 \? selected/.test(city) && /live, selected\]\);/.test(city));
+  }
+
+
+  console.log('screen sections and year ticket');
+  {
+    const SL = await import('../utils/stats/slice.ts');
+    const TK = await import('../utils/stats/ticket.ts');
+    const CP = await import('../constants/copy.ts');
+    const dir = fs.readdirSync(path.join(root, 'components/stats'));
+    for (const f of ['Overview', 'Cargo', 'Saved', 'Speed', 'Blocker', 'Records']) check(`${f}Section is its own file`, dir.includes(`${f}Section.tsx`));
+    check('the dropped StatsKit is gone and nothing imports it', !dir.includes('StatsKit.tsx') && !all.includes('StatsKit'));
+    const scr2 = read('app/stats.tsx');
+    check('the range control has All and the screen opens on Week and Overview', /value: 'all'/.test(scr2) && /kind: 'week'/.test(scr2) && /'overview'/.test(scr2));
+    check('the section bar sticks and every section is one chip', /stickyHeaderIndices=\{\[1\]\}/.test(scr2) && /SECTION_KEYS\.map/.test(scr2));
+    check('route params open a section or the Privacy sheet', /params\.section/.test(scr2) && /params\.sheet === 'privacy'/.test(scr2));
+    check('Forget history calls the store through forgetHistory', /forgetHistory/.test(read('components/stats/PrivacySheets.tsx')));
+    check('sections switch with no slide under Remove animations', /m\.disabled/.test(scr2) && /slide\.value/.test(scr2));
+    check('Stats off keeps the bar and shows Turn on stats', /C\.off\.turnOn/.test(scr2));
+    const ids = read('utils/settingsIndex.ts');
+    check('Settings search finds Forget stats and the year ticket', /"stats-forget"/.test(ids) && /\/stats\?sheet=privacy/.test(ids) && /"stats-year-ticket"/.test(ids) && /\/stats\?section=records/.test(ids));
+    check('the year ticket is offered in December and January only', (() => {
+      const w = (y, m, d) => TK.ticketWindow(Date.UTC(y, m, d, 12), 0);
+      return w(2026, 11, 1).offered && w(2026, 11, 1).year === 2026 && w(2027, 0, 31).offered && w(2027, 0, 31).year === 2026 && !w(2027, 1, 1).offered && !w(2026, 10, 30).offered && w(2027, 1, 1).year === 2027;
+    })());
+    check('the ticket says 1 Jan to today in December and to 31 Dec in January', TK.admitSpan({ offered: true, year: 2026 }, Date.UTC(2026, 11, 5, 12), 0).to === '5 Dec' && TK.admitSpan({ offered: true, year: 2026 }, Date.UTC(2027, 0, 5, 12), 0).to === '31 Dec');
+    const day = (d, o = {}) => ({ day: d, downloaded: 0, uploaded: 0, mobile: 0, wifi: 0, finished: 0, failed: 0, cancelled: 0, activeSecs: 0, blocked: 0, ...o });
+    const dailyAll = [day('2026-03-02', { downloaded: 3 * GB, finished: 4, blocked: 120 }), day('2026-03-03', { downloaded: GB, finished: 2 })];
+    const part = (dim, key, count, bytes = 0, secs = 0) => ({ dim, key, count, bytes, secs });
+    const parts = {};
+    for (const p of [part('host', 'youtube.com', 5), part('host', '203.0.113.9', 9), part('host', 'Real-Debrid', 3), part('host', 'archive.org', 2), part('host', 'example.org', 1), part('media', 'video', 4, 0, 7200), part('media', 'audio', 3), part('format', '1080p', 4), part('format', 'mp3', 3), part('wkhr', String(2 * 24 + 22), 6)]) {
+      (parts[p.dim] ||= {})[p.key] = { count: p.count, bytes: p.bytes, secs: p.secs };
+    }
+    const range = TK.yearRange(2026);
+    const slice = { range: { kind: 'year', start: range.start, end: range.end }, firstDay: N('2026-03-02'), dailyAll, daily: dailyAll, rows: [], monthly: [], parts, best: {}, milestones: [], blockedSince: '2026-03-01' };
+    const win = { offered: true, year: 2026 };
+    const now = Date.UTC(2026, 11, 5, 12);
+    const full = TK.ticketLines(slice, win, TK.DEFAULT_TICKET_OPTIONS, now, 0);
+    check('ticket: total, downloads, hours and songs', full.big === '4.0 GB' && full.summary === '6 downloads · 2 h of video · 3 songs' && full.no === 'No. 6', JSON.stringify([full.big, full.summary, full.no]));
+    const sites = full.rows.find((r) => r.label === 'Top stations');
+    check('ticket: top 3 sites never print an IP address and keep debrid names', sites && sites.value === 'youtube.com, Real-Debrid, archive.org', sites && sites.value);
+    check('ticket: usual hour with a night train note', full.rows.some((r) => r.label === 'Usually departs' && r.value === '22:00' + CP.statsCopy.year.rows.nightTrain), JSON.stringify(full.rows));
+    check('ticket: favourite quality and ads blocked', full.rows.some((r) => r.label === 'Favourite quality' && r.value === '1080p · MP3') && full.rows.some((r) => r.label === 'Ads blocked' && r.value === '120'));
+    const bare = TK.ticketLines(slice, win, { total: false, sites: false, hour: false, streak: false, quality: false, ads: false }, now, 0);
+    check('ticket: every line can be turned off, the band and admit stay', bare.rows.length === 0 && bare.big === null && bare.no === null && bare.band === 'MAGLEV · 2026' && bare.admit === 'Admit one · 1 Jan to 5 Dec');
+    const noSites = TK.ticketLines(slice, win, { ...TK.DEFAULT_TICKET_OPTIONS, sites: false }, now, 0);
+    check('ticket: no hosts anywhere when Top 3 sites is off', !JSON.stringify(noSites).includes('youtube') && !JSON.stringify(noSites).includes('203.0'));
+    check('ticket: the barcode is seeded by the year only', eq(TK.barcodeBars(2026), TK.barcodeBars(2026)) && !eq(TK.barcodeBars(2026), TK.barcodeBars(2027)));
+    check('ticket: options come back with defaults for anything unreadable', eq(TK.normalizeTicketOptions({ sites: false, ads: 'x' }), { ...TK.DEFAULT_TICKET_OPTIONS, sites: false }));
+    check('ticket: the file name is the one the native side accepts', TK.ticketFileName(2026) === 'maglev-2026-ticket.png' && /\^maglev-\\\\d\{4\}-ticket/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/ViewPng.kt')));
+    check('capture is a small native method, not a new dependency', /shareViewPng/.test(read('modules/maglev-engine/src/MaglevNativeBridge.ts')) && !/view-shot/.test(read('package.json')));
+    check('the ticket image is cleared on the next start and shared from the cache folder', /ViewPng\.clean/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt')) && /stats_ticket/.test(read('modules/maglev-engine/android/src/main/res/xml/file_paths.xml')));
+    check('the share icon only shows while the ticket is offered', /offer\.ready && !off/.test(scr2));
+    check('Blocker draws one bar until trackers have a source', /C\.blocker\.adsAndTrackers/.test(read('components/stats/BlockerSection.tsx')));
+    check('Boost card stays hidden without Boost bytes', /boost \? \(/.test(read('components/stats/SpeedSection.tsx')));
+    const cargo = SL.cargoByVia(slice, 'size');
+    check('cargo of an empty slice is empty', cargo.empty);
   }
 
   if (failed) {

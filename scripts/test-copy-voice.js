@@ -82,11 +82,20 @@ async function main() {
   collect(copy.listsCopy.values, ['listsCopy', 'values'], 'value', items);
   collect(copy.listsCopy.providers, ['listsCopy', 'providers'], 'value', items);
   collect(copy.listsCopy.browser, ['listsCopy', 'browser'], 'notice', items);
+  // Stats screen: plain strings get the glossary and banned-word checks; empty states and notices sit in the groups above.
+  collect(copy.statsCopy, ['statsCopy'], 'fragment', items);
+  for (const k of ['statsCargo', 'statsSites', 'statsQuality', 'statsSpeed', 'statsBlocker', 'statsStreak', 'statsAll']) {
+    check(`empty.${k} exists and is linted with the empty states`, !!empty[k] && !!empty[k].title && !!empty[k].body);
+  }
+  for (const k of ['statsForgotten', 'statsForgetFailed', 'statsTicketFailed']) check(`notices.${k} exists`, typeof notices[k] === 'string');
+  check('Stats copy never says "source" (in the app it means a place Search looks in)', !items.filter((i) => i.path.startsWith('statsCopy.')).some((i) => /\bsources?\b/i.test(i.text)));
   check('copy.ts exports strings to lint', items.length > 60, String(items.length));
 
   const problems = [];
   for (const it of items) {
-    const prob = universalProblems(it.text, ACRONYMS, PROPER_WORDS, glossary);
+    // Stats labels are fragments ("of finished bytes", "1080p") and can start in lower case or with a space; unit names, months and the board's platform names are fine.
+    const frag = it.kind.startsWith('fragment');
+    const prob = universalProblems(frag ? it.text.trim() : it.text, frag ? [...ACRONYMS, 'MB', 'KB', 'GB', 'TB', 'MAGLEV'] : ACRONYMS, PROPER_WORDS, glossary).filter((x) => !(frag && /^(does not start with a capital|Title Case word)/.test(x)));
     const n = words(it.text).length;
     const endsPeriod = /\.$/.test(it.text);
     switch (it.kind) {
