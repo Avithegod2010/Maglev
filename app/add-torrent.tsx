@@ -1,7 +1,7 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
@@ -12,7 +12,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
-import { Banner, Button, Chip, EmptyBlock, MorphButton, Screen, TextField, useMorphSettle } from '../components/ui';
+import { Banner, Button, Chip, EmptyBlock, MorphButton, Screen, TextField, useMorphSettle, type TextFieldRef } from '../components/ui';
 import { ResolveProgress } from '../components/add/ResolveProgress';
 import { AddFileRow } from '../components/add/AddFileRow';
 import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../components/add/fileFilter';
@@ -148,6 +148,21 @@ export default function AddTorrentScreen() {
   const [sizesKnown, setSizesKnown] = useState(true);
   const [sending, setSending] = useState(false);
   const settleMorph = useMorphSettle();
+  // autoFocus runs while the screen is still sliding in, and Android then focuses the field without raising the
+  // keyboard. Focus by ref once the transition ends; the timer covers a transition that reports no end.
+  const linkRef = useRef<TextFieldRef>(null);
+  const navigation = useNavigation();
+  const focusOnArrival = !!params.multiple;
+  useEffect(() => {
+    if (!focusOnArrival) return;
+    const focus = () => linkRef.current?.focus();
+    const off = navigation.addListener('transitionEnd' as never, focus);
+    const timer = setTimeout(focus, 450);
+    return () => {
+      off();
+      clearTimeout(timer);
+    };
+  }, [navigation, focusOnArrival]);
   // Set once the person leaves, so a finished button settle does not navigate afterwards.
   const leftRef = useRef(false);
   useEffect(() => {
@@ -1275,6 +1290,7 @@ export default function AddTorrentScreen() {
   return (
     <Screen title={params.multiple ? addMenu.multipleTitle : 'Add a link'} onBack={close} scroll contentStyle={styles.inputContent}>
       <TextField
+        ref={linkRef}
         label="Link"
         value={text}
         onChangeText={onChangeText}
@@ -1284,7 +1300,6 @@ export default function AddTorrentScreen() {
         minLines={3}
         returnKeyType="go"
         onSubmitEditing={() => canSubmit && !manyLinks && submit(text)}
-        autoFocus={!!params.multiple}
         help={params.multiple ? 'One link on each line, or a block of text with links in it' : recognised ? recognisedCopy.line(recognised) : 'A video, web page, file, magnet or .torrent link'}
         error={phase === 'invalid' && message ? message : undefined}
         accessibilityLabel="Link"
