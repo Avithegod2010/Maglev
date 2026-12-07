@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::takeover::{
-    copy_and_hash, journal_path, rename_no_replace, temp_path, unchanged, Entry, Journal, Layout, Source, Stamp, Step,
-    TakeoverFailed, SPACE_MARGIN,
+    copy_and_hash, journal_path, put_aside, recover_journal, rename_no_replace, temp_path, unchanged, Entry, Journal,
+    Layout, Source, Stamp, Step, TakeoverFailed, SPACE_MARGIN,
 };
 pub use crate::takeover::ProviderIo;
 use std::sync::atomic::AtomicU64;
@@ -129,6 +129,22 @@ impl MaglevEngine {
         if !plan.dir.is_dir() {
             return Ok(TakeoverEnd::Failed(TakeoverFailed::new("removed", 0)));
         }
+        // A run before this one may have stopped past a delete. Its copy is the only one of that file: it goes into
+        // place (or beside a file that came back at the name) before anything here is copied.
+        self.keep_aside(id, recover_journal(&mut journal));
+        save(&journal)?;
+        // Drops every copy not yet swapped: the originals still hold the bytes.
+        let drop_copies = |j: &mut Journal| {
+            j.files.retain(|_, e| {
+                if matches!(e.step, Step::Copying | Step::Copied) {
+                    let _ = std::fs::remove_file(temp_path(Path::new(&e.path)));
+                    false
+                } else {
+                    true
+                }
+            });
+            let _ = j.save(&jpath);
+        };
         // Each file's source, in torrent order. Another app's files are opened through the provider now, so a piece
         // reaching into a later file can be read before that file is copied.
         let mut sources: Vec<Source> = Vec::with_capacity(plan.layout.files.len());
@@ -139,6 +155,12 @@ impl MaglevEngine {
             let src = if f.padding {
                 Source::Zeros
             } else if !plan.included.contains(&i) {
+                Source::Missing
+            } else if journal.files.get(&(i as u32)).is_some_and(|e| matches!(e.step, Step::Deleting | Step::Gone)) {
+                // Its copy is the only one and couldn't be moved yet: never copied over, moved on the next start.
+                if path.symlink_metadata().is_ok() {
+                    different.push(i as u32);
+                }
                 Source::Missing
             } else if journal.files.get(&(i as u32)).is_some_and(|e| e.step == Step::Copied) {
                 // Copied before Android closed Maglev: the copy is complete, and the original is opened only to be
@@ -174,18 +196,6 @@ impl MaglevEngine {
             m.takeover_failed = None;
         });
         self.save_meta();
-        // Drops every copy not yet swapped: the originals still hold the bytes.
-        let drop_copies = |j: &mut Journal| {
-            j.files.retain(|_, e| {
-                if matches!(e.step, Step::Copying | Step::Copied) {
-                    let _ = std::fs::remove_file(temp_path(Path::new(&e.path)));
-                    false
-                } else {
-                    true
-                }
-            });
-            let _ = j.save(&jpath);
-        };
         // Copy and hash, then swap. A file the other app changed between its copy and its delete is read again, a few
         // times at most; one that keeps changing is left as it is and asked about.
         let mut taken = 0u32;
@@ -211,6 +221,11 @@ impl MaglevEngine {
                 if free < stamp.size.saturating_add(SPACE_MARGIN) {
                     drop_copies(&mut journal);
                     return Ok(TakeoverEnd::Failed(TakeoverFailed::new("space", stamp.size + SPACE_MARGIN - free)));
+                }
+                if temp.symlink_metadata().is_ok() {
+                    // A copy no entry lists: it may hold the only bytes of some file, so it is never written over.
+                    drop_copies(&mut journal);
+                    return Ok(TakeoverEnd::Failed(TakeoverFailed::new("access", 0)));
                 }
                 journal.files.insert(key, Entry { path: real.to_string_lossy().into_owned(), step: Step::Copying, stamp });
                 save(&journal)?;
@@ -271,7 +286,13 @@ impl MaglevEngine {
                         e.step = Step::Deleting;
                     }
                     save(&journal)?;
-                    if !io.delete(&entry.path) && real.symlink_metadata().is_ok() {
+                    // The provider's answer alone isn't trusted (it says yes for a file it couldn't find): the name is
+                    // looked at again. The copy is dropped only while the file there still is the one it copied; a
+                    // different file there means the original went and another came back, and the copy is the only one.
+                    let _ = io.delete(&entry.path);
+                    let still_there = real.symlink_metadata().is_ok()
+                        && io.open(&entry.path).is_some_and(|f| unchanged(&entry.stamp, &f, &temp));
+                    if still_there {
                         journal.files.remove(&key);
                         let _ = std::fs::remove_file(&temp);
                         drop_copies(&mut journal);
@@ -290,7 +311,17 @@ impl MaglevEngine {
                         sources[key as usize] = Source::Own(real);
                         taken += 1;
                     }
-                    // A file came back at the name: the copy keeps its temporary name, listed, and the file is asked about.
+                    // A file came back at the name: the copy, now the only one of the file just deleted, goes beside it
+                    // under a free name, and the file at the name is asked about.
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        if let Ok(to) = put_aside(&temp, &real) {
+                            journal.files.remove(&key);
+                            save(&journal)?;
+                            self.keep_aside(id, vec![to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()]);
+                        }
+                        different.push(key);
+                    }
+                    // Not renamed: the entry stays `gone`, so the next start puts the copy in place.
                     Err(_) => different.push(key),
                 }
             }
@@ -304,6 +335,15 @@ impl MaglevEngine {
             }
         });
         Ok(TakeoverEnd::Done { taken, different: different.len() as u32 })
+    }
+
+    /// Copies put beside a file that came back at their name: listed until the question about that file is answered.
+    pub(super) fn keep_aside(&self, id: &str, names: Vec<String>) {
+        if names.is_empty() {
+            return;
+        }
+        self.meta.lock().update(id, |m| m.kept_aside.extend(names));
+        self.save_meta();
     }
 
     /// After a take-over the folder holds only Maglev's files, plus any of the other app's that match nothing: those

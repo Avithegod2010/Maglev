@@ -934,7 +934,7 @@ export default function TorrentDetailScreen() {
   const existingSheet = !choiceOpen || snap.takingOver
     ? null
     : fh.kind === 'mismatch' && mismatchNames.length > 0
-      ? differSheet(mismatchNames)
+      ? differSheet(mismatchNames, 4, snap.keptAside ?? [])
       : fh.kind === 'foreign' && takeFailed
         ? cantUseSheet(takeFailed.reason === 'space' ? { kind: 'space', moreBytes: takeFailed.moreBytes } : { kind: takeFailed.reason })
         : fh.kind === 'foreign' && snap.holdReason !== 'longer' && snap.existing && snap.existing.files > 0

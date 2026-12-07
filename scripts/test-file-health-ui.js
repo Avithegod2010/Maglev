@@ -145,7 +145,7 @@ async function main() {
   check('no dialog while a picker or a call owns the screen', m.folderChoiceDialog(fPick) === null && m.folderChoiceDialog(working) === null);
   check('the machine has no Use same folder event for foreign files', !/USE_SAME|sameFailed/.test(require('fs').readFileSync(require('path').join(__dirname, '../components/detail/fileHealthMachine.ts'), 'utf8')));
   const page = require('fs').readFileSync(require('path').join(__dirname, '../app/torrent/[id].tsx'), 'utf8');
-  check('the page shows the sheet for files that differ or are another app\'s, and the dialog for the rest', /existingSheet/.test(page) && /differSheet\(mismatchNames\)/.test(page) && /filesHereSheet\(snap\.existing\)/.test(page) && /const choice = choiceOpen && !existingSheet/.test(page));
+  check('the page shows the sheet for files that differ or are another app\'s, and the dialog for the rest', /existingSheet/.test(page) && /differSheet\(mismatchNames, 4, snap\.keptAside \?\? \[\]\)/.test(page) && /filesHereSheet\(snap\.existing\)/.test(page) && /const choice = choiceOpen && !existingSheet/.test(page));
   check('a torrent mid-add opens the sheet its check raises', /checkInvite/.test(page) && /checkingFiles/.test(page));
   check('Pick a folder opens the picker at the torrent folder', /\.pickFolder\(detail\?\.snapshot\.outputFolder \?\? null\)/.test(page));
 
@@ -190,6 +190,9 @@ async function main() {
   const many = ex.differSheet(['a', 'b', 'c', 'd', 'e', 'f']);
   check('sheet 4 lists four names and counts the rest', many.rows.length === 5 && many.rows[4].label === 'and 2 more' && many.title === '6 files are different', JSON.stringify(many.rows));
   check('sheet 4: one file is singular', ex.differSheet(['a']).title === '1 file is different');
+  check('sheet 4 has no line unless a copy was put aside', ex.differSheet(['a']).line === undefined);
+  const aside = ex.differSheet(['A.mkv'], 4, ['A (1).mkv']);
+  check('sheet 4 says where Maglev\'s copy went when a file came back at its name', aside.line.icon === 'info' && aside.line.text === "Maglev's copy is saved as A (1).mkv", JSON.stringify(aside.line));
   const cant = ex.cantUseSheet({ kind: 'space', moreBytes: 3.1 * GBn });
   check('sheet 5: one reason, New folder first', cant.title === "Can't use these files" && cant.line.text === 'Not enough space · 3.1 GB more' && labelsOf(cant) === 'New folder|Not now', JSON.stringify(cant));
   check('sheet 5 other reasons', ex.cantUseSheet({ kind: 'access' }).line.text === 'No access to this folder' && ex.cantUseSheet({ kind: 'removed' }).line.text === 'Storage was removed');

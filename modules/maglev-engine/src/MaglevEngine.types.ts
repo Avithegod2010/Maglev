@@ -499,6 +499,8 @@ export interface Snapshot {
   takingOver?: boolean;
   /** With `files_foreign`: why the last Continue stopped, for the "Can't use these files" sheet. Null or absent otherwise. */
   takeOverFailed?: TakeOverFailed | null;
+  /** Names Maglev's copies were saved under because a file came back at their own name during Continue. Empty or absent otherwise. */
+  keptAside?: string[];
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */

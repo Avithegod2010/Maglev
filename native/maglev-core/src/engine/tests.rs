@@ -1069,6 +1069,41 @@ fn continue_takes_over_matching_files_and_leaves_the_rest_for_the_question() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// Another app makes a file again at a name right after Maglev deleted its original there, and a later file can't be
+// deleted, so the run stops. Maglev's copy (the only one of the deleted file) is put beside the new file, and Continue
+// again never writes over it.
+#[test]
+fn a_file_made_again_at_its_name_never_costs_the_only_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    struct ComesBack;
+    impl ProviderIo for ComesBack {
+        fn open(&mut self, path: &str) -> Option<std::fs::File> {
+            std::fs::File::open(path).ok()
+        }
+        fn delete(&mut self, path: &str) -> bool {
+            if path.ends_with("a.bin") {
+                std::fs::remove_file(path).unwrap();
+                std::fs::write(path, vec![5u8; 16_384]).unwrap();
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444)).unwrap();
+                return true;
+            }
+            false
+        }
+    }
+    let theirs_a = vec![1u8; 16_384];
+    let (engine, base, id, dir) =
+        add_over_foreign("take-over-back", &[("a.bin", theirs_a.clone()), ("b.bin", vec![2u8; 16_384])]);
+    let end = engine.take_over(&id, &mut ComesBack).unwrap();
+    assert_eq!(end, TakeoverEnd::Failed(crate::takeover::TakeoverFailed::new("access", 0)));
+    // Continue again, with the provider working as it should.
+    let _ = engine.take_over(&id, &mut PathIo);
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![5u8; 16_384], "the new file is left as it is");
+    assert_eq!(std::fs::read(dir.join("a (1).bin")).unwrap(), theirs_a, "Maglev's copy kept beside it");
+    assert_eq!(engine.meta.lock().get(&id).unwrap().kept_aside, vec!["a (1).bin".to_string()]);
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // No access through the provider: nothing changes and the sheet can say why.
 #[test]
 fn continue_without_access_changes_nothing() {

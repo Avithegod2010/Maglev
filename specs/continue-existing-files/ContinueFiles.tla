@@ -25,7 +25,7 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS
   Files,   \* the torrent's files, e.g. {"f1", "f2"}
-  DESIGN   \* "takeover" (approved), "noRestat", "noJournal", "silentOverwrite", "pathAfterGrant"
+  DESIGN   \* "takeover" (approved), "noRestat", "noJournal", "silentOverwrite", "pathAfterGrant", "copyOverGone"
 
 Data == {"match", "partial", "mismatch", "blank"}
 Owners == {"none", "own", "foreign"}
@@ -127,13 +127,19 @@ YouNewFolder ==
 
 \* Start reading another app's file through the provider into Maglev's own
 \* temporary file. The journal is written first.
+\* A file whose journal says "gone" is never copied again: its temporary copy is
+\* the only one of the deleted original. The rejected "copyOverGone" design
+\* starts a copy over it when a file is back at the name.
 StartCopy(f) ==
   /\ app = "on" /\ phase = "checking" /\ grant
-  /\ owner[f] = "foreign" /\ journal[f] = "none" /\ verdict[f] = "unknown"
+  /\ owner[f] = "foreign" /\ verdict[f] = "unknown"
+  /\ \/ journal[f] = "none"
+     \/ DESIGN = "copyOverGone" /\ journal[f] = "gone"
   /\ journal' = [journal EXCEPT ![f] = "copying"]
   /\ temp' = [temp EXCEPT ![f] = "copying"]
   /\ snap' = [snap EXCEPT ![f] = data[f]]
-  /\ UNCHANGED <<app, phase, grant, owner, data, tdata, verdict, skip, replace, changes, lost, overwritten, refused>>
+  /\ lost' = (lost \/ journal[f] = "gone")
+  /\ UNCHANGED <<app, phase, grant, owner, data, tdata, verdict, skip, replace, changes, overwritten, refused>>
 
 \* The copy ends. Its hashes say whether any piece matched. A file with no
 \* matching piece is not taken over: its copy is deleted, the original stays.
@@ -167,16 +173,28 @@ SwapOut(f) ==
             /\ UNCHANGED temp
   /\ UNCHANGED <<app, phase, grant, data, tdata, snap, verdict, skip, replace, changes, overwritten, refused>>
 
-\* Rename Maglev's copy to the real name. It is now Maglev's own file.
+\* Rename Maglev's copy to the real name, never over a file there. It is now
+\* Maglev's own file.
 SwapIn(f) ==
   /\ app = "on" /\ phase = "checking"
-  /\ journal[f] = "gone" /\ temp[f] = "copied"
+  /\ journal[f] = "gone" /\ temp[f] = "copied" /\ owner[f] = "none"
   /\ owner' = [owner EXCEPT ![f] = "own"]
   /\ data' = [data EXCEPT ![f] = tdata[f]]
   /\ temp' = [temp EXCEPT ![f] = "none"]
   /\ journal' = [journal EXCEPT ![f] = "none"]
   /\ verdict' = [verdict EXCEPT ![f] = tdata[f]]
   /\ UNCHANGED <<app, phase, grant, tdata, snap, skip, replace, changes, lost, overwritten, refused>>
+
+\* Another app made a file again at the name after the delete: Maglev's copy, the
+\* only one of the deleted original, goes beside it under a free name (A (1).mkv)
+\* and is out of the model from here; the file at the name is asked about.
+SwapAside(f) ==
+  /\ app = "on" /\ phase = "checking"
+  /\ journal[f] = "gone" /\ temp[f] = "copied" /\ owner[f] # "none"
+  /\ temp' = [temp EXCEPT ![f] = "none"]
+  /\ journal' = [journal EXCEPT ![f] = "none"]
+  /\ verdict' = [verdict EXCEPT ![f] = "mismatch"]
+  /\ UNCHANGED <<app, phase, grant, owner, data, tdata, snap, skip, replace, changes, lost, overwritten, refused>>
 
 \* librqbit's check reads one of Maglev's own files (added paused: nothing written).
 CheckOwn(f) ==
@@ -268,6 +286,15 @@ OtherAppChanges(f) ==
   /\ verdict' = [verdict EXCEPT ![f] = "unknown"]
   /\ UNCHANGED <<app, phase, grant, owner, temp, tdata, journal, snap, skip, replace, lost, overwritten, refused>>
 
+\* Another app makes a file again at a name whose original Maglev has just deleted.
+OtherAppMakesFile(f) ==
+  /\ changes = 0
+  /\ journal[f] = "gone" /\ owner[f] = "none"
+  /\ owner' = [owner EXCEPT ![f] = "foreign"]
+  /\ \E d \in Data : data' = [data EXCEPT ![f] = d]
+  /\ changes' = 1
+  /\ UNCHANGED <<app, phase, grant, temp, tdata, journal, snap, verdict, skip, replace, lost, overwritten, refused>>
+
 \* Android closes Maglev. The dialog, the picker and the check's results are gone;
 \* the phase is saved as "held", "checking" (also for "ask": it checks again),
 \* "running" or "newFolder". Files on disk and the journal stay.
@@ -299,8 +326,8 @@ Next ==
   \/ CheckDone \/ YouStopCheck \/ YouReplace \/ YouSkipThem
   \/ AndroidClosesMaglev \/ MaglevStarts
   \/ \E f \in Files :
-       \/ StartCopy(f) \/ FinishCopy(f) \/ SwapOut(f) \/ SwapIn(f) \/ CheckOwn(f)
-       \/ DeleteReplaced(f) \/ Write(f) \/ OtherAppChanges(f)
+       \/ StartCopy(f) \/ FinishCopy(f) \/ SwapOut(f) \/ SwapIn(f) \/ SwapAside(f) \/ CheckOwn(f)
+       \/ DeleteReplaced(f) \/ Write(f) \/ OtherAppChanges(f) \/ OtherAppMakesFile(f)
 
 Spec == Init /\ [][Next]_vars
 

@@ -1914,6 +1914,8 @@ export const existingFilesCopy = {
   differ: {
     title: (n: number) => (n === 1 ? '1 file is different' : `${n} files are different`),
     more: (n: number) => `and ${n} more`,
+    // Another app made the file again while Maglev swapped its copy in, so Maglev's copy was saved under a new name.
+    keptAside: (names: string) => `Maglev's copy is saved as ${names}`,
   },
   cantUse: {
     title: "Can't use these files",

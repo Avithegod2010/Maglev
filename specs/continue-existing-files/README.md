@@ -35,7 +35,7 @@ stateDiagram-v2
   Dialog --> NewFolder: New folder
 ```
 
-Per file, the swap is `none → copying → copied → gone → none` in the saved journal; Android closing Maglev deletes a `copying` temp, keeps `copied` for the next start, and renames a `gone` temp first thing.
+Per file, the swap is `none → copying → copied → gone → none` in the saved journal; Android closing Maglev deletes a `copying` temp, keeps `copied` for the next start, and renames a `gone` temp first thing (beside the name, under a free one, when another app made a file there again).
 
 ## Rules
 
@@ -52,10 +52,11 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 
 | Design | What it did | Result |
 |---|---|---|
-| `ContinueFiles.cfg` | The approved design. | All rules hold (25,607 states). |
+| `ContinueFiles.cfg` | The approved design. | All rules hold (32,414 states). |
 | `NoRestat.cfg` | Deletes the other app's file without checking it is still the file that was copied. | `NoBytesLost` breaks in 6 steps: the other app rewrites the file during the copy, and the new bytes are deleted. |
 | `NoJournal.cfg` | Keeps no swap record; Maglev starting deletes every leftover temporary file. | `NoBytesLost` breaks in 7 steps: Android closes Maglev after the original is deleted and before the rename, and the start-up sweep deletes the only copy. |
 | `SilentOverwrite.cfg` | librqbit as it is today: files that don't match are written over. | `NoSilentOverwrite` breaks in 3 steps. |
+| `CopyOverGone.cfg` | A second Continue copies whatever is at a name whose original was already deleted. | `NoBytesLost` breaks in 7 steps: another app makes a file again at the name after the delete, and its copy is written over the only copy of the original. |
 | `PathAfterGrant.cfg` | After you allow the folder, the engine writes the other app's files by path. | `OnlyCheckedFiles` breaks in 3 steps, and the next write is refused (`NeverWriteForeign`): a tree grant doesn't make the path writable. |
 
 ## Actions and the code they will stand for
@@ -68,11 +69,12 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 | `PickerGrants`, `PickerBack` | `pickFolder` in `MaglevEngineModule.kt` with `EXTRA_INITIAL_URI`, then the grant check. |
 | `StartCopy`, `FinishCopy` | `engine/takeover.rs` `take_over` calls `takeover.rs` `copy_and_hash` with read descriptors from `storage/Takeover.kt` (`Io.open`); the journal (`takeover.rs` `Journal`) is written with `write_atomic` before each step. |
 | `SwapOut`, `SwapIn` | `takeover.rs` `unchanged` (size, date, first and last MiB through a fresh descriptor), then `Takeover.kt` `Io.delete`; `takeover.rs` `rename_no_replace`. |
+| `SwapAside` | `rename_no_replace` fails with a file at the name: `takeover.rs` `put_aside` renames the copy to the first free name (`A (1).mkv`), `kept_aside` names it on the "files are different" sheet. Start-up does the same for a `gone` entry (`recover_journal`, also run at the start of every take-over). |
 | `CheckOwn` | librqbit's initial check, torrent added paused and held from the planner (`engine/tick.rs` leaves a gated torrent out of the plan). |
 | `CheckDone` | `engine/gate.rs` `run_gates` / `judge_gate`: once the check has ended, a file with no verified piece and some byte that isn't zero is a mismatch and sets `files_mismatch`; otherwise the gate opens and the planner starts the torrent. |
 | `YouReplace`, `YouSkipThem`, `DeleteReplaced` | `resolve_files` `replace_mismatch` / `skip_mismatch` (`engine/add.rs`); `resolve_held` for another app's files. |
 | `Write` | librqbit writing pieces. |
-| `OtherAppChanges` | Another app. No Maglev code runs. |
+| `OtherAppChanges`, `OtherAppMakesFile` | Another app. No Maglev code runs. A `gone` entry is never copied again (`take_over_inner` skips it), and a copy is opened with `create_new`, so nothing is written over a copy at the temporary name. |
 | `AndroidClosesMaglev`, `MaglevStarts` | Process death; `MaglevEngine::new` runs `takeover::recover` on `<sessionDir>/takeover/*.json` before the session starts, and Kotlin starts the take-over again (`EngineHost.resumeTakeOvers`, from `take_overs_waiting`). |
 
 ## What the model leaves out
