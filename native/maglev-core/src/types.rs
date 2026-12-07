@@ -247,6 +247,10 @@ pub struct AddOptions {
     /// torrent and asked about. Never read from JSON.
     #[serde(skip)]
     pub foreign_left: Vec<u32>,
+    /// An included file that isn't in the folder yet is left missing at the add (librqbit makes it on its first write)
+    /// instead of being made empty at once. Kotlin sets it for a folder in staging mode: the user's own copy of the
+    /// file is read into staging after the add, and that read never writes over a file that is already there.
+    pub keep_missing_files: bool,
 }
 
 /// Folder name used under a custom output folder, so two multi-file torrents never mix files.

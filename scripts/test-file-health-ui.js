@@ -185,6 +185,7 @@ async function main() {
   const fileSheet = require('fs').readFileSync(require('path').join(__dirname, '../components/detail/ExistingFilesSheet.tsx'), 'utf8');
   check('another app\'s shorter file: Continue takes it over through the allowed folder', /e\.own \? answer\('continue'\) : continueOther\(\)/.test(fileSheet) && /takeOverDownload\(d\.id, d\.folder, picked\.uri\)/.test(fileSheet));
   check('the checking list offers Cancel only while files are taken over', /onCancel=\{snap\.takingOver \? cancelTakeOver : undefined\}/.test(page));
+  check('no sheet and no folder question cover the checking list while files are taken over', /const existingSheet = !choiceOpen \|\| snap\.takingOver/.test(page) && /const choice = choiceOpen && !existingSheet && !snap\.takingOver \?/.test(page));
   const differ = ex.differSheet(['S01E03.mkv', 'S01E03.srt']);
   check('sheet 4: names with a cross, Skip them primary, Replace danger, New folder', differ.title === '2 files are different' && differ.rows.length === 2 && differ.rows.every((r) => r.state === 'different') && labelsOf(differ) === 'Skip them|Replace|New folder' && differ.buttons[1].variant === 'danger', JSON.stringify(differ));
   const many = ex.differSheet(['a', 'b', 'c', 'd', 'e', 'f']);

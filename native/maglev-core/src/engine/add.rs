@@ -440,6 +440,7 @@ impl MaglevEngine {
             // the only one, so an unfiltered `url-list` inside the bytes is never merged back in.
             web_seeds: Some(web_seeds_for(&r.web_seeds, &r.torrent_bytes)),
             replace_web_seeds: true,
+            keep_missing_files: opts.keep_missing_files,
             ..Default::default()
         };
         match self
@@ -747,6 +748,9 @@ impl MaglevEngine {
                 sort_folders: pending.sort_folders.clone(),
                 folder_exact: pending.folder_exact,
                 foreign_left: pending.foreign_left.clone(),
+                // Only an add that Kotlin follows with a read of the folder's files asks for this, and a pending add
+                // has no such read after it.
+                keep_missing_files: false,
             };
             // Removed, or answered differently, while the metadata was being read: add nothing.
             if !self.pending_still_wanted(&id, &pending) {
