@@ -855,7 +855,7 @@ export const backupCopy = {
   restoredQueueTitle: 'Restored downloads',
   export: { title: 'Export backup', subtitle: 'Save your settings, bookmarks and lists to one file.' },
   restore: { title: 'Restore from backup', subtitle: 'Pick a backup file from this phone.' },
-  includeStats: { title: 'Include stats', restore: 'Stats', note: 'Stats include the names of what you downloaded.' },
+  includeStats: { title: 'Include stats', restore: 'Stats', note: 'Stats include the names of what you downloaded and the sites they came from.' },
   last: (when: string) => `Last backup ${when}`,
   never: 'No backup yet',
   secrets: 'Passwords, API keys and tokens are never saved in a backup.',
