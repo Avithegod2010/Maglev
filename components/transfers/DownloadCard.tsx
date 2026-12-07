@@ -87,7 +87,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
   const status = boosting && baseStatus.slot === 'speed' ? { ...baseStatus, bolt: true } : baseStatus;
   const pct = Math.round(downloadProgress(d) * 100);
   const indeterminate = isIndeterminate(d);
-  const [finishing, endFinish] = useFinishMoment(d.id, d.state === 'downloading', d.state === 'finished', selectionMode);
+  const [finishing, endFinish] = useFinishMoment(d.id, d.state === 'downloading' || d.state === 'verifying', d.state === 'finished', selectionMode);
 
   const swipe = swipePlan({ action, busy: false, selectionMode, enabled: swipeEnabled });
   const onSwipeRight = () => {

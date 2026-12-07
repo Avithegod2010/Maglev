@@ -156,12 +156,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const folder = sub != null && root ? saveFolder(root, sub) : null;
   const folderMissing = sub != null && folder == null;
 
+  // Declared before the early return: the sheet mounts with no item and gets one later, so a hook below it would change the hook count.
+  const settleMorph = useMorphSettle();
   if (!it) return null;
   const adding = phase === 'adding';
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
   const askAudio = probe ? needsAudioPicker(variant, probe.audioTracks) : false;
 
-  const settleMorph = useMorphSettle();
   const start = async () => {
     if (phase !== 'ready' || !probe || !variant) return;
     setPhase('adding');

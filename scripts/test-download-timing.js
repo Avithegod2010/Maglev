@@ -198,6 +198,9 @@ async function main() {
   const stripSrc = fs.readFileSync(path.join(__dirname, '..', 'utils', 'boost.ts'), 'utf8');
   check('boost: the strip says a skipped site stays on Wi-Fi when nothing else is boosting', /oneConnection && s|enabled && oneConnection/.test(stripSrc) && /case 'idle':\s+default:\s+return stays/.test(stripSrc));
   check('boost: the download page shows that line in Compact too', /<OneConnectionNote boostOff=\{d\.boostOff\} \/>/.test(fs.readFileSync(path.join(__dirname, '..', 'app', 'download', '[id].tsx'), 'utf8')));
+  // The mock seeds torrents that are downloading; a running torrent is running work for Boost too.
+  check('boost: a running torrent counts as running work', (await e.getBoostStatus()).state === 'boosting');
+  for (const t of (await e.listTorrents()).torrents ?? []) await e.pause?.(t.id);
   check('boost: nothing running reads idle', (await e.getBoostStatus()).state === 'idle');
 
   m.clear();
