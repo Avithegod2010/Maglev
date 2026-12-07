@@ -108,6 +108,8 @@ pub struct DownloadOptions {
     pub category: Option<String>,
     /// Where the add came from, for the Stats screen. Saved with the record and shown in the download JSON as it is.
     pub stats: Option<StatsTag>,
+    /// Which video this add is (a video-site read): its origin, quality, length and height.
+    pub video: Option<crate::http_dl::existing::VideoMark>,
 }
 
 /// What the post-step makes of the sound. Saved with the record, so a restart converts the same way.

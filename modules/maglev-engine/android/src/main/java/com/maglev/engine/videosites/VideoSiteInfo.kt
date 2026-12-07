@@ -598,6 +598,18 @@ object VideoSiteInfo {
         // Marks a sound save, so a duplicate check later tells sound from video by this and not by the file's extension.
         if (o.audioOnly || o.extractAudio) opts["sound"] = true
         opts["name"] = fileName(info, o, named)
+        // Which video and quality this is, so Maglev's own earlier files of it are recognised after the list forgot them.
+        // The media links are signed anew on every read and can't tell.
+        if (info.id.isNotEmpty() && info.site.isNotEmpty()) {
+            val video = LinkedHashMap<String, Any?>()
+            video["origin"] = "${info.site}:${info.id}"
+            video["key"] = listOf(o.height?.toString() ?: "", if (o.audioOnly || o.extractAudio) "sound" else "video", o.ext, if (o.audio != null) "parts" else "one").joinToString("|")
+            info.durationSec?.let { video["durationSec"] = it }
+            o.height?.let { video["height"] = it }
+            // A playlist or batch skips what is already there; a single add asks.
+            if (batch != null) video["skipExisting"] = true
+            opts["video"] = video
+        }
         if (folder != null) opts["folder"] = folder
         val a = o.audio
         if (a != null) {

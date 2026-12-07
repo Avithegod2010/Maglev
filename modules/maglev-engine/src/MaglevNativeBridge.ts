@@ -13,6 +13,7 @@ import type {
   DebridService,
   Detail,
   DownloadOptions,
+  ExistingAnswer,
   StreamProbe,
   DownloadSnapshot,
   EngineErrorCode,
@@ -189,7 +190,7 @@ const USER_ACTION_METHODS: readonly string[] = [
   // Limits
   'setGlobalLimits', 'setTorrentLimits', 'setDownloadLimits',
   // Link downloads
-  'pauseDownload', 'resumeDownload', 'resumeDownloadAnyway', 'retryDownload', 'removeDownload',
+  'pauseDownload', 'resumeDownload', 'resumeDownloadAnyway', 'resolveExistingDownload', 'retryDownload', 'removeDownload',
   'allowLanHost', 'refreshDownloadUrl',
   // Debrid: sign-in, lookups and everything that changes a job
   'debridConnectStart', 'debridConnectPoll', 'debridSaveKey', 'debridCheck', 'addDebridTorrent', 'debridJobAction',
@@ -906,6 +907,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public resumeDownloadAnyway(id: string): Promise<EngineResult> {
     return this.route('resumeDownloadAnyway', id);
+  }
+  public resolveExistingDownload(id: string, action: ExistingAnswer): Promise<EngineResult> {
+    return this.route('resolveExistingDownload', id, action);
   }
   public retryDownload(id: string): Promise<EngineResult> {
     return this.route('retryDownload', id);

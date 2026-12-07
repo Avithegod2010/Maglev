@@ -31,7 +31,7 @@ const TS_SYNC_BYTE: u8 = 0x47;
 const TS_SYNC_SCAN_LIMIT: usize = 4096;
 
 /// Drops disguised image/header bytes prepended before the first 188-byte MPEG-TS sync sequence.
-fn strip_ts_prefix(data: &[u8]) -> &[u8] {
+pub(super) fn strip_ts_prefix(data: &[u8]) -> &[u8] {
     if data.first() == Some(&TS_SYNC_BYTE) || data.len() <= TS_PACKET_LEN * 2 + 1 {
         return data;
     }
@@ -83,6 +83,8 @@ struct TrackRun {
     done: usize,
     /// Byte length of the part file after those segments.
     bytes: u64,
+    /// Byte length of the last whole segment (saved so a later add of the same video can check it).
+    last_len: u64,
 }
 
 enum TrackEnd {
@@ -247,6 +249,13 @@ impl Downloads {
         let total_items = resolved.total_items();
         let est = resolved.est_bytes;
         self.finalize_pending_sort(id, &wanted, None)?;
+        // Maglev's own parts or finished file of this same video, when the add came from a site read.
+        let shape: Vec<(String, usize)> = resolved
+            .tracks
+            .iter()
+            .map(|t| (format!("{:?}", t.role).to_lowercase(), t.items.len()))
+            .collect();
+        let found = self.inspect_stream(id, &wanted, &shape);
 
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
@@ -267,13 +276,16 @@ impl Downloads {
             if rec.name.is_empty() {
                 let folder = PathBuf::from(&rec.folder);
                 let key = rec.folder.clone();
-                rec.name = unique_name(&wanted, |n| {
+                let free = |n: &str| {
                     final_path(&folder, n).exists()
                         || part_path(&folder, n).exists()
                         || folder.join(format!("{n}.video.part")).exists()
                         || folder.join(format!("{n}.audio.part")).exists()
                         || taken_by_others.contains(&format!("{key}\u{0}{n}"))
-                });
+                };
+                // A name another transfer of this list holds is never adopted.
+                let found = if taken_by_others.contains(&format!("{key}\u{0}{wanted}")) { Inspect::Fresh } else { found };
+                Downloads::apply_inspect(rec, found, &wanted, free);
                 rec.remux_to_mp4 = rewrap;
             } else if rec.remux_to_mp4 && !rewrap {
                 // The name is fixed at the first probe. A later probe (a new link, a restart) that no longer finds one
@@ -500,11 +512,12 @@ impl Downloads {
                 tracks: runs
                     .iter()
                     .zip(c.tracks.iter())
-                    .map(|(r, t)| TrackSide { done: r.done, bytes: r.bytes, total: t.items.len() })
+                    .map(|(r, t)| TrackSide { done: r.done, bytes: r.bytes, total: t.items.len(), last_len: Some(r.last_len).filter(|n| *n > 0) })
                     .collect(),
             });
             // Skipped when the download was removed meanwhile.
             let guard = self.inner.lock();
+            sc.origin = guard.records.get(c.id).and_then(|r| r.video.as_ref()).and_then(|v| v.sidecar_origin());
             if guard.records.contains_key(c.id) {
                 let _ = sc.save(&sidecar_path(c.folder, c.name));
             }
@@ -518,7 +531,13 @@ impl Downloads {
         if !probed {
             loop {
                 match self.do_probe_stream(&id).await {
-                    Ok(()) => break,
+                    Ok(()) => {
+                        // A file already there waits for the user's answer.
+                        if self.hold_if_existing(&id) {
+                            return;
+                        }
+                        break;
+                    }
                     Err(ProbeFail::Net) => {
                         if !self.transient(&id, None).await {
                             return;
@@ -640,6 +659,7 @@ impl Downloads {
         // Open one part file per track and decide where each continues.
         let side = Sidecar::load(&sidecar_path(&folder, &name)).and_then(|s| s.stream);
         let tracks = &resolved.tracks;
+        let adopted = self.update(&id, |r, _| r.adopted).unwrap_or(false);
         let mut runs: Vec<TrackRun> = Vec::new();
         for (i, t) in tracks.iter().enumerate() {
             let path = folder.join(plan::part_file_name(&name, t.role));
@@ -652,13 +672,26 @@ impl Downloads {
             };
             let saved = side.as_ref().filter(|s| s.tracks.len() == tracks.len()).and_then(|s| s.tracks.get(i));
             let flen = file.metadata().map(|m| m.len()).unwrap_or(0);
-            let (done, bytes) = plan::resume_point(saved, t.items.len(), flen);
+            let (mut done, mut bytes) = plan::resume_point(saved, t.items.len(), flen);
+            let mut last_len = saved.and_then(|s| s.last_len).unwrap_or(0);
+            // Parts taken over from an earlier add of the same video: another rendition can share the name and the
+            // segment count, so one segment fetched again must equal the end of the part before it is trusted.
+            if adopted && done > 0 {
+                let holds = match saved {
+                    Some(s) => self.last_segment_holds(&ctx, t, s, &file, bytes).await,
+                    None => false,
+                };
+                if !holds {
+                    (done, bytes, last_len) = (0, 0, 0);
+                }
+            }
             if let Err(e) = file.set_len(bytes) {
                 self.dispatch(&id, io_event(&e, 0));
                 return;
             }
-            runs.push(TrackRun { file: Arc::new(file), done, bytes });
+            runs.push(TrackRun { file: Arc::new(file), done, bytes, last_len });
         }
+        self.update(&id, |r, _| r.adopted = false);
         let held0: u64 = runs.iter().map(|r| r.bytes).sum();
         let done0: usize = runs.iter().map(|r| r.done).sum();
         let free = tokio::task::block_in_place(|| free_space(&folder));
@@ -883,6 +916,7 @@ impl Downloads {
                 Streamed::Done(pos) => {
                     let _ = tokio::task::block_in_place(|| file.set_len(pos));
                     runs[ti].bytes = pos;
+                    runs[ti].last_len = pos;
                     runs[ti].done = 1;
                     let held: u64 = runs.iter().map(|r| r.bytes).sum();
                     let done_sum: usize = runs.iter().map(|r| r.done).sum();
@@ -1092,6 +1126,7 @@ impl Downloads {
                 return if matches!(ev, Event::Transient { .. }) { TrackEnd::Broken } else { TrackEnd::Fatal(ev) };
             }
             runs[ti].bytes += len;
+            runs[ti].last_len = len;
             runs[ti].done += 1;
             // Written: its memory goes back to the segments waiting behind it.
             drop(data);

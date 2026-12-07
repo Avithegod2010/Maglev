@@ -31,6 +31,11 @@ pub struct TrackSide {
     pub done: usize,
     pub bytes: u64,
     pub total: usize,
+    /// Byte length of the last whole segment written (the one numbered `done - 1`). A new add of the same video checks
+    /// it by fetching that segment again and comparing it with the last `last_len` bytes of the part file. Records from
+    /// before this field load as None and are never adopted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_len: Option<u64>,
 }
 
 /// The stream part of a resume record: one entry per track (video then audio, or one).
@@ -50,6 +55,11 @@ pub struct Sidecar {
     /// Set by stream downloads only (`segments` then holds one placeholder range).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream: Option<StreamSide>,
+    /// Which video this partial file is: the site and video id from the read, then the quality (`youtube:abc|1080|mp4`).
+    /// The media links of a site are signed and change on every read, so `url` can't tell a later add of the same video
+    /// from another one; this can. Left out for a plain link download.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 /// `scheme://host[:port]/path`: no user name, password, query or fragment. A string that is not a URL is cut at the
@@ -76,7 +86,14 @@ impl Sidecar {
             validator,
             segments: vec![Segment { start: 0, end, pos: 0 }],
             stream: None,
+            origin: None,
         }
+    }
+
+    /// The same record, marked as one video's partial file (see `origin`).
+    pub fn with_origin(mut self, origin: Option<String>) -> Self {
+        self.origin = origin;
+        self
     }
 
     /// Bytes held by a stream record, summed over its tracks (0 for any other record).
@@ -322,7 +339,7 @@ mod tests {
         let p = sidecar_path(&d, "a.mp4");
         let mut s = Sidecar::new("https://x.test/i.m3u8?token=SECRET", "a.mp4", Some(9), None);
         s.stream = Some(StreamSide {
-            tracks: vec![TrackSide { done: 3, bytes: 300, total: 10 }, TrackSide { done: 1, bytes: 50, total: 4 }],
+            tracks: vec![TrackSide { done: 3, bytes: 300, total: 10, last_len: Some(100) }, TrackSide { done: 1, bytes: 50, total: 4, last_len: None }],
         });
         s.save(&p).unwrap();
         let back = Sidecar::load(&p).unwrap();
@@ -405,6 +422,23 @@ mod tests {
         assert_eq!(s.segments, vec![Segment { start: 0, end: 999, pos: 300 }]);
         assert_eq!(s.resume_offset(), 300);
         assert!(!s.is_split());
+    }
+
+    #[test]
+    fn the_video_mark_round_trips_and_an_old_record_has_none() {
+        let d = temp_dir("origin");
+        let p = sidecar_path(&d, "v.mp4");
+        let s = Sidecar::new("https://x.test/v.mp4?sig=SECRET", "v.mp4", Some(9), None).with_origin(Some("youtube:abc|1080".into()));
+        s.save(&p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("youtube:abc|1080") && !text.contains("SECRET"));
+        assert_eq!(Sidecar::load(&p).unwrap().origin.as_deref(), Some("youtube:abc|1080"));
+        std::fs::write(&p, br#"{"version":1,"url":"u","name":"n","total":null,"validator":null,"segments":[{"start":0,"end":1,"pos":0}]}"#).unwrap();
+        assert_eq!(Sidecar::load(&p).unwrap().origin, None);
+        // A plain link's record never writes the field.
+        Sidecar::new("u", "n", None, None).save(&p).unwrap();
+        assert!(!std::fs::read_to_string(&p).unwrap().contains("origin"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -2905,6 +2905,9 @@ object EngineHost {
     /** The user allows the typed host of a download that failed with LAN_ADDRESS. The caller retries afterwards. */
     fun allowLanHost(id: String) = call { NativeCore.nativeAllowLanHost(id) }
 
+    /** The answer for a download that waits on a file already in its folder: keep, again, continue or start_over. */
+    fun resolveExistingDownload(id: String, action: String) = call { NativeCore.nativeResolveExistingDownload(id, action) }.also { pollNow() }
+
     fun setDownloadLimits(id: String, limits: Map<String, Any?>) =
         call { NativeCore.nativeSetDownloadLimits(id, Json.toJson(Json.snakeify(limits))) }
 

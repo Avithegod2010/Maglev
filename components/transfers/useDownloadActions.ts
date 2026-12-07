@@ -124,6 +124,8 @@ export function useDownloadActions(): DownloadActions {
         case 'downloadAgain':
           retry(d.id);
           break;
+        // The page opens the sheet that asks what to do with the file already there.
+        case 'chooseExisting':
         case 'newLink':
           openPage(d.id);
           break;

@@ -42,6 +42,15 @@ impl Downloads {
         };
         let sort_folders = should_sort.then(|| self.sort_config.lock().folders.clone());
         let url_str = clean.to_string();
+        // A playlist skips a video whose file is already there, without asking. Only where the file's place is known
+        // now: a sorted add picks its type folder after the probe, which then answers for it (`auto_keep_if_skipped`).
+        if let (Some(v), Some(n), false) = (opts.video.as_ref(), requested_name.as_deref(), should_sort) {
+            if v.skip_existing && final_path(Path::new(&folder), n).is_file() {
+                let mut e = EngineError::duplicate(String::new());
+                e.message = "Already here".to_string();
+                return Err(e);
+            }
+        }
         let block = self.first_block();
         let id = {
             let mut inner = self.inner.lock();
@@ -94,6 +103,7 @@ impl Downloads {
                 sort_fallback,
                 sort_category,
                 sort_folders,
+                video: opts.video.clone().filter(|v| !v.origin.is_empty()),
                 added_at: now_secs(),
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
@@ -203,6 +213,10 @@ impl Downloads {
 
     pub fn resume(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
         self.state_of(id).ok_or_else(EngineError::not_found)?;
+        // A file already in the folder needs its answer first (`resolve_existing`); a resume must not skip it.
+        if self.is_held(id) {
+            return Ok(());
+        }
         {
             // Added with `paused: true` and its first link check not yet through: the check pauses it when it ends. The
             // check ends under this same lock, so either it already paused the download (handled below) or it finds
@@ -631,6 +645,7 @@ impl Downloads {
                     "audio_convert": r.audio_convert,
                     "mux_progress": if r.mux_needed && r.state == State::Verifying { r.mux_progress } else { None },
                     "folder": r.folder,
+                    "existing": r.existing,
                     "debrid_job_id": r.debrid_job_id,
                     "secret_link": r.secret_link,
                     "file_key": r.file_key,

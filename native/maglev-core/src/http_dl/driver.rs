@@ -91,6 +91,9 @@ mod actions;
 mod govern;
 mod transfer;
 mod files;
+/// Files already in the folder: the first look, and the user's answer.
+mod existing_run;
+use existing_run::Inspect;
 
 pub use self::options::{AudioConvert, DownloadOptions, ExpectedHash, HeaderOptions, HostCookie};
 pub use self::record::{DlErrInfo, DlRecord};

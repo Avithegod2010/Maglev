@@ -9,7 +9,7 @@ import { doneLead } from './stats/format.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
-import { audioCopy, sortByTypeCopy } from '../constants/copy.ts';
+import { audioCopy, existingFile, sortByTypeCopy } from '../constants/copy.ts';
 import { debridRowCopy } from './debridCopy.ts';
 import type { DebridService } from 'maglev-engine';
 
@@ -28,7 +28,8 @@ export type DownloadActionKind =
   | 'open'
   | 'pickFolder'
   | 'openNetworkSettings'
-  | 'freeSpace';
+  | 'freeSpace'
+  | 'chooseExisting';
 
 export interface DownloadAction {
   kind: DownloadActionKind;
@@ -304,6 +305,7 @@ export function downloadStatus(
       return mk(lead, 'download', pct, right.value, right.slot, right.full);
     }
     case 'paused': {
+      if (d.existing) return held(existingFile.status, 'muted');
       // Same as a torrent: danger, with the card's button ("Free up space") as the way out.
       if (d.pausedBy === 'storage_full') return held(reasonFor('storage_full')!.short, 'danger');
       if (d.pausedBy === 'storage_unavailable') return held(FOLDER_GONE_CARD, 'danger', FOLDER_GONE_TEXT);
@@ -444,6 +446,7 @@ const A = {
   pickFolder: { kind: 'pickFolder', icon: 'folder', label: 'Pick folder again' },
   openSettings: { kind: 'openNetworkSettings', icon: 'settings', label: 'Open settings' },
   freeSpace: { kind: 'freeSpace', icon: 'trash', label: 'Free up space' },
+  chooseExisting: { kind: 'chooseExisting', icon: 'folder', label: existingFile.choose },
 } as const satisfies Record<string, DownloadAction>;
 
 /** Every action that makes sense now, the most useful first. The card shows the first; the sheet shows all. */
@@ -455,6 +458,8 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
     case 'queued':
       return [A.pause];
     case 'paused': {
+      // A file already in the folder needs its answer before anything is fetched; Resume would only be refused.
+      if (d.existing) return [A.chooseExisting];
       if (d.pausedBy === 'storage_unavailable') return [A.pickFolder];
       if (d.pausedBy === 'storage_full') return [A.freeSpace];
       if (d.pausedBy === 'fgs_timeout') return [A.resume];

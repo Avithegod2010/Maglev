@@ -120,6 +120,16 @@ pub struct DlRecord {
     /// records, which then read the current names.
     #[serde(default)]
     pub sort_folders: Option<crate::config::SortByTypeFolders>,
+    /// The video this download is, when it came from a site read: used to recognise Maglev's own earlier files of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<crate::http_dl::existing::VideoMark>,
+    /// A file already in the folder waits for the user's answer; the download stays paused until it comes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing: Option<crate::http_dl::existing::Existing>,
+    /// This download continues Maglev's own part files of the same video: before a stream track goes on, its last
+    /// whole segment is fetched again and compared. Cleared once checked.
+    #[serde(default)]
+    pub adopted: bool,
 }
 
 impl Default for DlRecord {
@@ -176,6 +186,9 @@ impl Default for DlRecord {
             sort_fallback: false,
             sort_category: None,
             sort_folders: None,
+            video: None,
+            existing: None,
+            adopted: false,
         }
     }
 }
