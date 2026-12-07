@@ -147,6 +147,8 @@ export interface VideoSiteOption {
   label: string;
   /** The short edge of the picture, which is what the label shows (a 720x1280 phone video is 720p). Null for audio and unknown sizes. */
   height: number | null;
+  /** True for an HDR row ("2160p HDR"): a 10-bit picture that keeps its HDR colour. Always its own choice, never what a quality setting or a Quick card picks. */
+  hdr?: boolean;
   /** True for the audio-only row. */
   audioOnly: boolean;
   /** True when Audio only fetches a single combined video file and copies its sound track into `.m4a`. */
@@ -553,6 +555,33 @@ export function pictureJoins(f: { vcodec?: string | null; dynamic_range?: string
   return true;
 }
 
+/** Shortest HDR picture offered: below 1080p an HDR copy is not worth a second row. */
+const HDR_MIN_HEIGHT = 1080;
+
+/** Most HDR rows offered, tallest first. */
+const MAX_HDR_ROWS = 3;
+
+/**
+ * Whether a picture-only stream is an HDR one the joiner can keep as HDR: the site calls it HDR10 or HLG, and it is
+ * VP9 profile 2 (yt-dlp names it `vp9.2` in WebM and `vp09.02.…` in mp4) or 10-bit AV1. Both go into an mp4 with their
+ * colour information (Kotlin `StreamMuxer.vp9Joinable`); HDR10+ and Dolby Vision are not offered. `pictureJoins` stays
+ * SDR-only, so no HDR picture can ever stand in for an SDR row.
+ */
+export function hdrPictureJoins(f: { vcodec?: string | null; dynamic_range?: string | null }): boolean {
+  const range = (f.dynamic_range ?? '').trim().toUpperCase();
+  if (range !== 'HDR10' && range !== 'HLG') return false;
+  const parts = (f.vcodec ?? '').trim().toLowerCase().split('.');
+  if (parts[0] === 'vp9') return parts[1] === '2';
+  if (parts[0] === 'vp09') return Number(parts[1]) === 2 && (parts.length < 4 || parts[3] === '10');
+  if (parts[0] === 'av01') return parts.length >= 4 && parts[3] === '10';
+  return false;
+}
+
+/** VP9 is tried before AV1 for HDR: more phones decode it in hardware. */
+function hdrCodecRank(vcodec: string | null | undefined): number {
+  return (vcodec ?? '').trim().toLowerCase().startsWith('av01') ? 1 : 0;
+}
+
 function part(f: RawFormat): VideoSitePart {
   return { url: f.url as string, headers: { ...(f.http_headers ?? {}) }, size: num(f.filesize) };
 }
@@ -847,6 +876,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     return h !== null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio ? smallAudio : audio;
   };
   const videos = all.filter((c) => kindOf(c.fmt) === 'video' && pictureJoins(c.fmt) && shortEdge(c.fmt));
+  const hdrVideos = all.filter((c) => kindOf(c.fmt) === 'video' && hdrPictureJoins(c.fmt) && (shortEdge(c.fmt) ?? 0) >= HDR_MIN_HEIGHT);
   // A file with picture and sound together carries one language too. When the tracks are ranked, only one in the
   // chosen language is kept, so a dubbed single file can't stand in for the original at its height (and the
   // original's can't stand in for a dub you picked).
@@ -913,6 +943,38 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
       });
     }
   }
+  // HDR rows sit under the SDR row of the same height. They are extra: the ladder's height cap and count above do not apply.
+  const hdrHeights = [...new Set(hdrVideos.map((c) => shortEdge(c.fmt) as number))].filter((h) => h <= MAX_VIDEO_HEIGHT).sort((a, b) => b - a).slice(0, MAX_HDR_ROWS);
+  for (const h of hdrHeights) {
+    const sound = soundFor(h);
+    if (!sound) break;
+    const here = hdrVideos.filter((c) => shortEdge(c.fmt) === h);
+    const topRank = Math.min(...here.map((c) => hdrCodecRank(c.fmt.vcodec)));
+    const video = best(here.filter((c) => hdrCodecRank(c.fmt.vcodec) === topRank));
+    if (!video) continue;
+    const v = sizeOf(video.fmt);
+    const a = sizeOf(sound.fmt);
+    const est = v !== null && a !== null ? v + a : null;
+    const vExact = v !== null && isExactSize(video.fmt);
+    const exact = est !== null && vExact && isExactSize(sound.fmt);
+    options.push({
+      id: `${video.fmt.format_id ?? video.index}+${sound.fmt.format_id ?? sound.index}`,
+      label: labelFor(`${h}p HDR`, est, exact),
+      height: h,
+      hdr: true,
+      audioOnly: false,
+      videoEstBytes: v,
+      videoSizeExact: vExact,
+      ext: 'mp4',
+      estBytes: est,
+      sizeExact: exact,
+      video: part(video.fmt),
+      audio: part(sound.fmt),
+      sound: chosenTiers?.small && sound === chosenTiers.small ? 'small' : 'normal',
+    });
+  }
+  // Only picture rows are in the list here (the sound rows follow), so this orders just those: tallest first, HDR after its SDR twin.
+  options.sort((x, y) => (y.height ?? -1) - (x.height ?? -1) || Number(x.hdr === true) - Number(y.hdr === true));
   if (audio) {
     const sound = pick.quality === 'small' && smallAudio ? smallAudio : audio;
     const est = sizeOf(sound.fmt);
@@ -1159,7 +1221,9 @@ export function photoAtPage(info: Pick<VideoSiteInfo, 'photos'>, pageUrl: string
  * come last. Null when the video has no picture row.
  */
 export function defaultVideoOption(options: readonly VideoSiteOption[], quality: string): VideoSiteOption | null {
-  const videos = options.filter((o) => !o.audioOnly);
+  // An HDR row is a choice you make: no setting starts on one (unless the video has nothing else).
+  const pictures = options.filter((o) => !o.audioOnly);
+  const videos = pictures.some((o) => !o.hdr) ? pictures.filter((o) => !o.hdr) : pictures;
   if (videos.length === 0) return null;
   const cap = Number(quality);
   const tall = videos.filter((o) => o.height !== null);
@@ -1187,7 +1251,7 @@ export function applySoundQuality(info: VideoSiteInfo, tier: SoundQuality): Vide
       const aBytes = pickedAudio.estBytes;
       const estBytes = vBytes !== null && aBytes !== null ? vBytes + aBytes : null;
       const sizeExact = estBytes !== null && (o.videoSizeExact ?? false) && pickedAudio.sizeExact;
-      const prefix = o.height ? `${o.height}p` : 'Video';
+      const prefix = o.height ? `${o.height}p${o.hdr ? ' HDR' : ''}` : 'Video';
       return { ...o, audio: pickedAudio.part, estBytes, sizeExact, label: labelFor(prefix, estBytes, sizeExact), sound: pickedAudio.tier };
     }
     if (o.audioOnly && !o.extractAudio) {
@@ -1351,7 +1415,7 @@ export function suggestedBaseName(info: VideoSiteInfo, option: VideoSiteOption):
   const fallback = cleanTitle(site && info.id ? `${site} ${info.id}` : site || info.id) || 'Video';
   const title = cleanTitle(info.title);
   const base = title && baseNameProblem(title) === null ? title : fallback;
-  return option.height ? `${base} ${option.height}p` : base;
+  return option.height ? `${base} ${option.height}p${option.hdr ? ' HDR' : ''}` : base;
 }
 
 /** A photo's file name without its extension: the post's title, else the site, else "Photo". As `VideoSiteInfo.photoFileName`'s base. */

@@ -284,7 +284,9 @@ object VideoSiteInfo {
      * Whether a picture-only stream is one the list offers: the Media3 joiner takes it with AAC
      * ([StreamMuxer.canJoinCodecs]; the same rule as `canJoinCodecs` in utils/videoSites.ts), and it is not HDR.
      * HDR is checked here on top, because the joiner's rule only looks at VP9's profile: a 10-bit AV1 or HEVC
-     * picture, or any stream the site calls HDR, would be saved as plain 8-bit. Mirrors `pictureJoins` there.
+     * picture, or any stream the site calls HDR, would be listed as plain 8-bit. Mirrors `pictureJoins` there. HDR is
+     * left out of this list on purpose: the Quick card and background jobs pick by height and never by HDR, so only the
+     * Download options screen (TypeScript) lists HDR rows, as separate choices.
      */
     internal fun pictureJoins(vcodec: String?, dynamicRange: String?): Boolean {
         if (!StreamMuxer.canJoinCodecs(vcodec, JOIN_SOUND)) return false

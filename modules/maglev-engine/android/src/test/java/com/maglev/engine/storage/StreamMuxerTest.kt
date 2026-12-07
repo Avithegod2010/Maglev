@@ -191,4 +191,36 @@ class StreamMuxerTest {
         assertEquals(51.toByte(), StreamMuxer.vp9Setup(3840, 2160, 60f)[5])
         assertEquals(2.toByte(), StreamMuxer.vp9Setup(1920, 1080, 30f, 10)[2])
     }
+
+    @Test fun onlyPlainAndTenBitHdrVp9AreJoined() {
+        assertTrue(StreamMuxer.vp9Joinable(0, 8))
+        assertTrue(StreamMuxer.vp9Joinable(2, 10))
+        assertFalse(StreamMuxer.vp9Joinable(2, 12))
+        assertFalse(StreamMuxer.vp9Joinable(2, 8))
+        assertFalse(StreamMuxer.vp9Joinable(0, 10))
+        assertFalse(StreamMuxer.vp9Joinable(1, 8))
+        assertFalse(StreamMuxer.vp9Joinable(3, 10))
+    }
+
+    @Test fun vp9BitDepthTrustsTheStreamThenTheHdrTransfer() {
+        assertEquals(10, StreamMuxer.vp9BitDepth(10, null))
+        // The extractor says 8 when nothing states a depth; a PQ or HLG picture is still 10-bit.
+        assertEquals(10, StreamMuxer.vp9BitDepth(8, androidx.media3.common.C.COLOR_TRANSFER_ST2084))
+        assertEquals(10, StreamMuxer.vp9BitDepth(null, androidx.media3.common.C.COLOR_TRANSFER_HLG))
+        assertEquals(8, StreamMuxer.vp9BitDepth(8, androidx.media3.common.C.COLOR_TRANSFER_SDR))
+        assertEquals(8, StreamMuxer.vp9BitDepth(-1, null))
+        assertEquals(12, StreamMuxer.vp9BitDepth(12, null))
+    }
+
+    @Test fun vp9SetupDataStatesItsProfileAndDepthInBothForms() {
+        // The WebM form Maglev fills in for a file with none.
+        assertEquals(0 to 8, StreamMuxer.vp9ProfileAndDepth(StreamMuxer.vp9Setup(1920, 1080)))
+        assertEquals(2 to 10, StreamMuxer.vp9ProfileAndDepth(StreamMuxer.vp9Setup(3840, 2160, 60f, 10)))
+        // The mp4 form (vpcC: version 1, flags, profile 2, level 51, 10 bit with 4:2:0 and limited range, then colour codes).
+        val vpcC = byteArrayOf(1, 0, 0, 0, 2, 51, 0xA2.toByte(), 9, 16, 9, 0, 0)
+        assertEquals(2 to 10, StreamMuxer.vp9ProfileAndDepth(vpcC))
+        assertNull(StreamMuxer.vp9ProfileAndDepth(null))
+        assertNull(StreamMuxer.vp9ProfileAndDepth(byteArrayOf(1, 1)))
+        assertNull(StreamMuxer.vp9ProfileAndDepth(byteArrayOf(9, 9, 9, 9, 9)))
+    }
 }
