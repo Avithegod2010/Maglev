@@ -82,15 +82,7 @@ export const HIGHLIGHTS: Record<string, Highlight> = {
     icon: 'bandwidth',
     tryRoute: '/settings/network',
     tryLabel: 'Turn on Boost',
-    points: [
-      'Save photos from X, Bluesky, Pinterest, Tumblr and Flickr',
-      'Share a link and it starts downloading',
-      'Paste many links and review them before adding',
-      'Maglev shows up under Open with for web links',
-      'Encrypted torrent connections',
-      'One calm notification for all downloads',
-    ],
-    note: 'Boost is off until you turn it on. It speeds up links and videos, not torrents.',
+    note: 'Plus a lot more. See the release notes for everything new.',
     notesLabel: 'See everything new',
   },
 };
