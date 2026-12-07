@@ -118,7 +118,8 @@ object QuickShareAdd {
      * What the server says a link is, with the request Add a link makes. A file gives its name and size where the
      * server says them. The engine calls an answer a page when its content type is HTML, whatever the
      * Content-Disposition says, and its download refuses the same answers, so the card never offers Download for a
-     * link the download would turn down. Only that HTML answer is [Answer.Page]. HTTP 429 and 503 are [Answer.Busy];
+     * link the download would turn down. That HTML answer and a video playlist (IS_STREAM, a bare .m3u8 or .mpd) are
+     * [Answer.Page]: both go on to the quiet read for video, which can take a playlist. HTTP 429 and 503 are [Answer.Busy];
      * every other failure is [Answer.Failed], so a card never calls a link a page that the server did not call a page.
      * It never carries the browser's sign-in: the card opens from a share any app can send, and a request with the
      * user's cookies must only follow the user's own tap.
@@ -140,7 +141,8 @@ object QuickShareAdd {
             return Answer.File(Info((probe["name"] as? String)?.ifEmpty { null }, (probe["size"] as? Number)?.toLong()?.takeIf { it > 0 }, null, null))
         }
         return when (probe["code"] as? String) {
-            "NOT_A_FILE" -> Answer.Page
+            // A bare playlist is not a file either, and the read for video is what can save it.
+            "NOT_A_FILE", "IS_STREAM" -> Answer.Page
             // A 403 with no sign-in details is reported as LINK_REFUSED, never as HTTP_STATUS.
             "LINK_REFUSED" -> Answer.Forbidden
             "HTTP_STATUS" -> when ((probe["http_status"] as? Number)?.toInt() ?: -1) {
