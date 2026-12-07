@@ -228,15 +228,16 @@ impl Downloads {
     pub(super) fn client_for(&self, url: &str, allow_lan: bool, pinned: &[String]) -> Result<Client, EngineError> {
         let scope = LanScope::for_host(&host_of(url), allow_lan, pinned);
         let proxy = self.proxy.lock().clone();
-        self.cached_client(proxy, scope)
+        self.cached_client(proxy, scope, true)
     }
 
-    fn cached_client(&self, proxy: Option<String>, scope: LanScope) -> Result<Client, EngineError> {
+    /// The relay and the user's proxy are never the same address (Boost is off while a proxy is set), so one cache holds both.
+    fn cached_client(&self, proxy: Option<String>, scope: LanScope, loopback_direct: bool) -> Result<Client, EngineError> {
         let mut clients = self.clients.lock();
         if let Some(c) = clients.get(&(proxy.clone(), scope.clone())) {
             return Ok(c.clone());
         }
-        let c = build_client(proxy.as_deref(), scope.clone()).map_err(|e| {
+        let c = build_client_with(proxy.as_deref(), scope.clone(), loopback_direct).map_err(|e| {
             warn!("download client failed: {e}");
             EngineError::new(ErrorCode::Network, "The download client couldn't start. Check the proxy address.")
         })?;
@@ -256,7 +257,7 @@ impl Downloads {
         let relay = boost::relay_url(&self.handle)?;
         let (url, allow, pinned) = self.update(id, |r, _| (r.url.clone(), r.allow_lan, r.lan_pinned.clone()))?;
         let scope = LanScope::for_host(&host_of(&url), allow, &pinned);
-        self.cached_client(Some(relay), scope).ok()
+        self.cached_client(Some(relay), scope, false).ok()
     }
 
     /// Whether Boost may fetch parts of this download over mobile data. Decided once per run.

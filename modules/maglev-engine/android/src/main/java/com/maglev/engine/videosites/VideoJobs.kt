@@ -146,8 +146,11 @@ object VideoJobs {
     /** How long Undo can still take back a download the job added. The bar never stays longer than this. */
     const val RECENT_ADD_MS = 30_000L
 
-    /** The download each job added, by job id, kept in memory for [RECENT_ADD_MS] so Undo can remove it. */
-    private class RecentAdd(val downloadId: String, val at: Long)
+    /**
+     * What each job added, by job id, kept in memory for [RECENT_ADD_MS] so Undo can remove it: one download, or for a
+     * post's photos the queue that saves them ([queueId]; the job itself is gone once that queue is on disk).
+     */
+    private class RecentAdd(val downloadId: String?, val at: Long, val queueId: String? = null)
     private val recentAdds = java.util.concurrent.ConcurrentHashMap<String, RecentAdd>()
 
     /**
@@ -159,6 +162,7 @@ object VideoJobs {
     fun cancel(c: Context, id: String): Map<String, Any?> {
         var wasReading = false
         var added: String? = null
+        var addedQueue: String? = null
         // The tap is what Undo's window is measured to: waiting for the lock behind another job's add must not use it up.
         // A download that lands after the tap (the add held the lock) still counts, so there is no lower bound on the age.
         val tapped = System.currentTimeMillis()
@@ -169,7 +173,9 @@ object VideoJobs {
                 wasReading = j.optString("state") == "reading"
                 VideoWork.delete(c, id)
             } else {
-                added = recentAdds.remove(id)?.takeIf { tapped - it.at < RECENT_ADD_MS }?.downloadId
+                val recent = recentAdds.remove(id)?.takeIf { tapped - it.at < RECENT_ADD_MS }
+                added = recent?.downloadId
+                addedQueue = recent?.queueId
             }
         }
         // A killed read ends on CANCELLED; its `fail` finds no file and posts nothing.
@@ -180,6 +186,14 @@ object VideoJobs {
                 EngineHost.removeDownload(dl, deleteFiles = true)
             } catch (t: Throwable) {
                 Log.w(TAG, "couldn't remove the added download: ${t.javaClass.simpleName}")
+            }
+        }
+        // A post's photos went to a queue of their own: Undo stops it and removes what it added.
+        addedQueue?.let { q ->
+            try {
+                PlaylistQueue.takeBack(c, q)
+            } catch (t: Throwable) {
+                Log.w(TAG, "couldn't take back the photo list: ${t.javaClass.simpleName}")
             }
         }
         return mapOf("ok" to true)
@@ -437,25 +451,35 @@ object VideoJobs {
     private fun addPhotos(c: Context, id: String, url: String, info: VideoSiteInfo.Info, withVideos: Boolean): Boolean {
         val spec = QuickVideoFlow.itemsSpec(info, url, withVideos, QuickSharePrefs.videoQuality(c))
         val res = try { PlaylistQueue.start(c, spec) } catch (t: Throwable) { mapOf("ok" to false) }
-        synchronized(VideoWork.lock) {
-            val fresh = VideoWork.load(c, id) ?: return false
-            if (res["ok"] == true) {
+        val queue = (res["id"] as? String)?.takeIf { res["ok"] == true }
+        val cancelled = synchronized(VideoWork.lock) {
+            val fresh = VideoWork.load(c, id) ?: return@synchronized true
+            if (queue != null) {
                 VideoWork.delete(c, id)
+                // Remembered under the lock Undo takes, so Undo finds either the job or this queue, never neither.
+                rememberQueue(id, queue)
             } else {
                 markFailed(fresh, VideoSites.FAILED)
                 VideoWork.save(c, fresh)
                 notify(c, fresh, VideoSites.FAILED, null)
             }
+            false
         }
+        // Undo landed while the queue was being written (the job file was already gone): the queue must not run on.
+        if (cancelled && queue != null) PlaylistQueue.takeBack(c, queue)
         return false
     }
 
-    private fun remember(jobId: String, downloadId: String) {
-        val now = System.currentTimeMillis()
+    private fun remember(jobId: String, downloadId: String) = keep(jobId, RecentAdd(downloadId, System.currentTimeMillis()))
+
+    private fun rememberQueue(jobId: String, queueId: String) = keep(jobId, RecentAdd(null, System.currentTimeMillis(), queueId))
+
+    private fun keep(jobId: String, add: RecentAdd) {
         // Kept well past the Undo window: a tap that waited for the lock behind this add is still measured to the tap, so a
         // record must not be dropped here the moment its window passes.
+        val now = add.at
         recentAdds.entries.removeIf { now - it.value.at > RECENT_ADD_MS * 4 }
-        recentAdds[jobId] = RecentAdd(downloadId, now)
+        recentAdds[jobId] = add
     }
 
     private val AUDIO_EXTS = setOf("m4a", "mp3", "opus", "ogg", "oga", "flac", "wav", "aac", "weba")

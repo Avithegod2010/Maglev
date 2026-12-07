@@ -889,6 +889,10 @@ object EngineHost {
         // URL downloads count as transfers: they keep the service up and show in the notification.
         val transfers = allTransfers(torrents, downloads)
         notifyNeedsLink(downloads)
+        // A file a page built is held for its download: the copy goes once that download is finished or removed. Every
+        // good poll reports, or copies offered while the app runs would wait for their timeouts and fill the allowance.
+        // Nothing to do (and no work) when no copy is held.
+        com.maglev.engine.browser.HandOver.reportDownloads(downloads)
         ctx?.let { AutoRetry.onDownloads(it, downloads) }
         // An answer without the key (an engine that failed part-way) says nothing about the jobs: it must not cancel the
         // wait work or clear alerts already told.

@@ -193,6 +193,8 @@ impl Downloads {
             Inspect::Adopt => {
                 rec.name = wanted.to_string();
                 rec.adopted = true;
+                // The part was on disk before this add: the finished file is partly an earlier download's.
+                rec.kept_existing = true;
             }
             Inspect::Hold(e) => {
                 rec.name = wanted.to_string();
@@ -229,6 +231,7 @@ impl Downloads {
                         r.held = ex.size.unwrap_or(0);
                         r.state = State::Finished;
                         r.paused_tag = None;
+                        r.kept_existing = true;
                     });
                     self.save();
                 } else {
@@ -242,7 +245,10 @@ impl Downloads {
                 Err(EngineError::new(ErrorCode::Permission, "Allow this folder for Maglev first."))
             }
             (Kind::Part, "continue") => {
-                self.update(id, |r, _| r.existing = None);
+                self.update(id, |r, _| {
+                    r.existing = None;
+                    r.kept_existing = true;
+                });
                 self.save();
                 self.release_hold(id);
                 Ok(())

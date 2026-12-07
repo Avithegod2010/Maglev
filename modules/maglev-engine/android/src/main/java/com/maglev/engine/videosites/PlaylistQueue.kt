@@ -281,6 +281,36 @@ object PlaylistQueue {
         return mapOf("ok" to true)
     }
 
+    /**
+     * Undo on the share bar for a post shared with Download right away: the queue that saves the post's photos goes as if
+     * it had never started, and what it added is removed. The queue file goes under [VideoWork.lock], which every add holds
+     * while it adds and writes its result, so nothing is added after this and every add so far is on an entry. A file the
+     * engine only reused (already in the folder) is left on disk. No notice: the bar already says it was cancelled.
+     */
+    fun takeBack(c: Context, id: String) {
+        val added = synchronized(VideoWork.lock) {
+            val q = VideoWork.load(c, id) ?: return
+            if (q.optString("kind") != "queue") return
+            val ids = entries(q).filter { it.optString("result") == "added" }.mapNotNull { it.optString("downloadId").ifEmpty { null } }
+            VideoWork.delete(c, id)
+            ids
+        }
+        if (currentQueue == id) currentHolder?.let { VideoSites.cancel(it) }
+        SignInGrants.revokeQueue(c, id)
+        VideoNotices.cancel(c, id)
+        if (added.isNotEmpty()) {
+            val rows = downloads()
+            for (d in added) {
+                try {
+                    EngineHost.removeDownload(d, BatchRules.downloadFilesOurs(rows.firstOrNull { it["id"] == d }))
+                } catch (t: Throwable) {
+                    Log.w(TAG, "couldn't remove a taken-back add: ${t.javaClass.simpleName}")
+                }
+            }
+        }
+        EngineHost.pollNow()
+    }
+
     /** Starts the runner thread when it isn't running. */
     fun kick(c: Context) {
         if (!running.compareAndSet(false, true)) return
@@ -1065,10 +1095,18 @@ object PlaylistQueue {
             // A busy engine gets a few short tries before the batch waits for the next start.
             var removed = false
             // A torrent added over files already on disk reuses them: its files go only when none was there before the add.
+            // A download can do the same: with sorting on, a video already in its type folder (left there by "Remove, keep
+            // files") is kept as the new download's file without fetching anything, and an earlier part file of the same
+            // link or video is carried on from. Neither file was only the batch's.
             val torrent = e.optString("kind") == "torrent"
-            val withFiles = !torrent || BatchRules.torrentFilesOurs(Json.list(snapshot()["torrents"]).firstOrNull { (it["id"] as? String)?.lowercase() == target.lowercase() })
+            val snap = snapshot()
+            val withFiles = if (torrent) {
+                BatchRules.torrentFilesOurs(Json.list(snap["torrents"]).firstOrNull { (it["id"] as? String)?.lowercase() == target.lowercase() })
+            } else {
+                BatchRules.downloadFilesOurs(Json.list(snap["downloads"]).firstOrNull { it["id"] == target })
+            }
             for (attempt in 0 until 3) {
-                val res = if (torrent) EngineHost.deleteTorrent(target, withFiles) else EngineHost.removeDownload(target, true)
+                val res = if (torrent) EngineHost.deleteTorrent(target, withFiles) else EngineHost.removeDownload(target, withFiles)
                 if (res["ok"] == true || res["code"] == "NOT_FOUND") { removed = true; break }
                 Thread.sleep(1_000)
             }
@@ -1257,6 +1295,12 @@ internal object BatchRules {
      * added. Unknown (no row, a magnet still reading its metadata) keeps them: nothing you had before is ever deleted.
      */
     fun torrentFilesOurs(row: Map<String, Any?>?): Boolean = row?.get("files_were_there") == false
+
+    /**
+     * A download's file is the batch's to delete unless the engine found it already in the folder (`kept_existing`): a
+     * finished file it kept, or a part file it carried on from. A download the list no longer shows has nothing left to keep, so its partial file goes.
+     */
+    fun downloadFilesOurs(row: Map<String, Any?>?): Boolean = row?.get("kept_existing") != true
 
     /** The picture height a batch quality asks for; null for best and audio. */
     fun heightOf(quality: String): Int? = quality.removeSuffix("p").toIntOrNull()

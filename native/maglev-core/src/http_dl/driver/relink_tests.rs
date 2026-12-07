@@ -659,6 +659,9 @@ async fn a_finished_file_that_matches_the_link_waits_for_keep_or_download_again(
     d.resolve_existing(&r.id, "keep").unwrap();
     let done = only(&d);
     assert_eq!((done.state, done.existing.is_none(), done.name.as_str()), (State::Finished, true, "same.bin"));
+    // The list says the file was kept, not fetched, so a list's Undo leaves it on disk.
+    assert!(done.kept_existing);
+    assert_eq!(d.snapshots().iter().find(|row| row["id"] == done.id.as_str()).map(|row| row["kept_existing"].clone()), Some(serde_json::json!(true)));
     assert_eq!(std::fs::read(dir.join("same.bin")).unwrap(), vec![7u8; LEN]);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -707,6 +710,8 @@ async fn maglevs_own_part_of_the_same_link_is_continued_under_its_name() {
     let done = wait_until(&d, |r| r.state == State::Finished).await;
     assert_eq!(done.name, "same.bin");
     assert!(done.existing.is_none());
+    // The part was there before the add, so a list's Undo keeps the file.
+    assert!(done.kept_existing);
     let ranges: Vec<String> = RANGES.lock().unwrap().iter().filter(|(p, _)| p == "/same.bin").map(|x| x.1.clone()).collect();
     assert!(ranges.iter().any(|r| r.starts_with("bytes=1000-")), "{ranges:?}");
     let _ = std::fs::remove_dir_all(&dir);
