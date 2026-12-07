@@ -1749,12 +1749,13 @@ mod tests {
         let (port, _stats) = serve(data.clone(), Mode::Normal).await;
         let d = manager(&dir);
         let t0 = Instant::now();
-        // 8 MiB/s for the whole download. A limit that applied to each of the 4 parts would allow 32 MiB/s and finish
-        // in a third of a second.
+        // 8 MiB/s for the whole download: 9 MiB takes about 1.1 s, less the quarter second of idle time the pacer may
+        // bank at the start, so a correct run can end just under 0.9 s. A limit that applied to each of the 4 parts would
+        // allow 32 MiB/s and finish in about 0.3 s, well under the bound.
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4,"down_limit_bps":8388608}"#).unwrap();
         wait_for(&d, "finished").await;
         let took = t0.elapsed();
-        assert!(took >= Duration::from_millis(900), "finished in {took:?}");
+        assert!(took >= Duration::from_millis(700), "finished in {took:?}");
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
         let _ = std::fs::remove_dir_all(&dir);
     }
