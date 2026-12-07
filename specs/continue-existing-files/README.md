@@ -83,6 +83,7 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 
 - The journal has one more step than the model: `deleting`, written just before the delete through the provider. On start, `deleting` with the original still there goes back to `copied` (the delete may not have happened, so the original is looked at again first); with the original gone it is `gone`. The model's `SwapOut` is the delete and its `gone` record as one step.
 - A file the other app changed between its copy and its delete is copied again up to twice, then left as it is and asked about; the model reads it again without a limit.
+- The provider failing to open a file (the grant taken back, the provider busy) is not modelled: it stops the run as "No access" and drops every copy whose original is still there, the same end as `YouStopCheck`. It is never read as the file having changed, so a matching file is never left out as different.
 
 - Pieces across files and files with nothing checkable: folded into each file's `Data` value ("can't check yet" is treated as "mismatch").
 - A file of zeros with no verified piece is `blank`, not a mismatch: a torrent that made the file and never wrote to it leaves exactly that, and writing over it loses nothing. Without this a torrent stopped half way would ask about every file it had made but not filled.

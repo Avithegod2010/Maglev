@@ -182,7 +182,11 @@ impl MaglevEngine {
                                     foreign.push(i);
                                     Source::Fd(fd)
                                 }
-                                None => return Ok(TakeoverEnd::Failed(TakeoverFailed::new("access", 0))),
+                                None => {
+                                    // Copies an earlier run left are dropped too: their originals are still there.
+                                    drop_copies(&mut journal);
+                                    return Ok(TakeoverEnd::Failed(TakeoverFailed::new("access", 0)));
+                                }
                             }
                         }
                     }
@@ -268,17 +272,21 @@ impl MaglevEngine {
                 let temp = temp_path(&real, "");
                 if real.symlink_metadata().is_ok() {
                     // Looked at again: the other app may have changed it since the copy started.
-                    let fresh = io.open(&entry.path);
-                    if !fresh.as_ref().is_some_and(|f| unchanged(&entry.stamp, f, &temp)) {
+                    // Not opened: the folder grant is gone or the provider failed. That says nothing about the file, so
+                    // it is never called different; the run stops as "No access" and the copies go.
+                    let Some(fresh) = io.open(&entry.path) else {
+                        drop_copies(&mut journal);
+                        return Ok(TakeoverEnd::Failed(TakeoverFailed::new("access", 0)));
+                    };
+                    if !unchanged(&entry.stamp, &fresh, &temp) {
                         let _ = std::fs::remove_file(&temp);
                         journal.files.remove(&key);
                         save(&journal)?;
-                        match fresh {
-                            Some(f) if attempt < 2 => {
-                                sources[key as usize] = Source::Fd(f);
-                                again.push(key as usize);
-                            }
-                            _ => different.push(key),
+                        if attempt < 2 {
+                            sources[key as usize] = Source::Fd(fresh);
+                            again.push(key as usize);
+                        } else {
+                            different.push(key);
                         }
                         continue;
                     }

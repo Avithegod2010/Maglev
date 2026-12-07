@@ -1104,6 +1104,33 @@ fn a_file_made_again_at_its_name_never_costs_the_only_copy() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// The provider fails to open a matching file again just before its delete: the file isn't called different, the run
+// stops as "No access", and no copy is left behind.
+#[test]
+fn a_provider_that_fails_on_the_second_look_never_marks_the_file_different() {
+    struct SecondOpenFails(u32);
+    impl ProviderIo for SecondOpenFails {
+        fn open(&mut self, path: &str) -> Option<std::fs::File> {
+            self.0 += 1;
+            (self.0 < 2).then(|| std::fs::File::open(path).ok()).flatten()
+        }
+        fn delete(&mut self, path: &str) -> bool {
+            std::fs::remove_file(path).is_ok()
+        }
+    }
+    let (engine, base, id, dir) = add_over_foreign("take-over-look", &[("a.bin", vec![1u8; 16_384])]);
+    let end = engine.take_over(&id, &mut SecondOpenFails(0)).unwrap();
+    assert_eq!(end, TakeoverEnd::Failed(crate::takeover::TakeoverFailed::new("access", 0)));
+    let m = engine.meta.lock().get(&id).cloned().unwrap();
+    assert_eq!(m.health.as_deref(), Some(HEALTH_FILES_FOREIGN), "still waits for a choice");
+    assert!(m.pending.unwrap().foreign_left.is_empty(), "never called different");
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![1u8; 16_384]);
+    assert!(!crate::takeover::temp_path(&dir.join("a.bin"), "").exists());
+    assert!(!crate::takeover::journal_path(&engine.session_dir, &id).exists());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // No access through the provider: nothing changes and the sheet can say why.
 #[test]
 fn continue_without_access_changes_nothing() {
