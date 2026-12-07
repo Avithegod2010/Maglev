@@ -1147,7 +1147,8 @@ object PlaylistQueue {
             return
         }
         val given = VideoSiteInfo.cleanTitle(e.optString("title"))
-        val name = if (given.isNotEmpty()) "$given.${photo.ext}" else VideoSiteInfo.photoFileName(info, photo)
+        // A restored photo's title is its saved file name, which already ends in the extension.
+        val name = if (given.isNotEmpty()) VideoSiteInfo.withExt(given, photo.ext) else VideoSiteInfo.photoFileName(info, photo)
         if (!update(c, qid, eid) { _, y -> y.put("result", "adding") }) return
         var full = false
         synchronized(VideoWork.lock) {

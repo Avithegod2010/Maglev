@@ -57,6 +57,10 @@ class VideoSiteInfoTest {
         assertEquals("heic", info.photos[1].ext)
         assertEquals(null, info.photos[1].width)
         assertEquals("jpg", VideoSiteInfo.photoExtOf("https://a.test/x"))
+        // A restored photo's name already ends in its extension, in any case.
+        assertEquals("Post iOS!.jpg", VideoSiteInfo.withExt("Post iOS!.jpg", "jpg"))
+        assertEquals("Post.JPG", VideoSiteInfo.withExt("Post.JPG", "jpg"))
+        assertEquals("Post.jpg", VideoSiteInfo.withExt("Post", "jpg"))
     }
 
     /** The choices match the post: a sound (SoundCloud) or a video (YouTube, X) never gets Photo or All, whatever its cover. */
