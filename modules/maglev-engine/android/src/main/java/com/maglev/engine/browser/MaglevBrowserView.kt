@@ -608,6 +608,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!destroyed) applyDarkPages(webView)
     }
 
+    private fun supportsDarkPages(): Boolean = try {
+        WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
+    } catch (_: Throwable) {
+        false
+    }
+
     // https://developer.android.com/reference/androidx/webkit/WebSettingsCompat#setAlgorithmicDarkeningAllowed(android.webkit.WebSettings,boolean)
     private fun applyDarkPages(w: WebView) {
         try {
@@ -1152,7 +1158,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         // Before anything else touches the WebView: setProfile throws after a navigation or evaluateJavascript.
         if (privateMode) applyPrivate(w)
-        w.setBackgroundColor(Color.BLACK)
+        // Black hides the white flash before a page paints. Old WebViews (Android 8 and 9) show this colour
+        // through any page without its own background, which turns plain pages black, so they get white.
+        w.setBackgroundColor(if (supportsDarkPages()) Color.BLACK else Color.WHITE)
         val s = w.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
