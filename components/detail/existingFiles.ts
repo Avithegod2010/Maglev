@@ -2,9 +2,10 @@
 // scripts/test-file-health-ui.js can run it. The screens (ExistingFilesSheet, CheckingFiles) only draw what is built here.
 //
 // One idea per sheet: a short title, at most one line, short buttons that say what happens, anything more behind
-// Details. The builders for file links and videos are here too, so the units that wire those downloads only call them.
+// Details. The same builders serve torrents, file links and videos.
 
-import { existingFilesCopy as copy } from '../../constants/copy.ts';
+import type { DownloadSnapshot } from 'maglev-engine';
+import { existingFile as C, existingFilesCopy as copy } from '../../constants/copy.ts';
 import { formatBytes } from '../../constants/format.ts';
 
 /**
@@ -86,64 +87,54 @@ export function cantUseSheet(reason: CantUseReason): ExistingSheet {
   return { title: copy.cantUse.title, line: { icon: 'info', text }, buttons: [b('newFolder', 'primary'), b('notNow', 'ghost')] };
 }
 
-/** A file link whose finished file is already here. `sampled` is true when 3 slices of it matched the link. */
-export function fileDoneSheet(file: { name: string; bytes: number; newName: string; sampled: boolean }): ExistingSheet {
-  return {
-    title: copy.file.doneTitle,
-    line: { icon: file.sampled ? 'check' : 'info', text: `${file.name} · ${formatBytes(file.bytes)}` },
-    details: file.sampled ? copy.file.sampled(file.newName) : copy.file.notChecked(file.newName),
-    buttons: [b('keep', 'primary'), b('again', 'secondary')],
-  };
+/** A part's rows for a link or video: one per track (picture, sound) or one for the whole file. */
+export function partRows(d: DownloadSnapshot): SheetRow[] {
+  return (d.existing?.tracks ?? []).map((t) => {
+    const percent = t.total > 0 ? Math.min(100, Math.floor((t.done / t.total) * 100)) : 0;
+    const label = t.role === 'video' ? C.part.picture : t.role === 'audio' ? C.part.sound : C.part.whole;
+    return { label, state: percent >= 100 ? 'done' : 'bar', percent };
+  });
 }
 
-/** A file link with part of its file here, when the server can continue. */
-export function filePartSheet(part: { haveBytes: number; totalBytes: number }): ExistingSheet {
-  const percent = part.totalBytes > 0 ? Math.min(100, Math.floor((part.haveBytes / part.totalBytes) * 100)) : 0;
-  return {
-    title: copy.file.partTitle,
-    bar: { percent, text: `${formatBytes(part.haveBytes)} of ${formatBytes(part.totalBytes)}` },
-    buttons: [b('continue', 'primary'), b('startOver', 'secondary')],
-  };
+/** Which button leads on a finished file: a checked one keeps by default; one Maglev can't check asks to download again first. */
+export function finishedOrder(d: DownloadSnapshot): ('keep' | 'again')[] {
+  return d.existing?.checked ? ['keep', 'again'] : ['again', 'keep'];
 }
 
-/** A video with its own parts here: picture and sound each done or part way, or one bar for a stream. */
-export function videoPartsSheet(
-  parts: { kind: 'tracks'; picture: number; sound: number } | { kind: 'stream'; done: number; total: number },
-): ExistingSheet {
-  if (parts.kind === 'stream') {
-    const percent = parts.total > 0 ? Math.min(100, Math.floor((parts.done / parts.total) * 100)) : 0;
+function finishedLine(d: DownloadSnapshot): string {
+  const e = d.existing!;
+  const bits = [d.name];
+  if (e.checked && e.height) bits.push(C.height(e.height));
+  if (e.size) bits.push(formatBytes(e.size));
+  return bits.join(' · ');
+}
+
+function finishedDetails(d: DownloadSnapshot): string {
+  const e = d.existing!;
+  if (e.checked) return e.height || e.durationSecs ? C.finished.detailsVideo : C.finished.detailsLink;
+  return e.own ? C.finished.detailsOwn : C.finished.detailsOther;
+}
+
+/**
+ * The sheet for a file link or a video whose wanted name already has a file in the folder: a finished file (Keep file or
+ * Download again) or a part of it (Continue or Start over). Null when the download has nothing there.
+ */
+export function downloadSheet(d: DownloadSnapshot): ExistingSheet | null {
+  const e = d.existing;
+  if (!e) return null;
+  if (e.kind === 'part') {
     return {
-      title: copy.file.partTitle,
-      bar: { percent, text: copy.video.parts(parts.done, parts.total) },
-      buttons: [b('continue', 'primary'), b('startOver', 'secondary')],
+      title: C.part.title,
+      rows: partRows(d),
+      details: e.own ? C.part.details : C.part.detailsOther,
+      buttons: [b('continue', 'primary'), b('startOver', 'secondary'), b('notNow', 'ghost')],
     };
   }
-  const row = (label: string, percent: number): SheetRow => ({ label, state: percent >= 100 ? 'done' : 'bar', percent });
   return {
-    title: copy.file.partTitle,
-    rows: [row(copy.video.picture, parts.picture), row(copy.video.sound, parts.sound)],
-    buttons: [b('continue', 'primary'), b('startOver', 'secondary')],
-  };
-}
-
-/** Another app's video with the same name: Maglev can't check it, so Download again leads. */
-export function videoOtherAppSheet(file: { name: string; bytes: number; newName: string }): ExistingSheet {
-  return {
-    title: copy.video.otherAppTitle,
-    line: { icon: 'info', text: `${file.name} · ${formatBytes(file.bytes)}` },
-    details: copy.video.otherAppDetails(file.newName),
-    buttons: [b('again', 'primary'), b('keep', 'secondary')],
-  };
-}
-
-/** Maglev's own finished video of the same length and quality: "1080p · 9:56". */
-export function videoOwnDoneSheet(video: { height: number; seconds: number }): ExistingSheet {
-  const m = Math.floor(video.seconds / 60);
-  const s = String(Math.floor(video.seconds % 60)).padStart(2, '0');
-  return {
-    title: copy.file.doneTitle,
-    line: { icon: 'check', text: `${video.height}p · ${m}:${s}` },
-    buttons: [b('keep', 'primary'), b('again', 'secondary')],
+    title: e.checked ? C.finished.titleChecked : C.finished.titleUnchecked,
+    line: { icon: e.checked ? 'check' : 'info', text: finishedLine(d) },
+    details: finishedDetails(d),
+    buttons: [...finishedOrder(d).map((id, i) => b(id, i === 0 ? 'primary' : 'secondary')), b('notNow', 'ghost')],
   };
 }
 

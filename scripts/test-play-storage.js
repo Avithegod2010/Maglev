@@ -171,7 +171,8 @@ async function main() {
     check('only Maglev\'s own earlier file may be deleted by a torrent copy', /if \(!replaceExisting && ownName == null\) return null/.test(place));
     check('the written path is recorded before the rename', place.indexOf('onTarget?.invoke(target)') > 0 && place.indexOf('onTarget?.invoke(target)') < place.indexOf('renameDocument'));
     const tcopy = saf.slice(saf.indexOf('fun copyTorrentFileIntoTree('), saf.indexOf('data class CopyOutcome'));
-    check('same-size skip only for the recorded earlier copy', /own != null && source\.length\(\) > 0 && own\.length\(\) == source\.length\(\)/.test(tcopy) && !/existing\.length/.test(tcopy));
+    check('a file is skipped only when its bytes match, never on an equal size alone', /own != null && sameBytes\(context, own, source\)/.test(tcopy) && /sameBytes\(context, sameName, source\)/.test(tcopy) && !/\.length\(\) == source\.length\(\)/.test(tcopy) && /MessageDigest\.getInstance\("SHA-256"\)/.test(saf) && /fun copyMatches[\s\S]*?sameBytes\(/.test(saf));
+    check('the engine reads a staging folder\'s files in before the torrent starts, never over a staged file', /readTreeFilesIn\(/.test(host) && /if \(dest\.exists\(\)\) return false/.test(saf) && /opts\["paused"\] = true/.test(host));
     check('the record lives with the other copy markers and goes with them', /fun copiedFiles\(/.test(sm) && /fun recordCopiedFile\(/.test(sm) && /KEY_COPIED_FILES \+ id\)\) \{ ed\.remove/.test(sm));
     check('copyOne records where each file landed', /recordCopiedFile\(c, id, rel/.test(copyOne) && /copiedRels\.add\(written\)/.test(copyOne));
     check('freeing staged files only trusts the recorded copy', /written\[rel\]/.test(sm));
