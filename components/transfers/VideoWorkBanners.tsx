@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
@@ -13,6 +13,8 @@ import { batchUndoWindowMs } from '../../utils/undoWindow';
 import { refreshBatchUndoTimeout } from '../../utils/batchUndoNative';
 
 const POLL_MS = 4000;
+/** The most of the screen's height the cards above the list may take. */
+const MAX_HEIGHT_SHARE = 0.35;
 
 /** Entries of a batch that have a final result. The line counts these, never the position in the list. */
 export function batchDone(q: VideoQueue): number {
@@ -47,6 +49,7 @@ export function listStoppedLine(q: VideoQueue): string | null {
  */
 export function VideoWorkBanners() {
   const router = useRouter();
+  const { height } = useWindowDimensions();
   const [queues, setQueues] = useState<VideoQueue[]>([]);
   const [jobs, setJobs] = useState<VideoJob[]>([]);
   // Queue ids whose retry the engine refused, and the ones with a call in flight (one tap at a time).
@@ -181,8 +184,9 @@ export function VideoWorkBanners() {
   };
 
   if (queues.length === 0 && jobs.length === 0) return null;
+  // Many result cards must never push the list off the screen: past this height they scroll inside their own area.
   return (
-    <View style={styles.wrap}>
+    <ScrollView style={{ maxHeight: Math.round(height * MAX_HEIGHT_SHARE), flexGrow: 0 }} contentContainerStyle={styles.wrap} nestedScrollEnabled>
       {queues.map((q, at) => {
         const busy = !!busyQueues[q.id];
         if (q.batch) {
@@ -320,7 +324,7 @@ export function VideoWorkBanners() {
           />
         );
       })}
-    </View>
+    </ScrollView>
   );
 }
 

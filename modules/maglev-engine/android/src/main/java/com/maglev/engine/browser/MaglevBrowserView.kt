@@ -322,6 +322,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Pull to reload. The WebView sits inside this layout (https://developer.android.com/reference/androidx/swiperefreshlayout/widget/SwipeRefreshLayout).
     // The stock progress circle is shown and follows the finger on the UI thread; colours come from the refreshColor / refreshBackground props.
     private val refresh = SwipeRefreshLayout(context)
+    // The refresh layout measures and lays out only the first child it saw, and keeps it for good. The WebView is swapped
+    // (crash, private mode), so it sits in this holder, which stays: a WebView added straight to the layout later would never get a size.
+    private val webHolder = FrameLayout(context)
     private val density = context.resources.displayMetrics.density
     // SwipeRefreshLayout's trigger distance (72 dp), in px. Progress 1 is a drag of exactly this distance.
     private val pullTriggerPx = PULL_TRIGGER_DP * density
@@ -352,8 +355,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         refresh.setColorSchemeColors(DEFAULT_REFRESH_ARC)
         refresh.setDistanceToTriggerSync(pullTriggerPx.toInt())
         addView(refresh, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        refresh.addView(webHolder, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         webView = createWebView()
-        refresh.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        webHolder.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         liveViews.add(this)
         CnameUncloak.init(context)
     }
@@ -1254,7 +1258,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         tearDown(dead)
         resetPageState()
         webView = createWebView()
-        refresh.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        webHolder.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         endReload()
         loadedOnce = false
         redirectInFlight = false

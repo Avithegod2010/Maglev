@@ -43,7 +43,7 @@ check('Kotlin: the media script is injected at both PageScan call sites', (kt.ma
 check('images stay on the link menu', /kind: 'link', url: href/.test(scr) && /hit\.kind === 'video'/.test(scr));
 
 // ---- pull to reload ----
-check('Kotlin: the WebView sits in a SwipeRefreshLayout', /import androidx\.swiperefreshlayout\.widget\.SwipeRefreshLayout/.test(kt) && /private val refresh = SwipeRefreshLayout\(context\)/.test(kt) && (kt.match(/refresh\.addView\(webView/g) || []).length === 2);
+check('Kotlin: the WebView sits in a SwipeRefreshLayout', /import androidx\.swiperefreshlayout\.widget\.SwipeRefreshLayout/.test(kt) && /private val refresh = SwipeRefreshLayout\(context\)/.test(kt) && /refresh\.addView\(webHolder/.test(kt) && (kt.match(/webHolder\.addView\(webView/g) || []).length === 2);
 check('Kotlin: a pull reloads, and the child-scroll callback blocks it off the top, in find and in a selection', /refresh\.setOnRefreshListener/.test(kt) && /setOnChildScrollUpCallback \{ _, _ -> selectionHold \|\| findActive \|\| webView\.canScrollVertically\(-1\) \}/.test(kt));
 check('Kotlin: the spinner stops when the load ends and has a safety timeout', /refresh\.isRefreshing = false/.test(kt) && /PULL_SAFETY_MS/.test(kt));
 check('Kotlin: props pullToRefresh, refreshColor and refreshBackground', /Prop\("pullToRefresh"/.test(mod) && /Prop\("refreshColor"/.test(mod) && /Prop\("refreshBackground"/.test(mod) && /setColorSchemeColors/.test(kt) && /setProgressBackgroundColorSchemeColor/.test(kt));
