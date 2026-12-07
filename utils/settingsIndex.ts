@@ -1331,11 +1331,12 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "network-boost",
-    "Boost",
+    "Boost mode",
     "network",
     "Network",
     [
     "boost",
+    "boost mode",
     "speed up",
     "faster",
     "wifi and mobile data",
@@ -1377,7 +1378,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "no limit",
     "no cap",
   ],
-    "Boost",
+    "Boost mode",
   ),
   e(
     "network-boost-period",
@@ -1392,7 +1393,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "reset",
     "mobile data used",
   ],
-    "Boost",
+    "Boost mode",
   ),
   e(
     "network-boost-month-start",
@@ -1406,7 +1407,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "reset day",
     "mobile data",
   ],
-    "Boost",
+    "Boost mode",
   ),
   e(
     "network-boost-charging",
@@ -1419,7 +1420,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "battery",
     "boost",
   ],
-    "Boost",
+    "Boost mode",
   ),
   e(
     "network-ssid-enable",
