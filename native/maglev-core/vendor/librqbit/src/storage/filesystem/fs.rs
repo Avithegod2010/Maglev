@@ -164,7 +164,9 @@ impl TorrentStorage for FilesystemStorage {
             }
             // MAGLEV PATCH (hunk 27): a file deleted while the app was closed stays deleted until the user
             // chooses what to do. Reads of it fail, which the initial check counts as missing pieces.
-            if shared.options.keep_missing_files && !full_path.exists() {
+            // An empty file is still created: it has no pieces, so no write would ever make it, and a
+            // missing one would stop the copy into the chosen folder. It holds no data to protect.
+            if shared.options.keep_missing_files && file_details.len > 0 && !full_path.exists() {
                 files.push(OpenedFile::new_lazy(full_path));
                 continue;
             }

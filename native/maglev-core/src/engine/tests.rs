@@ -522,6 +522,16 @@ fn keep_missing_files_leaves_a_missing_file_missing_after_the_check() {
         engine.run(Duration::from_secs(20), h.wait_until_initialized()).unwrap().unwrap();
         assert_eq!(dl.join(name).exists(), !keep, "{name}");
     }
+    // An empty file has no pieces for a write to make it, so it is still created with the option on.
+    let multi = b"d4:infod5:filesld6:lengthi16384e4:pathl5:a.bineed6:lengthi0e4:pathl5:e.bineee4:name3:dir12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
+    let tpath = base.join("dir.torrent");
+    std::fs::write(&tpath, multi).unwrap();
+    let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false, "keep_missing_files": true }).to_string();
+    let added = engine.add_torrent(&tpath.to_string_lossy(), &opts).unwrap();
+    let h = wait_added(&engine, MaglevEngine::parse_id(&added.id).unwrap().1).expect("added");
+    engine.run(Duration::from_secs(20), h.wait_until_initialized()).unwrap().unwrap();
+    assert!(!dl.join("dir").join("a.bin").exists(), "a.bin stays missing");
+    assert!(dl.join("dir").join("e.bin").exists(), "empty e.bin is created");
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
