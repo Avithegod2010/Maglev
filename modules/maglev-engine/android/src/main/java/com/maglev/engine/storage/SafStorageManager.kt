@@ -130,7 +130,7 @@ object SafStorageManager {
         }
         val name = parts.last()
         val existing = findChildIgnoreCase(dir, name)
-        if (!replace && existing != null && existing.isFile && existing.length() == source.length() && source.length() > 0) return null
+        if (!replace && existing != null && sameBytes(context, existing, source)) return null
         return placeCopy(context, dir, name, source, replaceExisting = true, pendingKey = null).error
     }
 
@@ -168,8 +168,14 @@ object SafStorageManager {
             ?.takeIf { it.substringBeforeLast('/', "").equals(dirRel, ignoreCase = true) }
             ?.substringAfterLast('/')
         val own = ownName?.let { findChildIgnoreCase(dir, it) }?.takeIf { it.isFile }
-        if (own != null && source.length() > 0 && own.length() == source.length()) {
+        if (own != null && sameBytes(context, own, source)) {
             return FileCopy(null, relOf(own.name ?: parts.last()))
+        }
+        // A file already there with the very same bytes (read in before the download, or put there by the user) needs
+        // no second copy. Equal size alone proves nothing, so a different file keeps its name and this one gets a free name.
+        val sameName = findChildIgnoreCase(dir, parts.last())?.takeIf { it.isFile && it.name != own?.name }
+        if (sameName != null && sameBytes(context, sameName, source)) {
+            return FileCopy(null, relOf(sameName.name ?: parts.last()))
         }
         val out = placeCopy(
             context, dir, parts.last(), source, replaceExisting = false, pendingKey = null,
@@ -409,10 +415,60 @@ object SafStorageManager {
         false
     }
 
-    /** True when the tree holds a file at [relativePath] with the same size as [source]. Blocking, call from IO. */
+    /** True when the tree holds a file at [relativePath] with the same bytes as [source]. Blocking, call from IO. */
     fun copyMatches(context: Context, treeUri: Uri, relativePath: String, source: File): Boolean {
         val doc = try { findInTree(context, treeUri, relativePath) } catch (_: Exception) { null } ?: return false
-        return doc.isFile && source.isFile && doc.length() == source.length()
+        return sameBytes(context, doc, source)
+    }
+
+    /**
+     * True when [doc] and [source] are the same size and hash the same (SHA-256 of each, read through the provider).
+     * An empty file or one that can't be read is never "the same": the caller then copies or keeps both.
+     */
+    fun sameBytes(context: Context, doc: DocumentFile, source: File): Boolean {
+        if (!doc.isFile || !source.isFile) return false
+        val len = source.length()
+        if (len <= 0L || doc.length() != len) return false
+        return try {
+            val theirs = context.contentResolver.openInputStream(doc.uri)?.use { sha256(it) } ?: return false
+            val ours = source.inputStream().use { sha256(it) }
+            theirs.contentEquals(ours)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun sha256(input: java.io.InputStream): ByteArray {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(256 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            md.update(buf, 0, n)
+        }
+        return md.digest()
+    }
+
+    /**
+     * Reads the file at [relativePath] in the tree into [dest] through the provider, so the engine's own check can use
+     * it. Writes a temp name and renames, so a cut-off read never leaves a half file under the real name. Never
+     * overwrites: an existing [dest] or a tree file longer than [maxLength] is left alone. True when [dest] now holds it.
+     */
+    fun readIntoStaging(context: Context, treeUri: Uri, relativePath: String, dest: File, maxLength: Long): Boolean {
+        if (dest.exists()) return false
+        val doc = try { findInTree(context, treeUri, relativePath) } catch (_: Exception) { null } ?: return false
+        if (!doc.isFile || doc.length() <= 0L || doc.length() > maxLength) return false
+        val tmp = File(dest.parentFile, dest.name + ".maglev-read")
+        return try {
+            dest.parentFile?.mkdirs()
+            context.contentResolver.openInputStream(doc.uri)?.use { input ->
+                tmp.outputStream().use { input.copyTo(it, 256 * 1024) }
+            } ?: return false
+            if (tmp.length() == doc.length() && tmp.renameTo(dest)) true else { tmp.delete(); false }
+        } catch (_: Exception) {
+            tmp.delete()
+            false
+        }
     }
 
     /** Finds a document in the tree by relative path (case-insensitively on folder/file names), or null. */

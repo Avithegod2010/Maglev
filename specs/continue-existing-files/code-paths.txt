@@ -6,5 +6,6 @@ native/maglev-core/src/engine/add.rs
 native/maglev-core/src/engine/gate.rs
 native/maglev-core/src/engine/tick.rs
 modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Takeover.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/SafStorageManager.kt
 native/maglev-core/src/takeover.rs
 native/maglev-core/src/engine/takeover.rs

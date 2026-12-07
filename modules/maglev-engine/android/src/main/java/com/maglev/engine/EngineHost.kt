@@ -1742,9 +1742,47 @@ object EngineHost {
         if (!opts.containsKey("sort")) {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
         }
+        // A folder in staging mode: the tree's files are read into staging before the torrent starts, so the same
+        // check that continues Maglev's own files runs on them. It is added held for that, and started after.
+        val tree = if (!explicitFolder && c != null) StorageManager.activeTarget(c).takeIf { it.mode == "staging" }?.treeUri else null
+        val userPaused = opts["paused"] == true
+        if (tree != null) opts["paused"] = true
         val res = call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
+        val newId = res["id"] as? String
+        if (tree != null && c != null && isOk(res) && newId != null && res["needs_choice"] == null) {
+            ioScope.launch { readTreeFilesIn(c, newId, android.net.Uri.parse(tree), userPaused) }
+        }
         pollNow()
         return res
+    }
+
+    /**
+     * Reads the files of [id] that already sit in the user's folder into staging, rechecks, then lets the torrent start
+     * (unless [userPaused]). Nothing in the folder is changed. A failure anywhere only means the torrent downloads
+     * those files again, so it always ends with the torrent started.
+     */
+    private fun readTreeFilesIn(c: Context, id: String, tree: android.net.Uri, userPaused: Boolean) {
+        try {
+            val detail = call { NativeCore.nativeGetDetail(id) }
+            val snap = detail["snapshot"] as? Map<*, *>
+            val folder = snap?.get("output_folder") as? String
+            val sortedInto = (snap?.get("sorted_into") as? String)?.takeIf { it.isNotBlank() }
+            var read = 0
+            if (isOk(detail) && folder != null && StorageManager.isStagingPath(c, folder)) {
+                for (f in Json.list(detail["files"])) {
+                    val rel = f["path"] as? String ?: continue
+                    if (f["included"] == false) continue
+                    val treeRel = if (sortedInto != null) "$sortedInto/$rel" else rel
+                    if (SafStorageManager.readIntoStaging(c, tree, treeRel, File(folder, rel), Json.long(f["length"]))) read++
+                }
+            }
+            if (read > 0) call { NativeCore.nativeRecheck(id) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not read the folder's files into staging", t)
+        } finally {
+            if (!userPaused) call { NativeCore.nativeResume(id) }
+            pollNow()
+        }
     }
 
     fun deleteTorrent(id: String, deleteFiles: Boolean): Map<String, Any?> {

@@ -57,7 +57,7 @@ import { dismissClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReason, relinkOutcome, SLOW_MS } from '../../components/transfers/relink';
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
-import { ExistingFileSheet } from '../../components/detail/ExistingFileSheet';
+import { ExistingDownloadSheet } from '../../components/detail/ExistingFilesSheet';
 import { LinkFields } from '../../components/transfers/LinkFields';
 import { debridErrorCopy } from '../../utils/debridCopy';
 
@@ -603,7 +603,7 @@ export default function DownloadScreen() {
       </View>
 
       {/* A file already in the folder: the answer comes before anything is fetched. */}
-      {d.existing ? <ExistingFileSheet download={d} /> : null}
+      {d.existing ? <ExistingDownloadSheet download={d} /> : null}
 
       {/* Change link: one sheet for the whole job, so the page never grows. */}
       <ChangeLinkSheet

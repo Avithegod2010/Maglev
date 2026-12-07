@@ -2077,19 +2077,6 @@ export const existingFilesCopy = {
     again: 'Download again',
     startOver: 'Start over',
   },
-  file: {
-    doneTitle: 'Already downloaded',
-    sampled: (newName: string) => `Same size as the link, and 3 samples of it match. Download again saves ${newName}.`,
-    notChecked: (newName: string) => `Maglev couldn't check it. Download again saves ${newName}.`,
-    partTitle: 'Part already here',
-  },
-  video: {
-    otherAppTitle: 'Same name already here',
-    otherAppDetails: (newName: string) => `Another app saved it, so Maglev can't check it. Download again saves ${newName}.`,
-    picture: 'Picture',
-    sound: 'Sound',
-    parts: (done: number, total: number) => `${done} of ${total} parts`,
-  },
   checking: {
     title: 'Checking files',
     bar: (done: string, total: string) => `${done} of ${total} checked`,

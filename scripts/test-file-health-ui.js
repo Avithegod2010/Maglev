@@ -182,7 +182,7 @@ async function main() {
   // and the "can't use" sheet when the copy stopped.
   check('Continue runs the take-over, opening the picker where the engine says', /id === 'continue'\) void continueTakeOver\(\)/.test(page) && /takeOverFiles\(id, null\)/.test(page) && /pickFolder\(res\.pickAt/.test(page) && /takeOverFiles\(id, picked\.uri\)/.test(page));
   check('a stopped take-over shows the "can\'t use" sheet with its reason', /takeFailed\s*\n?\s*\? cantUseSheet\(/.test(page));
-  const fileSheet = require('fs').readFileSync(require('path').join(__dirname, '../components/detail/ExistingFileSheet.tsx'), 'utf8');
+  const fileSheet = require('fs').readFileSync(require('path').join(__dirname, '../components/detail/ExistingFilesSheet.tsx'), 'utf8');
   check('another app\'s shorter file: Continue takes it over through the allowed folder', /e\.own \? answer\('continue'\) : continueOther\(\)/.test(fileSheet) && /takeOverDownload\(d\.id, d\.folder, picked\.uri\)/.test(fileSheet));
   check('the checking list offers Cancel only while files are taken over', /onCancel=\{snap\.takingOver \? cancelTakeOver : undefined\}/.test(page));
   const differ = ex.differSheet(['S01E03.mkv', 'S01E03.srt']);
@@ -196,19 +196,19 @@ async function main() {
   const cant = ex.cantUseSheet({ kind: 'space', moreBytes: 3.1 * GBn });
   check('sheet 5: one reason, New folder first', cant.title === "Can't use these files" && cant.line.text === 'Not enough space · 3.1 GB more' && labelsOf(cant) === 'New folder|Not now', JSON.stringify(cant));
   check('sheet 5 other reasons', ex.cantUseSheet({ kind: 'access' }).line.text === 'No access to this folder' && ex.cantUseSheet({ kind: 'removed' }).line.text === 'Storage was removed');
-  const fdone = ex.fileDoneSheet({ name: 'report-2026.pdf', bytes: 12.4 * 1024 ** 2, newName: 'report-2026 (2).pdf', sampled: true });
-  check('sheet 6A: Keep file first, samples match', fdone.title === 'Already downloaded' && fdone.line.icon === 'check' && labelsOf(fdone) === 'Keep file|Download again' && /3 samples of it match/.test(fdone.details), JSON.stringify(fdone));
-  const fdone2 = ex.fileDoneSheet({ name: 'r.pdf', bytes: 5, newName: 'r (2).pdf', sampled: false });
-  check('sheet 6A without a range server says it could not check', fdone2.line.icon === 'info' && /couldn't check it/.test(fdone2.details));
-  const fpart = ex.filePartSheet({ haveBytes: 48 * 1024 ** 2, totalBytes: 120 * 1024 ** 2 });
-  check('sheet 6B: bar, Continue first', fpart.title === 'Part already here' && fpart.bar.text === '48.0 MB of 120 MB' && fpart.bar.percent === 40 && labelsOf(fpart) === 'Continue|Start over', JSON.stringify(fpart));
-  const vparts = ex.videoPartsSheet({ kind: 'tracks', picture: 100, sound: 40 });
-  check('sheet 7A: picture done, sound with a bar', vparts.rows[0].state === 'done' && vparts.rows[1].state === 'bar' && vparts.rows[1].percent === 40 && labelsOf(vparts) === 'Continue|Start over');
-  check('sheet 7A stream: one bar of parts', ex.videoPartsSheet({ kind: 'stream', done: 212, total: 530 }).bar.text === '212 of 530 parts');
-  const vother = ex.videoOtherAppSheet({ name: 'Big Buck Bunny.mp4', bytes: 412 * 1024 ** 2, newName: 'Big Buck Bunny (2).mp4' });
-  check('sheet 7B: Download again is the primary', vother.title === 'Same name already here' && labelsOf(vother) === 'Download again|Keep file' && /can't check it/.test(vother.details), JSON.stringify(vother));
-  check('own finished video reads "1080p · 9:56"', ex.videoOwnDoneSheet({ height: 1080, seconds: 596 }).line.text === '1080p · 9:56');
-  const allSheets = JSON.stringify([here, noTake, differ, cant, fdone, fpart, vparts, vother]);
+  const dl = (existing, name = 'report.pdf') => ({ id: 'd1', name, folder: '/x', existing });
+  const fdone = ex.downloadSheet(dl({ kind: 'finished', own: false, checked: true, size: 12.4 * 1024 ** 2 }));
+  check('sheet 6A: Keep file first when checked', fdone.title === 'Already downloaded' && fdone.line.icon === 'check' && labelsOf(fdone) === 'Keep file|Download again|Not now' && /samples of it match/.test(fdone.details), JSON.stringify(fdone));
+  const fdone2 = ex.downloadSheet(dl({ kind: 'finished', own: false, checked: false, size: 5 }));
+  check('sheet 7B: an unchecked file leads with Download again', fdone2.title === 'Same name already here' && fdone2.line.icon === 'info' && labelsOf(fdone2) === 'Download again|Keep file|Not now' && /can't check it/.test(fdone2.details), JSON.stringify(fdone2));
+  const fpart = ex.downloadSheet(dl({ kind: 'part', own: true, tracks: [{ role: 'file', done: 40, total: 100 }] }));
+  check('sheet 6B: one bar, Continue first', fpart.title === 'Part already here' && fpart.rows[0].percent === 40 && fpart.rows[0].state === 'bar' && labelsOf(fpart) === 'Continue|Start over|Not now', JSON.stringify(fpart));
+  const vparts = ex.downloadSheet(dl({ kind: 'part', own: true, tracks: [{ role: 'video', done: 100, total: 100 }, { role: 'audio', done: 40, total: 100 }] }));
+  check('sheet 7A: picture done, sound with a bar', vparts.rows[0].label === 'Picture' && vparts.rows[0].state === 'done' && vparts.rows[1].label === 'Sound' && vparts.rows[1].percent === 40);
+  const vown = ex.downloadSheet(dl({ kind: 'finished', own: true, checked: true, height: 1080, durationSecs: 596, size: 1024 }, 'v.mp4'));
+  check('a checked video reads "v.mp4 · 1080p · 1.0 KB"', /^v\.mp4 · 1080p/.test(vown.line.text) && /Same length and picture size/.test(vown.details));
+  check('no sheet for a download with nothing there', ex.downloadSheet({ id: 'd', name: 'a', folder: '/x' }) === null);
+  const allSheets = JSON.stringify([here, noTake, differ, cant, fdone, fdone2, fpart, vparts, vown]);
   check('no sheet says provider, hash, piece or SAF', !/provider|\bhash|piece|\bSAF\b/i.test(allSheets));
 
   const tfiles = [
