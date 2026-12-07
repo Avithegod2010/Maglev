@@ -7,7 +7,7 @@
  * Never here: signing in, cookies, tokens, history. Answers carry counts and states, not addresses or names, and the
  * native side cleans them again the way the state dump is cleaned.
  */
-import { Linking } from 'react-native';
+import { Keyboard, Linking } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import type { useRouter } from 'expo-router';
 import { DEFAULT_SETTINGS, migrateSettings, settingsStore } from 'maglev-engine';
@@ -16,16 +16,29 @@ import { PART_CHOICES, type DownloadParts } from '../prefs/linkDownloads';
 import { PLAYLIST_QUALITIES, type PlaylistQuality } from '../videoPlaylist';
 import { extractLinks, MAX_LINKS } from '../linkBatch';
 import { putLinkBatch } from '../linkBatchHandoff';
-import { debugControls, findDebugButton, overlayButtonLabels, pressableButtonLabels } from './debugControls';
-import { debugActionsOn, safeLabel, uiTrace, uiTraceOn } from './uiTrace';
+import { getBrowserPrefs, updateBrowserPrefs } from '../prefs/browser';
+import { getTabPrefs, setTabPrefs } from '../../components/tabs/tabPrefsStore';
+import { LOCKED_TABS, type TabId } from '../../components/tabs/tabPrefs';
+import { debugControls, findDebugButton, matchPressable, overlayButtonLabels, pressableButtonLabels } from './debugControls';
+import { debugActionsOn, redactParams, safeLabel, uiTrace, uiTraceOn, type UiTraceState } from './uiTrace';
+
+/** Where the router is now, read from the root layout on every render. */
+export interface RouteNow {
+  /** The address with its ids, like /torrent/abc. */
+  pathname: string;
+  /** The route pattern's parts, like ['(tabs)', 'settings'] or ['torrent', '[id]']. */
+  segments: string[];
+  params: Record<string, unknown>;
+}
 
 export interface DebugDeps {
   router: ReturnType<typeof useRouter>;
   engine: EngineActions;
+  where: () => RouteNow;
 }
 
 type Args = Record<string, unknown>;
-type Outcome = { ok: true; result?: Record<string, unknown> } | { ok: false; error: string };
+type Outcome = { ok: true; result?: Record<string, unknown> } | { ok: false; error: string; result?: Record<string, unknown> };
 type Handler = (args: Args, deps: () => DebugDeps) => Promise<Outcome>;
 
 /** Must equal the "app" entries of the catalog in DebugActions.kt (scripts/test-debug-log.js checks). */
@@ -35,7 +48,7 @@ export const APP_ACTIONS = ['open', 'add_link', 'add_links', 'add_torrent', 'set
 const ACTION_TIMEOUT_MS = 100_000;
 
 const ok = (result?: Record<string, unknown>): Outcome => ({ ok: true, result });
-const fail = (code: string, why: string): Outcome => ({ ok: false, error: code + ': ' + why });
+const fail = (code: string, why: string, result?: Record<string, unknown>): Outcome => ({ ok: false, error: code + ': ' + why, result });
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -51,7 +64,11 @@ async function waitFor<T>(get: () => T | null | undefined | false, ms: number): 
 }
 
 /** Button labels worth showing in an error: interface copy only, never a name or an address. */
-const listLabels = (labels: string[]) => labels.map(safeLabel).filter((l): l is string => !!l && l !== '[hidden]').slice(0, 10).join(' | ') || 'none';
+const listLabels = (labels: string[]) => labels.map(safeLabel).filter((l): l is string => !!l && l !== '[hidden]').slice(0, 40).join(' | ') || 'none';
+
+/** The route pattern as the dump shows it (/(tabs)/settings), and the one the screen is on. */
+const patternOf = (w: RouteNow) => '/' + w.segments.join('/');
+const UNMATCHED = new Set(['+not-found', '[...unmatched]']);
 
 interface AddDownloadControls {
   phase: string;
@@ -76,13 +93,43 @@ interface AddLinksControls {
   add(): void;
 }
 
+/** A path with groups, a query and a trailing slash removed, and [id] parts filled from params: what the address bar of the app would show. */
+function plainPath(route: string, params: Record<string, string>): string {
+  const parts = route.split(/[?#]/)[0].split('/').filter((s) => s && !/^\(.*\)$/.test(s)).map((s) => s.replace(/^\[(\w+)\]$/, (m, k: string) => params[k] ?? m));
+  return '/' + parts.join('/');
+}
+
+/**
+ * Waits for the router to settle after a navigate: the wanted address held for 300 ms, or some other address held for
+ * 1 s (a redirect), or 2.5 s. Returns where the app is then.
+ */
+async function settleRoute(deps: () => DebugDeps, want: string | null): Promise<RouteNow> {
+  const start = deps().where().pathname;
+  let last = start;
+  let since = Date.now();
+  const end = Date.now() + 2500;
+  for (;;) {
+    await sleep(100);
+    const w = deps().where();
+    if (w.pathname !== last) {
+      last = w.pathname;
+      since = Date.now();
+    }
+    const held = Date.now() - since;
+    if (want !== null && w.pathname === want && held >= 300) return w;
+    if (w.pathname !== start && held >= 1000) return w;
+    if (Date.now() >= end) return w;
+  }
+}
+
 const open: Handler = async (args, deps) => {
   const link = str(args.link);
   if (link) {
     if (!/^maglev:\/\//i.test(link)) return fail('bad_args', 'link must start with maglev://');
     // Android hands it to the app as a launch link does, so the same rewrites and refusals apply.
     await Linking.openURL(link);
-    return ok({ opened: 'link' });
+    const w = await settleRoute(deps, null);
+    return ok({ opened: 'link', route: patternOf(w) });
   }
   const route = str(args.route);
   if (!route.startsWith('/') || route.startsWith('//')) return fail('bad_args', 'route must be a path such as /settings/network, or give link');
@@ -95,8 +142,13 @@ const open: Handler = async (args, deps) => {
   }
   const href = Object.keys(params).length ? { pathname: route, params } : route;
   deps().router.navigate(href as never);
-  await sleep(500);
-  return ok({ route: uiTraceOn() ? uiTrace().snapshot().route : undefined });
+  const want = plainPath(route, params);
+  const w = await settleRoute(deps, want);
+  const landed = { route: patternOf(w), path: w.pathname };
+  if (w.segments.some((s) => UNMATCHED.has(s))) return fail('unknown_route', route + ' is not a screen of the app', landed);
+  // The router can accept an address and the app then send you elsewhere (the first run goes to onboarding).
+  if (w.pathname !== want) return fail('redirected', 'asked for ' + want + ' but the app is on ' + w.pathname + ' (' + patternOf(w) + ')', landed);
+  return ok(landed);
 };
 
 const addLink: Handler = async (args, deps) => {
@@ -179,6 +231,8 @@ const addLinks: Handler = async (args, deps) => {
 };
 
 const START_BUTTON = /^(Start download|Add paused)/;
+const ADD_ANYWAY = /^Add anyway/i;
+const ADD_TORRENT_ROUTE = '/add-torrent';
 
 const addTorrent: Handler = async (args, deps) => {
   let source = str(args.source);
@@ -189,23 +243,96 @@ const addTorrent: Handler = async (args, deps) => {
     await sleep(500);
     return ok({ state: 'opened' });
   }
+  const anyway = args.anyway === true;
   // A button of an earlier Add torrent screen may still be on its way out.
   await sleep(600);
-  const button = await waitFor(() => findDebugButton(START_BUTTON, false), 60_000);
-  if (!button) return fail('no_start_button', 'no Start button after 60 s; buttons now: ' + listLabels(pressableButtonLabels()));
-  button.onPress?.();
+  const began = Date.now();
+  let pressedAnyway = false;
+  let awaySince = 0;
+  let seen = false;
+  // Three ways to be done: the Start button shows (press it), the app added the torrent by itself and left the screen
+  // (Add without asking, or a .torrent that needs no choice of files), or an Add anyway the caller asked for was pressed.
+  const reached = await waitFor(() => {
+    const start = findDebugButton(START_BUTTON, false);
+    if (start) return { by: 'button' as const, start };
+    if (anyway && !pressedAnyway) {
+      const a = findDebugButton(ADD_ANYWAY, false);
+      if (a) {
+        pressedAnyway = true;
+        a.onPress();
+      }
+    }
+    const here = deps().where().pathname === ADD_TORRENT_ROUTE;
+    if (here) {
+      seen = true;
+      awaySince = 0;
+      return null;
+    }
+    if (!awaySince) awaySince = Date.now();
+    // Left after being on the screen: a short hold is enough. Never seen on it: the screen may have closed within one poll.
+    // Left after being seen on it: a short hold is enough. Never seen on it (it closed within one poll, or the router is
+    // slow): accept only when the app is on the torrent's own page, so a slow navigation is not taken for a success.
+    const w = deps().where();
+    const heldAway = Date.now() - awaySince;
+    if (seen ? heldAway >= 400 : w.pathname.startsWith('/torrent/') && heldAway >= 300 && Date.now() - began > 1000) return { by: 'app' as const, start: null };
+    return null;
+  }, 60_000);
+  if (!reached) {
+    const offered = findDebugButton(ADD_ANYWAY, false) ? ' Add anyway is offered: send anyway:true.' : '';
+    return fail('no_start_button', 'no Start button after 60 s; buttons now: ' + listLabels(pressableButtonLabels()) + '.' + offered);
+  }
+  if (reached.by === 'app') {
+    const w = deps().where();
+    const landed = { route: patternOf(w), path: w.pathname };
+    // The torrent's page, or the Transfers list the debrid path returns to, means it was added; anything else is not a result.
+    if (!w.segments.includes('torrent') && w.pathname !== '/') return fail('left_screen', 'the app left Add torrent for ' + patternOf(w) + ' without adding', landed);
+    return ok({ state: 'started', by: 'app', ...landed });
+  }
+  reached.start?.onPress();
   const gone = await waitFor(() => (findDebugButton(START_BUTTON, false) ? null : true), 20_000);
   if (!gone) return fail('add_timeout', 'the Start button is still there after 20 s');
-  return ok({ state: 'started' });
+  return ok({ state: 'started', by: 'button' });
 };
+
+/** Keys that hold a place or a network identity (paths, folders, the Wi-Fi name, proxy details): not put in the dump. */
+const LOCATION_KEY = /path|ssid|host|addr|user|proxy|dir|folder|url|^ip|[a-z]Ip[A-Z]/i;
 
 /** Words in a settings key that mark a secret: its value is not echoed back. */
 const SECRET_KEY = /pass|secret|token|cookie|api_?key|auth|credential/i;
+
+const TAB_NAMES: Record<string, TabId> = { index: 'index', transfers: 'index', search: 'search', feeds: 'feeds', settings: 'settings', assistant: 'assistant', browse: 'browse', browser: 'browse' };
+
+/** tabs.<tab> = true shows the tab in the bar, false hides it. Transfers and Settings cannot be hidden. */
+function setTab(key: string, path: string[], value: unknown): Outcome {
+  const id = path.length === 2 ? TAB_NAMES[path[1]] : undefined;
+  if (!id) return fail('unknown_key', key + ' is not a tab; use tabs.<' + Object.keys(TAB_NAMES).join('|') + '>');
+  if (typeof value !== 'boolean') return fail('bad_value', key + ' takes a boolean (true shows the tab)');
+  if (LOCKED_TABS.includes(id)) return fail('unsupported', 'the ' + path[1] + ' tab cannot be hidden');
+  setTabPrefs((prev) => ({ ...prev, hidden: value ? prev.hidden.filter((t) => t !== id) : prev.hidden.includes(id) ? prev.hidden : [...prev.hidden, id] }));
+  if (getTabPrefs().hidden.includes(id) === value) return fail('value_not_accepted', 'the tab prefs kept ' + id + ' as it was');
+  return ok({ key, value });
+}
+
+/** browser.<pref> for one plain browser pref (a switch, a number, a choice). Lists of sites are not reachable. */
+function setBrowserPref(key: string, path: string[], value: unknown): Outcome {
+  const prefs = getBrowserPrefs() as unknown as Args;
+  if (path.length !== 2 || !Object.prototype.hasOwnProperty.call(prefs, path[1])) return fail('unknown_key', key + ' is not a browser pref');
+  const cur = prefs[path[1]];
+  if (cur !== null && typeof cur === 'object') return fail('not_a_value', key + ' holds a list');
+  if (typeof value !== typeof cur || (typeof value === 'number' && !Number.isFinite(value))) return fail('bad_value', key + ' takes a ' + typeof cur);
+  updateBrowserPrefs({ [path[1]]: value } as never);
+  const back = (getBrowserPrefs() as unknown as Args)[path[1]];
+  if (back !== value) return fail('value_not_accepted', 'the browser prefs would keep ' + (SECRET_KEY.test(key) ? '[hidden]' : JSON.stringify(back)) + ' instead');
+  return ok({ key, value: SECRET_KEY.test(key) ? '[hidden]' : value });
+}
 
 const setSetting: Handler = async (args) => {
   const key = str(args.key);
   const path = key.split('.');
   if (!key || !path.every((p) => /^[A-Za-z][A-Za-z0-9]*$/.test(p))) return fail('bad_args', 'key must be a dotted path such as appearance.theme');
+  // The browser prefs and the tab prefs have their own stores; the app's other settings are in the settings store.
+  if (path[0] === 'tabs') return setTab(key, path, args.value);
+  if (path[0] === 'browser') return setBrowserPref(key, path, args.value);
   if (path[0] === 'downloadFolder') return fail('unsupported', 'the download folder is chosen with the folder picker');
   // Only a key the store itself defines, down to a single value.
   let def: unknown = DEFAULT_SETTINGS;
@@ -252,10 +379,13 @@ const transfer: Handler = async (args, deps) => {
   return done ? ok({ id, op, kind: link ? 'download' : 'torrent' }) : fail('engine_refused', 'the engine did not do ' + op + ' (is the id in the dump?)');
 };
 
+const UNDO_WAIT_MS = 4000;
+
 const undo: Handler = async () => {
-  const button = findDebugButton('Undo', false);
-  if (!button) return fail('no_undo', 'no notice or bar offers Undo now (buttons: ' + listLabels(pressableButtonLabels()) + ')');
-  button.onPress?.();
+  // The notice or bar mounts a moment after the action that offers it (add_links, remove), so wait for it.
+  const button = await waitFor(() => findDebugButton('Undo', false), UNDO_WAIT_MS);
+  if (!button) return fail('no_undo', 'no notice or bar offered Undo in ' + UNDO_WAIT_MS / 1000 + ' s (buttons: ' + listLabels(pressableButtonLabels()) + ')');
+  button.onPress();
   await sleep(300);
   return ok({ pressed: 'Undo' });
 };
@@ -265,31 +395,85 @@ const sheet: Handler = async (args) => {
   if (!label) return fail('bad_args', 'button is required');
   const open = overlayButtonLabels();
   if (!open.length) return fail('no_sheet', 'no sheet or dialog with a button is open');
-  const button = findDebugButton(label, true);
-  if (!button) return fail('no_such_button', 'buttons on the sheet: ' + listLabels(open));
-  button.onPress?.();
+  const m = matchPressable(label, true);
+  if (!m.hit) return fail(m.fits.length ? 'ambiguous_button' : 'no_such_button', (m.fits.length ? 'that fits several: ' + listLabels(m.fits) + '; buttons on the sheet: ' : 'buttons on the sheet: ') + listLabels(open));
+  m.hit.onPress();
   await sleep(300);
-  return ok({ pressed: button.label });
+  return ok({ pressed: safeLabel(m.hit.label) ?? undefined });
 };
 
-/** A button or a pressable settings row on the screen, by its label: what a tap would do. */
+/**
+ * Any control on the screen by its label: a button, an icon button (its accessibility label, like "More options"), a
+ * switch row (the row's title or the switch's label; it is toggled), a tab, a settings row. The whole label in any
+ * case, or a prefix only one control has ("Start download" for "Start download · 1.0 MB").
+ */
 const press: Handler = async (args) => {
   const label = str(args.button);
   if (!label) return fail('bad_args', 'button is required');
-  const button = findDebugButton(label, false);
-  if (!button) return fail('no_such_button', 'pressable now: ' + listLabels(pressableButtonLabels()));
-  button.onPress?.();
+  const m = matchPressable(label, false);
+  if (!m.hit) return fail(m.fits.length ? 'ambiguous_button' : 'no_such_button', (m.fits.length ? 'that fits several: ' + listLabels(m.fits) + '; pressable now: ' : 'pressable now: ') + listLabels(pressableButtonLabels()));
+  const was = m.hit.checked === undefined ? undefined : m.hit.checked ? 'on' : 'off';
+  m.hit.onPress();
   await sleep(300);
-  return ok({ pressed: button.label });
+  return ok({ pressed: safeLabel(m.hit.label) ?? undefined, ...(was ? { switch: true, was } : {}) });
 };
 
 const back: Handler = async (_args, deps) => {
   const r = deps().router;
   if (!r.canGoBack()) return fail('cannot_go_back', 'there is no screen to go back to');
   r.back();
-  await sleep(400);
-  return ok({ route: uiTraceOn() ? uiTrace().snapshot().route : undefined });
+  const w = await settleRoute(deps, null);
+  return ok({ route: patternOf(w), path: w.pathname });
 };
+
+const MAX_SNAPSHOT_BUTTONS = 40;
+const MAX_SNAPSHOT_SHEET_BUTTONS = 15;
+const snapshotLabels = (labels: string[], max: number) => labels.map(safeLabel).filter((l): l is string => !!l && l !== '[hidden]').slice(0, max);
+
+/**
+ * The screen state a dump shows: the route, the keyboard and every pressable control (newest first), made fresh at the
+ * moment of the dump. At level 2 the trace supplies the rest (title, sheets, focused field); at level 1 the route comes
+ * from the router and nothing is kept up to date between dumps.
+ */
+export function buildUiSnapshot(w: RouteNow, now: number): UiTraceState {
+  const sheetLabels = snapshotLabels(overlayButtonLabels(), MAX_SNAPSHOT_SHEET_BUTTONS);
+  let keyboard: 'open' | 'closed' = 'closed';
+  try {
+    if (Keyboard.isVisible()) keyboard = 'open';
+  } catch {
+    // Older React Native: the keyboard reads as closed.
+  }
+  const base: UiTraceState = uiTraceOn()
+    ? uiTrace().snapshot()
+    : { route: patternOf(w), params: redactParams(w.params), screenTitle: null, sheets: sheetLabels.length ? ['sheet'] : [], keyboard, focused: null, buttons: [], at: now };
+  return { ...base, buttons: snapshotLabels(pressableButtonLabels(), MAX_SNAPSHOT_BUTTONS), sheetButtons: sheetLabels, at: now };
+}
+
+/** Plain values only: no lists (they hold sites and names), no keys that look like secrets, no addresses. */
+function plainValues(v: unknown, depth = 0): unknown {
+  if (v === null || typeof v === 'boolean' || typeof v === 'number') return v;
+  // Only short choice-like strings: a path, a network name, an address or a user name never matches this.
+  if (typeof v === 'string') return /^[A-Za-z0-9_-]{1,24}$/.test(v) ? v : undefined;
+  if (!v || typeof v !== 'object' || Array.isArray(v) || depth > 3) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v as Args)) {
+    if (SECRET_KEY.test(k) || LOCATION_KEY.test(k)) continue;
+    const y = plainValues(x, depth + 1);
+    if (y !== undefined) out[k] = y;
+  }
+  return out;
+}
+
+/** What the dump's appSettings section holds: the settings store, the browser prefs, and which tabs show. */
+export function collectAppSettings(): Record<string, unknown> {
+  const { downloadFolder: _folder, debrid: _debrid, ...app } = settingsStore.getSettings() as unknown as Args;
+  const tabs = getTabPrefs();
+  return {
+    app: plainValues(app),
+    browser: plainValues(getBrowserPrefs()),
+    tabs: Object.fromEntries(tabs.order.map((id) => [id, !tabs.hidden.includes(id)])),
+  };
+}
 
 const HANDLERS: Record<(typeof APP_ACTIONS)[number], Handler> = {
   open,
@@ -317,6 +501,8 @@ export async function runDebugAction(action: string, args: Args, deps: () => Deb
 
 interface Native {
   addListener?: (name: string, cb: (e: { id?: string; action?: string; args?: string }) => void) => { remove(): void };
+  setUiTrace?: (json: string) => void;
+  setAppSettings?: (json: string) => void;
   debugActionsReady?: (ready: boolean) => void;
   debugActionDone?: (id: string, ok: boolean, error: string | null, resultJson: string | null) => void;
 }
@@ -346,15 +532,35 @@ export function startDebugActions(deps: () => DebugDeps): () => void {
       }
       const out = await runDebugAction(e.action ?? '', args, deps);
       try {
-        native?.debugActionDone?.(id, out.ok, out.ok ? null : out.error, out.ok && out.result ? JSON.stringify(out.result) : null);
+        native?.debugActionDone?.(id, out.ok, out.ok ? null : out.error, out.result ? JSON.stringify(out.result) : null);
       } catch {
         // The answer could not be sent; native times the action out and says so.
       }
     });
   });
+  // A dump asks for the screen state as it is now. The settings go last: native waits for them.
+  const refreshSub = native?.addListener?.('debugUiRefresh', () => {
+    try {
+      native?.setUiTrace?.(JSON.stringify(buildUiSnapshot(deps().where(), Date.now())));
+    } catch {
+      // The dump then carries the state it had.
+    }
+    let settings = '{}';
+    try {
+      settings = JSON.stringify(collectAppSettings());
+    } catch {
+      // Sent empty so the dump does not wait.
+    }
+    try {
+      native?.setAppSettings?.(settings);
+    } catch {
+      // The dump times out its wait and goes on.
+    }
+  });
   native?.debugActionsReady?.(true);
   return () => {
     sub?.remove();
+    refreshSub?.remove();
     native?.debugActionsReady?.(false);
   };
 }

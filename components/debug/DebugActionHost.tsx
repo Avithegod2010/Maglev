@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { useRouter } from 'expo-router';
+import { useGlobalSearchParams, usePathname, useRouter, useSegments } from 'expo-router';
 import { useEngineActions } from '../../context/EngineContext';
-import { startDebugActions } from '../../utils/debug/debugActions';
+import { startDebugActions, type RouteNow } from '../../utils/debug/debugActions';
 import { debugActionsOn } from '../../utils/debug/uiTrace';
 
 /**
@@ -15,9 +15,13 @@ export function DebugActionHost() {
 function ActionListener() {
   const router = useRouter();
   const engine = useEngineActions();
-  // Read through a ref when an action runs, so it always uses the newest router and engine.
-  const deps = useRef({ router, engine });
-  deps.current = { router, engine };
+  const pathname = usePathname();
+  const segments = useSegments();
+  const params = useGlobalSearchParams();
+  // Read through a ref when an action runs, so it always uses the newest router, engine and route.
+  const where: RouteNow = { pathname, segments: [...segments], params };
+  const deps = useRef({ router, engine, where: () => where });
+  deps.current = { router, engine, where: () => where };
   useEffect(() => startDebugActions(() => deps.current), []);
   return null;
 }

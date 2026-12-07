@@ -3,7 +3,8 @@ import { AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type La
 import { useSharedValue } from 'react-native-reanimated';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Pressable } from 'react-native-gesture-handler';
+import { Pressable as GesturePressable } from 'react-native-gesture-handler';
+import { withDebugPress } from '../components/ui/DebugPressable';
 import * as Clipboard from 'expo-clipboard';
 import {
   clearCookies,
@@ -89,6 +90,9 @@ import { hostAllowed, type PopupRequest, type PopupsState } from '../utils/brows
 import { hostOf, isAllowedHost, noticeAllowed, siteKey, toBrowserUrl, toggleAllowedHost } from '../utils/browserUrl';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
 import { browserSettingsCopy } from '../constants/browserSettingsCopy';
+/** The top bar's bare pressables report to the debug actions in pull request builds; elsewhere this is the plain Pressable. */
+const Pressable = withDebugPress(GesturePressable);
+
 
 /** The site's pop-up choice in the ⋮ menu: Ask (neither list), Allow (allow list), Block (block list). */
 type PopupSiteMode = 'ask' | 'allow' | 'block';

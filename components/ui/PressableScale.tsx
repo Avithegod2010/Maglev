@@ -5,6 +5,7 @@ import { haptic as buzz, HapticVerb } from '../../constants/haptics';
 import { motion } from '../../constants/theme';
 import { PRESS_SINK } from '../motion';
 import { useMotion } from './useMotion';
+import { useDebugButton } from '../../utils/debug/debugControls';
 
 export interface PressableScaleProps extends Omit<PressableProps, 'style' | 'children'> {
   /** Style for the animated wrapper. Receives `pressed` to swap backgrounds. */
@@ -63,6 +64,9 @@ export function PressableScale({
 }: PressableScaleProps) {
   const m = useMotion();
   const reduce = m.disabled;
+  // Pull request builds let a debug action press this control by its accessibility label (icon buttons have no other
+  // name). Button and ListRow report the same handler under their own label, and the registry joins the two.
+  useDebugButton(rest['aria-label'] ?? rest.accessibilityLabel ?? '', disabled ? undefined : (onPress as (() => void) | null | undefined) ?? undefined);
   // 0 at rest, 1 fully pressed. At rest every transform is exactly identity.
   const press = useSharedValue(0);
   const sink = feedback === 'sink';
