@@ -37,7 +37,7 @@ use tracing::warn;
 use super::content_disposition::{choose_name, has_extension, sanitize_filename, sniff_extension, unique_name, with_type_extension};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
-    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, judge_get, overruns, pace_delay,
+    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
     StallClock, SPEED_QUIET,
 };

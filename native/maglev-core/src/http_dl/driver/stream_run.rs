@@ -952,8 +952,9 @@ impl Downloads {
         // The estimates above only decide how many requests to open; this counts the real bytes of every body.
         let budget = std::sync::Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
         let mut limit = self.update(c.id, |r, _| r.down_limit_bps).unwrap_or(0);
-        let started = Instant::now();
         let start_bytes = runs[ti].bytes;
+        let mut pacer = Pacer::default();
+        let mut paced = start_bytes;
         let mut last_flush = Instant::now();
         let mut last_report = Instant::now();
         let mut last_space = Instant::now();
@@ -1183,11 +1184,12 @@ impl Downloads {
                 self.flush_stream_side(c, runs);
             }
             if limit > 0 {
-                let wait = pace_delay(runs[ti].bytes - start_bytes, started.elapsed(), limit);
+                let got = runs[ti].bytes;
+                let wait = pacer.reserve(Instant::now(), got - paced, limit);
+                paced = got;
                 if !wait.is_zero() {
-                    let slept = wait.min(Duration::from_secs(2));
-                    tokio::time::sleep(slept).await;
-                    clock.excuse(slept, Instant::now());
+                    tokio::time::sleep(wait).await;
+                    clock.excuse(wait, Instant::now());
                 }
             }
         }

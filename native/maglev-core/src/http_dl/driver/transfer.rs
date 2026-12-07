@@ -561,7 +561,8 @@ impl Downloads {
         // value use it, so a resume point can never be ahead of the part file.
         let mut wb = WriteBuf::new(offset);
         let mut write = |b: &[u8], off: u64| tokio::task::block_in_place(|| write_all_at(file, b, off));
-        let started = Instant::now();
+        let mut pacer = Pacer::default();
+        let mut paced = offset;
         let mut last_report = Instant::now();
         let mut last_flush = Instant::now();
         let mut report_pos = wb.received();
@@ -703,11 +704,12 @@ impl Downloads {
                 self.flush_side(id, &mut side, &side_path, file, wb.written(), resumable);
             }
             if limit > 0 {
-                let wait = pace_delay(wb.received() - offset, started.elapsed(), limit);
+                let got = wb.received();
+                let wait = pacer.reserve(Instant::now(), got - paced, limit);
+                paced = got;
                 if !wait.is_zero() {
-                    let slept = wait.min(Duration::from_secs(2));
-                    tokio::time::sleep(slept).await;
-                    clock.excuse(slept, Instant::now());
+                    tokio::time::sleep(wait).await;
+                    clock.excuse(wait, Instant::now());
                 }
             }
         }
