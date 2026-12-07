@@ -403,7 +403,9 @@ async fn handle_connection(mut sock: TcpStream, session: Arc<Session>, auth: Arc
     let mut remaining = body_len;
     let mut buf = vec![0u8; CHUNK];
     while remaining > 0 {
-        let want = (remaining as usize).min(CHUNK);
+        // Clamped as u64 first: on 32-bit phones a cast to usize drops the top bits, and a body of exactly 4 GiB
+        // would ask for 0 bytes and end the stream.
+        let want = remaining.min(CHUNK as u64) as usize;
         let n = match timeout(READ_TIMEOUT, stream.read(&mut buf[..want])).await {
             Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
             Ok(Ok(n)) => n,
