@@ -239,6 +239,11 @@ check('page scan bridge exposes exactly one method and validates input', () => {
   assert(jobs.includes('EventTarget.prototype.dispatchEvent') && jobs.includes('HTMLAnchorElement.prototype.click'), 'both ways a script clicks a link are seen');
   assert(jobs.includes('window.top !== window'), 'only the top frame is hooked');
   assert(!/var B = window\.MaglevFileBridge/.test(jobs), 'the bridge is looked up at each call, not once at install');
+  // A failed phone check must be readable: pull request builds log each step of a page-built file, whether the hook and
+  // bridge are in the page after a load, and the page's own script errors. The released app writes none of it.
+  assert(/fun trace\(line: String\)/.test(jobs) && jobs.includes('blob reported by the page') && jobs.includes('blob refused: '), 'each step of a page-built file is traced');
+  assert(/override fun trace\(line: String\) \{\s*if \(prBuild\) Log\.i\(FILE_TAG, line\)/.test(view), 'tracing is for pull request builds only');
+  assert(/onConsoleMessage[\s\S]{0,160}if \(prBuild &&/.test(view) && view.includes('traceFileHook(view)'), 'page errors and the hook check are logged in pull request builds only');
 });
 
 check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s timeouts', () => {

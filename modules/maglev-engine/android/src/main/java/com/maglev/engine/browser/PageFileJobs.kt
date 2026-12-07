@@ -27,6 +27,8 @@ interface PageFileHost {
     /** Main thread. One of the file notes the screen words: fileBusy, fileFailed, fileTooBig, fileNoSpace. */
     fun note(kind: String)
     fun post(r: () -> Unit)
+    /** One line for a tester reading logcat; only pull request builds write it, so the released app stays quiet. */
+    fun trace(line: String)
 }
 
 /**
@@ -71,11 +73,14 @@ class PageFileJobs(private val host: PageFileHost) {
     // region From the page (bridge threads)
 
     internal fun begin(json: String?) {
-        val o = parse(json) ?: return
+        val o = parse(json) ?: return host.trace("blob report ignored: wrong key or bad message")
         val id = o.optString("id")
         val url = o.optString("url")
-        if (!ID_RE.matches(id) || !url.startsWith("blob:", ignoreCase = true) || url.length > MAX_URL) return
+        if (!ID_RE.matches(id) || !url.startsWith("blob:", ignoreCase = true) || url.length > MAX_URL) {
+            return host.trace("blob report ignored: bad id or address")
+        }
         val size = o.optLong("size", -1)
+        host.trace("blob reported by the page: size=$size mime=${o.optString("mime")}")
         val name = PageFileName.pick(o.optString("name"), null, o.optString("mime"))
         val mime = HandOver.safeMime(o.optString("mime"))
         host.post { decide(Job(id, url, name, mime, size)) }
@@ -83,6 +88,7 @@ class PageFileJobs(private val host: PageFileHost) {
 
     internal fun lost(json: String?) {
         parse(json) ?: return
+        host.trace("blob lost: the page could not read it")
         host.post {
             // Only a page the user just tapped on explains itself; a page that probes blob addresses on its own stays quiet.
             if (host.alive() && host.userAsked(false)) host.note("fileFailed")
@@ -125,9 +131,11 @@ class PageFileJobs(private val host: PageFileHost) {
             j.part
         } ?: return
         if (j.written != j.size || total?.toLongOrNull() != j.size) {
+            host.trace("blob copy short: wrote ${j.written} of ${j.size}")
             drop(j, "fileFailed")
             return
         }
+        host.trace("blob copied: ${j.size} bytes")
         synchronized(lock) { jobs.remove(id) }
         finish(part, j.name, j.mime, j.size)
     }
@@ -157,7 +165,7 @@ class PageFileJobs(private val host: PageFileHost) {
         val tooMany = synchronized(lock) { jobs.size >= MAX_JOBS || jobs.containsKey(j.id) || recentSeen(j.url) }
         if (tooMany || !(viaDownload || host.userAsked(true))) {
             // No note: a page that runs on its own must stay quiet. The log says why, for a tester.
-            Log.i(TAG, "refused: " + if (tooMany) "busy or repeated" else "no tap")
+            Log.i(TAG, "blob refused: " + if (tooMany) "busy or repeated" else "no tap")
             return go(j, false)
         }
         if (j.size <= 0) return go(j, false).also { host.note("fileFailed") }
@@ -188,6 +196,7 @@ class PageFileJobs(private val host: PageFileHost) {
             recent[j.url] = now()
         }
         if (j.size > BUSY_NOTE_BYTES) host.note("fileBusy")
+        host.trace("blob taken: reading ${j.size} bytes from the page")
         go(j, true)
     }
 
@@ -197,6 +206,7 @@ class PageFileJobs(private val host: PageFileHost) {
 
     /** WebView reported a blob: download it was not hooked for (a script set location, or the hook was late). */
     fun fromBlobDownload(url: String, disposition: String?, mime: String?) {
+        host.trace("blob download from WebView: mime=$mime")
         if (url.length > MAX_URL) return
         val seen = synchronized(lock) { recentSeen(url) || granted.containsKey(url) }
         if (seen || !host.userAsked(true)) {
@@ -208,6 +218,7 @@ class PageFileJobs(private val host: PageFileHost) {
         val call = "(window.__maglevBS&&window.__maglevBS.grab(" + JSONObject.quote(url) + "," + JSONObject.quote(name) + "," +
             JSONObject.quote(mime ?: "") + ",true))?1:0"
         host.runJs(call) { r ->
+            host.trace("blob download handed to the page hook: " + if (r == "1") "reading" else "hook missing or address unreadable ($r)")
             if (r != "1") {
                 synchronized(lock) { granted.remove(url) }
                 host.note("fileFailed")
@@ -217,6 +228,7 @@ class PageFileJobs(private val host: PageFileHost) {
 
     /** WebView reported a data: download. The bytes are in the address, so they are decoded here, off the main thread. */
     fun fromDataDownload(url: String, disposition: String?) {
+        host.trace("data: download from WebView: ${url.length} chars")
         val seen = synchronized(lock) { recentSeen(dataKey(url)) }
         if (seen || !host.userAsked(true)) return
         if (url.length > DataUrl.MAX_CHARS) return host.note("fileTooBig")
@@ -279,6 +291,7 @@ class PageFileJobs(private val host: PageFileHost) {
     /** Offers a finished file to the engine and tells the screen. Any thread. */
     private fun finish(part: File, name: String, mime: String, size: Long) {
         val url = HandOver.offer(part, name, mime)
+        host.trace(if (url == null) "hand-over refused the file" else "file ready for the save sheet: $size bytes")
         if (url == null) {
             part.delete()
             host.post { if (host.alive()) host.note("fileFailed") }
