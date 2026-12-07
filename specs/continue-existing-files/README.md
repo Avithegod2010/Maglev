@@ -52,11 +52,12 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 
 | Design | What it did | Result |
 |---|---|---|
-| `ContinueFiles.cfg` | The approved design. | All rules hold (32,414 states). |
+| `ContinueFiles.cfg` | The approved design. | All rules hold (64,828 states). |
 | `NoRestat.cfg` | Deletes the other app's file without checking it is still the file that was copied. | `NoBytesLost` breaks in 6 steps: the other app rewrites the file during the copy, and the new bytes are deleted. |
 | `NoJournal.cfg` | Keeps no swap record; Maglev starting deletes every leftover temporary file. | `NoBytesLost` breaks in 7 steps: Android closes Maglev after the original is deleted and before the rename, and the start-up sweep deletes the only copy. |
 | `SilentOverwrite.cfg` | librqbit as it is today: files that don't match are written over. | `NoSilentOverwrite` breaks in 3 steps. |
 | `CopyOverGone.cfg` | A second Continue copies whatever is at a name whose original was already deleted. | `NoBytesLost` breaks in 7 steps: another app makes a file again at the name after the delete, and its copy is written over the only copy of the original. |
+| `DropUnmounted.cfg` | Start-up with the card out reads a missing original as deleted and a missing copy as renamed, and drops the entry. | `NoBytesLost` breaks in 8 steps: Android closes Maglev after a delete, the card is out at the next start, and the only copy is no longer listed. |
 | `PathAfterGrant.cfg` | After you allow the folder, the engine writes the other app's files by path. | `OnlyCheckedFiles` breaks in 3 steps, and the next write is refused (`NeverWriteForeign`): a tree grant doesn't make the path writable. |
 
 ## Actions and the code they will stand for
@@ -75,6 +76,7 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 | `YouReplace`, `YouSkipThem`, `DeleteReplaced` | `resolve_files` `replace_mismatch` / `skip_mismatch` (`engine/add.rs`); `resolve_held` for another app's files. |
 | `Write` | librqbit writing pieces. |
 | `OtherAppChanges`, `OtherAppMakesFile` | Another app. No Maglev code runs. A `gone` entry is never copied again (`take_over_inner` skips it), and a copy is opened with `create_new`, so nothing is written over a copy at the temporary name. |
+| `StorageGoes`, `StorageBack` | A card taken out or put back. `recover_journal` keeps an entry as it is while its folder can't be seen. |
 | `AndroidClosesMaglev`, `MaglevStarts` | Process death; `MaglevEngine::new` runs `takeover::recover` on `<sessionDir>/takeover/*.json` before the session starts, and Kotlin starts the take-over again (`EngineHost.resumeTakeOvers`, from `take_overs_waiting`). |
 
 ## What the model leaves out

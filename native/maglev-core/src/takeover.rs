@@ -413,6 +413,12 @@ pub fn recover_journal(j: &mut Journal) -> Vec<String> {
     for (i, mut e) in std::mem::take(&mut j.files) {
         let real = PathBuf::from(&e.path);
         let temp = temp_path(&real, "");
+        if !real.parent().is_some_and(|p| p.is_dir()) {
+            // The folder, or the card it is on, can't be seen: a missing file says nothing about the copy, so the
+            // entry waits as it is until the storage is back.
+            keep.insert(i, e);
+            continue;
+        }
         match e.step {
             Step::Copying => {
                 let _ = std::fs::remove_file(&temp);
@@ -619,6 +625,14 @@ mod tests {
         assert_eq!(std::fs::read(d.join("a")).unwrap(), b"orig");
         assert_eq!(std::fs::read(d.join("e")).unwrap(), b"only");
         assert!(!temp_path(&d.join("e"), "").exists());
+        // Storage that can't be seen (a card taken out): every entry waits as it was, the only copy included.
+        let card = d.join("card");
+        let mut j2 = Journal::default();
+        j2.files.insert(0, Entry { path: card.join("x").to_string_lossy().into_owned(), step: Step::Copying, stamp: Stamp::default() });
+        j2.files.insert(1, Entry { path: card.join("y").to_string_lossy().into_owned(), step: Step::Gone, stamp: Stamp::default() });
+        j2.save(&journal_path(&session, "id2")).unwrap();
+        assert_eq!(recover(&session).waiting, vec!["id1".to_string(), "id2".to_string()]);
+        assert_eq!(Journal::load(&journal_path(&session, "id2")), j2);
         // An empty journal is removed.
         Journal::default().save(&journal_path(&session, "id1")).unwrap();
         assert!(!journal_path(&session, "id1").exists());
