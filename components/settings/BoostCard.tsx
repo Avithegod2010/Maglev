@@ -19,7 +19,7 @@ const PERIOD_OPTIONS = [
 ] as const;
 const USED_POLL_MS = 2000;
 
-/** Settings > Network > Boost: the switch, the mobile data limit, what Boost used, and the one-time cost sheet. */
+/** Settings > Speed and sharing > Boost: the switch, the mobile data limit, what Boost used, and the one-time cost sheet. */
 export function BoostCard() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);

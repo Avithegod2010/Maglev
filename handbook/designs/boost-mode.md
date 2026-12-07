@@ -58,7 +58,7 @@ With **Boost** on, while the phone is on Wi-Fi and something is downloading:
 
 ## The setting and the limit
 
-Settings › Network, a new card **Boost** under the card with Wi-Fi only.
+Settings › Speed and sharing, a **Boost** section under the speed limits. (Boost mode first sat on the Network page and moved here before 1.5 shipped.)
 
 | Setting | Saved as | Default | Reaches |
 |---|---|---|---|
@@ -78,8 +78,8 @@ Settings › Network, a new card **Boost** under the card with Wi-Fi only.
 
 | Entry id | Title | Keywords | Subtitle |
 |---|---|---|---|
-| `network-boost` | Boost | boost, speed up, faster, wifi and mobile data, both networks, combine, dual, bonding, download booster | Network |
-| `network-boost-limit` | Mobile data limit | data cap, limit, mobile data, cellular, per day, per month, used | Network › Boost |
+| `speed-boost` | Boost | boost, speed up, faster, wifi and mobile data, both networks, combine, dual, bonding, download booster | Speed and sharing |
+| `speed-boost-limit` | Mobile data limit | data cap, limit, mobile data, cellular, per day, per month, used | Speed and sharing › Boost |
 
 ## How mobile data is held and released
 
@@ -377,7 +377,7 @@ Also checked and handled above: Wi-Fi dropping mid-boost (Boost stops, Wi-Fi onl
 
 All strings go in `constants/copy.ts` (`networkCopy.boost`) and the Kotlin mirror for the notification (`Notifications.kt`, `BoostText`). Wording below is proposed for the owner's review. The mockups are in the pull request.
 
-### Settings › Network, Boost card
+### Settings › Speed and sharing, Boost card
 
 | Element | Text |
 |---|---|
@@ -430,7 +430,7 @@ Where the code goes (`KT/` is `modules/maglev-engine/android/src/main/java/com/m
 
 - **Kotlin:** `KT/network/BoostController.kt` (new: inputs, request, evaluate, timers), `KT/network/NetworkGovernanceManager.kt` (VPN and Wi-Fi to the controller), `KT/service/MaglevTorrentService.kt` (owns the controller's life), `KT/service/Notifications.kt` (sub-text, Stop boost), `KT/NativeCore.kt` (JNI), the module that receives `setNetworkPrefs`, `AndroidManifest.xml` and `app.json` (`CHANGE_NETWORK_STATE`).
 - **Rust:** `native/maglev-core/src/boost.rs` (new: handle, registry, `connect_on`, DNS, count and leases, skip list), `src/jni.rs`, `src/http_dl/driver.rs` (mobile client), `src/http_dl/driver/segments.rs` (queue, per-network slots and caps, tail rule, `boost_off`), `src/http_dl/sidecar.rs` (`boost_off`), `src/http_dl/stream/` (per-network fetch slots), `vendor/librqbit/src/stream_connect.rs`, `peer_connection.rs` and the choker (mobile peers), `vendor/librqbit/MAGLEV_PATCH.md`, `src/engine.rs` (snapshots).
-- **TypeScript:** `app/settings/network.tsx`, `components/settings/BoostCard.tsx` (new), `components/transfers/BoostStrip.tsx` (new), `app/(tabs)/index.tsx`, `components/transfers/DownloadStats.tsx`, the torrent detail peers stat, `utils/settingsIndex.ts`, `constants/copy.ts`, `modules/maglev-engine/src/MaglevSettings.types.ts`, `MaglevEngine.types.ts`, `MaglevNativeBridge.ts`, `MaglevMockEngine.ts`, `scripts/gen-icons.js`.
+- **TypeScript:** `app/settings/speed.tsx`, `components/settings/BoostCard.tsx` (new), `components/transfers/BoostStrip.tsx` (new), `app/(tabs)/index.tsx`, `components/transfers/DownloadStats.tsx`, the torrent detail peers stat, `utils/settingsIndex.ts`, `constants/copy.ts`, `modules/maglev-engine/src/MaglevSettings.types.ts`, `MaglevEngine.types.ts`, `MaglevNativeBridge.ts`, `MaglevMockEngine.ts`, `scripts/gen-icons.js`.
 - **Model:** `specs/boost-mode/` (this pull request).
 
 ### How link parts reach mobile data
