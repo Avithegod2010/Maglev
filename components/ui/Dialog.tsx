@@ -8,6 +8,7 @@ import { ThemeColors, motion, radius, spacing, type } from '../../constants/them
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { useMotion } from './useMotion';
 import { useOverlayTracking } from '../../utils/overlayTracker';
+import { OverlayScope } from '../../utils/debug/debugControls';
 import { dialogMaxHeight } from '../../utils/dialogLayout';
 
 export interface DialogProps {
@@ -128,6 +129,7 @@ export function Dialog({ visible, onClose, title, icon, children, actions, testI
   if (!mounted) return null;
 
   return (
+    <OverlayScope.Provider value>
     <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <View style={styles.root}>
         <Animated.View style={[styles.backdrop, backdropStyle]}>
@@ -150,6 +152,7 @@ export function Dialog({ visible, onClose, title, icon, children, actions, testI
         </Animated.View>
       </View>
     </Modal>
+    </OverlayScope.Provider>
   );
 }
 

@@ -7,6 +7,7 @@ import { MORPH_MS, MORPH_STEPS, stepped } from '../../constants/touches';
 import { PressableScale } from './PressableScale';
 import { ProgressBar } from './ProgressBar';
 import { useMotion } from './useMotion';
+import { useDebugButton } from '../../utils/debug/debugControls';
 
 export interface MorphButtonProps {
   label: string;
@@ -32,6 +33,7 @@ export function MorphButton({ label, onPress, morphed, disabled = false, testID 
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const m = useMotion();
+  useDebugButton(label, disabled || morphed ? undefined : onPress);
   const t = useSharedValue(morphed ? 1 : 0);
   // The resting height grows with the label, so a large system font is never clipped; the squeeze starts from it.
   const rest = useSharedValue(BUTTON_H);

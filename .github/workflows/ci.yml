@@ -531,7 +531,7 @@ jobs:
           TEST_CERT=$(keytool -exportcert -keystore "$MAGLEV_KEYSTORE_PATH" -storepass "$MAGLEV_KEYSTORE_PASSWORD" -alias "$MAGLEV_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
           WANT_PKG=com.maglev
           [ "$MAGLEV_APP_VARIANT" = pr ] && WANT_PKG=com.maglev.pr
-          # Debug hooks: none in com.maglev or at level off; the receiver at on and trace; the level 2 marker only at trace.
+          # Debug hooks: none in com.maglev or at level off; both receivers (state dump, actions) at on and trace; the level 2 marker only at trace.
           WANT_RECEIVER=no; WANT_TRACE=no
           if [ "$MAGLEV_APP_VARIANT" = pr ]; then
             [ "$MAGLEV_DEBUG_LEVEL" != off ] && WANT_RECEIVER=yes
@@ -547,9 +547,13 @@ jobs:
             [ "$PKG" = "$WANT_PKG" ] || { echo "::error::$(basename "$apk") is $PKG, expected $WANT_PKG"; exit 1; }
             MANIFEST=$("$AAPT2" dump xmltree --file AndroidManifest.xml "$apk")
             HAS_RECEIVER=no; grep -q 'engine.debug.DebugDumpReceiver' <<<"$MANIFEST" && HAS_RECEIVER=yes
+            HAS_ACTIONS=no; grep -q 'engine.debug.DebugActionReceiver' <<<"$MANIFEST" && HAS_ACTIONS=yes
+            HAS_ACTION_NAME=no; grep -q 'com.maglev.pr.DEBUG_ACTION' <<<"$MANIFEST" && HAS_ACTION_NAME=yes
             HAS_TRACE=no; grep -q 'engine.PR_DEBUG_LEVEL' <<<"$MANIFEST" && HAS_TRACE=yes
-            echo "$(basename "$apk"): debug level $MAGLEV_DEBUG_LEVEL, receiver $HAS_RECEIVER, trace $HAS_TRACE"
+            echo "$(basename "$apk"): debug level $MAGLEV_DEBUG_LEVEL, receiver $HAS_RECEIVER, action receiver $HAS_ACTIONS, trace $HAS_TRACE"
             [ "$HAS_RECEIVER" = "$WANT_RECEIVER" ] || { echo "::error::$(basename "$apk") debug receiver is $HAS_RECEIVER, expected $WANT_RECEIVER"; exit 1; }
+            [ "$HAS_ACTIONS" = "$WANT_RECEIVER" ] || { echo "::error::$(basename "$apk") debug action receiver is $HAS_ACTIONS, expected $WANT_RECEIVER"; exit 1; }
+            [ "$HAS_ACTION_NAME" = "$WANT_RECEIVER" ] || { echo "::error::$(basename "$apk") debug action name is $HAS_ACTION_NAME, expected $WANT_RECEIVER"; exit 1; }
             [ "$HAS_TRACE" = "$WANT_TRACE" ] || { echo "::error::$(basename "$apk") level 2 marker is $HAS_TRACE, expected $WANT_TRACE"; exit 1; }
           done
 

@@ -21,6 +21,8 @@ export interface UiTraceState {
   keyboard: 'open' | 'closed';
   /** Accessibility label of the focused input, if any. */
   focused: string | null;
+  /** Labels of the buttons on the open sheets and dialogs, which the debug "sheet" action can press. Short copy only. */
+  buttons: string[];
   /** When anything last changed, in ms since 1970. */
   at: number;
 }
@@ -29,6 +31,7 @@ const ENUM_KEYS = new Set(['tab', 'section', 'range']);
 const ENUM_VALUE = /^[a-z0-9_-]{1,20}$/i;
 const MAX_LABEL = 40;
 const HIDDEN = '[hidden]';
+const MAX_BUTTONS = 12;
 
 /** A route's params: only the short choices stay; any other value, which could be a link or a name, is replaced. */
 export function redactParams(params: Record<string, unknown> | undefined): Record<string, string> {
@@ -61,6 +64,7 @@ export interface UiTrace {
   setTitle(title: string | null | undefined, route: string): void;
   setKeyboard(open: boolean): void;
   setFocus(label: string | null | undefined): void;
+  setButtons(labels: string[]): void;
   /** Adds a sheet to the stack and returns what takes it off again. */
   openSheet(name: string): () => void;
   snapshot(): UiTraceState;
@@ -79,7 +83,7 @@ const NOOP_CLOSE = () => {};
 
 /** One registry. Below level 2 it is inert: no state, no sending. */
 export function createUiTrace({ level, send, now, defer = (f) => void setTimeout(f, 0) }: Deps): UiTrace {
-  const state: UiTraceState = { route: '', params: {}, screenTitle: null, sheets: [], keyboard: 'closed', focused: null, at: 0 };
+  const state: UiTraceState = { route: '', params: {}, screenTitle: null, sheets: [], keyboard: 'closed', focused: null, buttons: [], at: 0 };
   const stack: { id: number; name: string }[] = [];
   let nextId = 1;
   let queued = false;
@@ -107,7 +111,7 @@ export function createUiTrace({ level, send, now, defer = (f) => void setTimeout
   };
 
   if (!on) {
-    return { setRoute() {}, setTitle() {}, setKeyboard() {}, setFocus() {}, openSheet: () => NOOP_CLOSE, snapshot: () => state };
+    return { setRoute() {}, setTitle() {}, setKeyboard() {}, setFocus() {}, setButtons() {}, openSheet: () => NOOP_CLOSE, snapshot: () => state };
   }
   return {
     setRoute(route, params) {
@@ -127,6 +131,12 @@ export function createUiTrace({ level, send, now, defer = (f) => void setTimeout
     },
     setFocus(label) {
       state.focused = safeLabel(label);
+      changed();
+    },
+    setButtons(labels) {
+      const next = labels.map(safeLabel).filter((l): l is string => !!l && l !== HIDDEN).slice(0, MAX_BUTTONS);
+      if (next.join('\n') === state.buttons.join('\n')) return;
+      state.buttons = next;
       changed();
     },
     openSheet(name) {
@@ -174,6 +184,11 @@ export function uiTrace(): UiTrace {
     shared = createUiTrace({ level: nativeLevel(), send: (json) => native?.setUiTrace?.(json), now: Date.now });
   }
   return shared;
+}
+
+/** True in any pull request build that has debug hooks (level 1 or 2). The debug actions run there. */
+export function debugActionsOn(): boolean {
+  return nativeLevel() >= 1;
 }
 
 /** True in a level 2 build. False everywhere else, which is the cue to skip all tracing work. */

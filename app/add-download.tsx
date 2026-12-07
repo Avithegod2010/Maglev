@@ -42,6 +42,7 @@ import {
 import { startVideoSiteStream } from '../utils/videoSiteStream';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
+import { useDebugControls } from '../utils/debug/debugControls';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
 type Phase = 'input' | 'probing' | 'reading' | 'ready' | 'adding' | 'error';
@@ -597,6 +598,26 @@ export default function AddDownloadScreen() {
       startingRef.current = false;
     }
   };
+
+  // The debug actions (pull request builds only) drive this screen through its own setters and its own Start.
+  useDebugControls('add-download', {
+    phase,
+    failure: addError ?? (phase === 'error' ? errorView?.body ?? message : null),
+    isSite: !!site,
+    options: displayedOptions.map((o) => ({ id: o.id, height: o.height, audioOnly: o.audioOnly })),
+    submit: (link: string) => {
+      const clean = normalizeIncoming(link);
+      setText(clean);
+      void submit(clean);
+    },
+    setParts: (n: DownloadParts) => setPartsOverride(n),
+    pickOption: (id: string) => setOptionId(id),
+    setFolder: (path: string) => {
+      setFolderPath(path);
+      setFolderLabel(friendlyPath(path));
+    },
+    start: () => void (site ? startSite() : start()),
+  });
 
   // ---------- Reading a video page ----------
   if (phase === 'reading') {

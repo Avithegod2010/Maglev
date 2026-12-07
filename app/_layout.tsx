@@ -22,6 +22,7 @@ import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests
 import { installGlobalHandler, setCurrentRoute } from '../utils/crashLog';
 import { watchRollup } from '../utils/stats';
 import { UiTraceHost } from '../components/debug/UiTraceHost';
+import { DebugActionHost } from '../components/debug/DebugActionHost';
 
 // Record uncaught JS errors on this phone, then let React Native handle them as before.
 installGlobalHandler();
@@ -138,6 +139,7 @@ function AppNavigation() {
       <StatusBar style={dark ? 'light' : 'dark'} />
       <NavigationBarSync />
       <UiTraceHost />
+      <DebugActionHost />
       {main ? <VideoSiteRefresher /> : null}
       <Stack screenOptions={screenOptions}>
         <Stack.Protected guard={unavailable}>
