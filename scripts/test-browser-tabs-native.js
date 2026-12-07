@@ -8,7 +8,7 @@ function check(name, cond, extra) {
   if (cond) console.log(`  ok   ${name}`);
   else { failed++; console.error(`  FAIL ${name}${extra ? ` (${extra})` : ''}`); }
 }
-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 const base = 'modules/maglev-engine/android/src/main/java/com/maglev/engine';
 const view = read(`${base}/browser/MaglevBrowserView.kt`);
 const wipe = read(`${base}/browser/HistoryWipe.kt`);

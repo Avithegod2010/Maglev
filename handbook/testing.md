@@ -111,14 +111,9 @@ A model's inputs are its `.cfg`, every `.tla` in its folder, the TLC jar, `check
 
 The Rust and Kotlin tests, the APK build, the signing check and the `.so` gate run only in CI. Nobody installs Rust or Gradle locally. If CI reports a compiler error, fix it from the log.
 
-### Checks CI does not run
+### Source checks and line endings
 
-Two checks exist that no npm script that CI runs chains, so CI never runs them. You need to run them yourself:
-
-- **`test-ux-027`** is chained only by `npm run test:update`.
-- **`test-browser-tabs-native`** is listed in no npm script.
-
-`node scripts/run-checks.js --all` runs them. `test-ux-027` and `test-browser-tabs-native` currently fail, because the code they read moved and the checks weren't updated. CI doesn't run them, so they don't block a pull request. Fix or delete a stale check you find; don't leave it red and unlisted.
+`test-ux-027` and `test-browser-tabs-native` are both part of `npm test`, so `npm run check` and CI run them. `test-browser-tabs-native` reads Kotlin as text and normalises CRLF before matching, so a Windows checkout and the Linux CI runner give the same result. If a source check fails after code moves, fix the check in the same pull request; don't leave it red.
 
 ## Drift checks
 
